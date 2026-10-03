@@ -1,0 +1,171 @@
+@page "/"
+@page "/view/{Id:int}"
+@attribute [Authorize]
+@implements IDisposable
+@inject IDbContextFactory<AlarmDbContext> DbFactory
+@inject LiveUpdates Live
+
+<PageTitle>Übersicht – AlarmReceiver</PageTitle>
+
+<div class="tabs">
+    @foreach (var d in _dashboards)
+    {
+        <a class="tab @(d.Id == _current?.Id ? "active" : "")" href="/view/@d.Id">@d.Name</a>
+    }
+    <span class="spacer"></span>
+    <span class="muted small">Stand: @_refreshed.ToString("HH:mm:ss")</span>
+</div>
+
+@if (_current is null)
+{
+    <div class="card">Keine Ansicht vorhanden. <AuthorizeView Roles="@Roles.Operator"><a href="/dashboards">Ansicht anlegen</a></AuthorizeView></div>
+}
+else
+{
+    <div class="dashboard @(_current.ShowEventLog ? "" : "nolog")">
+        <section class="statuspanel">
+            @if (_sites.Count == 0)
+            {
+                <div class="card muted">Dieser Ansicht sind noch keine Objekte zugeordnet.
+                    <AuthorizeView Roles="@Roles.Operator"><a href="/dashboards">Objekte hinzufügen</a></AuthorizeView>
+                </div>
+            }
+            @foreach (var s in _sites)
+            {
+                var critical = IsCritical(s);
+                <div class="siterow @(critical ? "critical" : "") @(s.Enabled ? "" : "disabled")" @key="s.Id">
+                    <div class="siteinfo">
+                        <span class="lamp big @(critical ? "red" : "green")"></span>
+                        <div>
+                            <a href="/sites/@s.Id" class="sitename">@s.Name</a>
+                            <div class="muted small">@s.SiteNumber @s.AddressLine</div>
+                        </div>
+                    </div>
+                    <div class="paths">
+                        @foreach (var p in s.Paths.Where(p => p.Enabled).OrderBy(p => p.Role))
+                        {
+                            <span class="pathlamp @(p.IsFailed ? "red" : "green") @(p.Mode == ConnectionMode.Standing && !p.IsConnected ? "hollow" : "")"
+                                  title="@PathTitle(p)">@(p.Role == PathRole.Primary ? "P" : "S")</span>
+                        }
+                    </div>
+                    <div class="lines">
+                        @foreach (var l in s.Lines.Where(l => l.Enabled).OrderBy(l => l.Number))
+                        {
+                            <span class="linelamp @LineCss(l)" title="@LineTitle(l)">@l.Number@(l.Type == LineType.ArmState ? (l.IsActive ? "S" : "U") : "")</span>
+                        }
+                    </div>
+                </div>
+            }
+        </section>
+
+        @if (_current.ShowEventLog)
+        {
+            <section class="logpanel">
+                <h3>Meldungen</h3>
+                <EventTable Events="_events" ShowDetails="false" />
+            </section>
+        }
+    </div>
+}
+
+@code {
+    [Parameter] public int? Id { get; set; }
+
+    private List<Dashboard> _dashboards = [];
+    private Dashboard? _current;
+    private List<Site> _sites = [];
+    private List<AlarmEvent> _events = [];
+    private DateTime _refreshed = DateTime.Now;
+    private volatile bool _dirty;
+    private readonly CancellationTokenSource _cts = new();
+
+    protected override void OnInitialized()
+    {
+        Live.StateChanged += OnLiveChange;
+        _ = RefreshLoopAsync();
+    }
+
+    protected override async Task OnParametersSetAsync() => await LoadAsync();
+
+    private void OnLiveChange() => _dirty = true;
+
+    // Änderungen gebündelt höchstens einmal pro Sekunde übernehmen.
+    private async Task RefreshLoopAsync()
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(_cts.Token))
+            {
+                if (!_dirty) continue;
+                _dirty = false;
+                await InvokeAsync(async () =>
+                {
+                    await LoadAsync();
+                    StateHasChanged();
+                });
+            }
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    private async Task LoadAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        _dashboards = await db.Dashboards.AsNoTracking().OrderBy(d => d.SortOrder).ThenBy(d => d.Name).ToListAsync();
+        _current = _dashboards.FirstOrDefault(d => d.Id == Id) ?? _dashboards.FirstOrDefault();
+        if (_current is null) return;
+
+        var order = await db.DashboardSites.AsNoTracking().Where(x => x.DashboardId == _current.Id)
+            .OrderBy(x => x.SortOrder).Select(x => x.SiteId).ToListAsync();
+        var sites = await db.Sites.AsNoTracking()
+            .Include(s => s.Lines).Include(s => s.Paths)
+            .Where(s => order.Contains(s.Id))
+            .AsSplitQuery()
+            .ToListAsync();
+        _sites = order.Select(id => sites.FirstOrDefault(s => s.Id == id)).OfType<Site>().ToList();
+
+        var q = db.Events.AsNoTracking().Where(e => e.SiteId != null && order.Contains(e.SiteId.Value));
+        if (!_current.ShowTestMessages) q = q.Where(e => e.Kind != EventKind.TestMessage);
+        _events = await q.OrderByDescending(e => e.ReceivedUtc).ThenByDescending(e => e.Id).Take(200).ToListAsync();
+        _refreshed = DateTime.Now;
+    }
+
+    private static bool IsCritical(Site s) =>
+        s.Paths.Any(p => p.Enabled && p.IsFailed) ||
+        s.Lines.Any(l => l.Enabled && (l.Type == LineType.ArmState ? l.ArmViolation : l.IsActive));
+
+    private static string LineCss(Line l) => l.Type switch
+    {
+        LineType.ArmState => (l.ArmViolation ? "red" : "green") + (l.IsActive ? " armed" : " disarmed"),
+        _ => l.IsActive ? "red" : "green",
+    } + (l.LastChangeUtc is null ? " unknown" : "");
+
+    private static string LineTitle(Line l)
+    {
+        var state = l.Type == LineType.ArmState
+            ? (l.IsActive ? "scharf" : "unscharf") + (l.ArmViolation ? " – Zeitfensterverletzung" : "")
+            : l.IsActive ? "ausgelöst" : "Ruhe";
+        var text = $"Linie {l.Number} ({Format.LineType(l.Type)}): {l.Text}\nZustand: {state}";
+        if (l.LastChangeUtc is { } t) text += $"\nLetzte Änderung: {Format.LocalTime(t)}";
+        if (!string.IsNullOrWhiteSpace(l.LastTransmittedText)) text += $"\nÜbertragen: {l.LastTransmittedText}";
+        return text;
+    }
+
+    private static string PathTitle(TransmissionPath p)
+    {
+        var text = $"{Format.Role(p.Role)}weg, {Format.Mode(p.Mode)}{(p.Encrypted ? ", verschlüsselt" : "")}";
+        text += p.IsFailed ? $"\nGESTÖRT seit {Format.LocalTime(p.FailedSinceUtc)}" : "\nin Ordnung";
+        if (p.Mode == ConnectionMode.Standing) text += p.IsConnected ? "\nVerbindung besteht" : "\nkeine Verbindung";
+        text += $"\nLetzte Meldung: {Format.LocalTime(p.LastActivityUtc)}";
+        text += $"\nTestintervall: {Format.Interval(p.TestIntervalSeconds)}";
+        return text;
+    }
+
+    public void Dispose()
+    {
+        Live.StateChanged -= OnLiveChange;
+        _cts.Cancel();
+        _cts.Dispose();
+    }
+}

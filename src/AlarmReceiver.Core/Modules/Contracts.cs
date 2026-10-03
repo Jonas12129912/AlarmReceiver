@@ -1,0 +1,130 @@
+using AlarmReceiver.Core.Domain;
+
+namespace AlarmReceiver.Core.Modules;
+
+/// <summary>
+/// Empfangsmodul (z. B. VdS 2465-S2). Wird vom Kerndienst gestartet, gestoppt und bei
+/// Konfigurationsänderungen neu gestartet.
+/// </summary>
+public interface IReceiverModule
+{
+    /// <summary>Kurze, stabile Kennung, z. B. "vds2465".</summary>
+    string Id { get; }
+
+    string DisplayName { get; }
+
+    ModuleState State { get; }
+
+    string? StatusText { get; }
+
+    Task StartAsync(CancellationToken ct);
+
+    Task StopAsync(CancellationToken ct);
+
+    IReadOnlyList<ModuleConnection> GetConnections();
+}
+
+public enum ModuleState
+{
+    Stopped,
+    Starting,
+    Running,
+    Faulted,
+}
+
+public sealed record ModuleConnection(
+    Guid ConnectionId,
+    string Remote,
+    string Local,
+    PathRole Role,
+    int? SiteId,
+    string? SiteName,
+    bool Encrypted,
+    DateTime ConnectedUtc,
+    DateTime LastTrafficUtc);
+
+/// <summary>Schnittstelle des Kerndienstes für Empfangsmodule.</summary>
+public interface IAlarmCore
+{
+    /// <summary>Konfigurierte Empfangsports eines Moduls.</summary>
+    IReadOnlyList<ReceiverEndpoint> GetEndpoints(string moduleId);
+
+    /// <summary>Sucht eine AÜE anhand ihrer Identnummer.</summary>
+    TransmitterConfig? FindByIdent(string identNumber);
+
+    /// <summary>
+    /// Sucht den Übertragungsweg zu einer Schlüsselnummer (verschlüsselte Verbindungen).
+    /// Nutzt ein Objekt dieselbe Schlüsselnummer auf beiden Wegen, wird <paramref name="preferredRole"/> bevorzugt.
+    /// </summary>
+    (TransmitterConfig Transmitter, PathConfig Path)? FindByKeyNumber(int keyNumber, PathRole preferredRole);
+
+    /// <summary>
+    /// Übergibt empfangene Meldungen. Die Rückgabe erfolgt erst nach dauerhafter Speicherung,
+    /// damit das Modul anschließend quittieren kann.
+    /// </summary>
+    Task SubmitAsync(IncomingMessage message, CancellationToken ct);
+
+    /// <summary>Meldet Auf- bzw. Abbau / Ausfall einer Verbindung.</summary>
+    Task ReportConnectionAsync(ConnectionReport report, CancellationToken ct);
+
+    /// <summary>Meldet Protokollfehler, unbekannte Sender usw.</summary>
+    Task ReportProblemAsync(ModuleProblem problem, CancellationToken ct);
+}
+
+public sealed record TransmitterConfig(int SiteId, string SiteName, string IdentNumber, bool Enabled, IReadOnlyList<PathConfig> Paths)
+{
+    public PathConfig? Path(PathRole role) => Paths.FirstOrDefault(p => p.Role == role);
+}
+
+public sealed record PathConfig(
+    PathRole Role,
+    ConnectionMode Mode,
+    bool Enabled,
+    bool Encrypted,
+    int? KeyNumber,
+    byte[]? Key,
+    int PollIntervalSeconds,
+    int StandingTimeoutSeconds);
+
+/// <summary>Normalisierte Meldung einer Linie.</summary>
+/// <param name="LineNumber">Linie 1–255.</param>
+/// <param name="Active">Ausgelöst (true) bzw. zurückgesetzt (false).</param>
+/// <param name="Armed">Gesetzt, wenn die Meldung explizit Scharf (true) / Unscharf (false) bedeutet.</param>
+/// <param name="Text">Vom Sender übertragener Text, sofern vorhanden.</param>
+/// <param name="Description">Protokollspezifische Beschreibung (z. B. Meldungsart).</param>
+public sealed record LineSignal(int LineNumber, bool Active, bool? Armed, string? Text, string? Description);
+
+public sealed record IncomingMessage(
+    string ModuleId,
+    int SiteId,
+    PathRole Role,
+    string? Remote,
+    DateTimeOffset? TransmitterTimestamp,
+    bool IsTestMessage,
+    IReadOnlyList<LineSignal> Signals,
+    string? Raw);
+
+public enum ConnectionReportKind
+{
+    /// <summary>Verbindung aufgebaut und AÜE identifiziert.</summary>
+    Established,
+
+    /// <summary>Verbindung regulär beendet bzw. vom Sender getrennt.</summary>
+    Closed,
+
+    /// <summary>Überwachungszeit ohne Protokollverkehr überschritten.</summary>
+    Timeout,
+}
+
+public sealed record ConnectionReport(
+    string ModuleId,
+    Guid ConnectionId,
+    int SiteId,
+    PathRole Role,
+    ConnectionMode Mode,
+    ConnectionReportKind Kind,
+    string? Remote,
+    DateTime LastTrafficUtc,
+    string? Details = null);
+
+public sealed record ModuleProblem(string ModuleId, EventKind Kind, string Message, int? SiteId = null, string? Remote = null, string? Raw = null);

@@ -1,0 +1,48 @@
+@page "/account"
+@attribute [Authorize]
+@inject UserService Users
+@inject AuthenticationStateProvider Auth
+
+<PageTitle>Konto – AlarmReceiver</PageTitle>
+<h1>Mein Konto</h1>
+
+<div class="card narrow">
+    <p>Angemeldet als <strong>@_name</strong> (@_role)</p>
+    <h3>Passwort ändern</h3>
+    @if (_message is not null)
+    {
+        <div class="alert @(_ok ? "ok" : "error")">@_message</div>
+    }
+    <label>Aktuelles Passwort <input type="password" @bind="_current" autocomplete="current-password" /></label>
+    <label>Neues Passwort <input type="password" @bind="_new" autocomplete="new-password" /></label>
+    <label>Wiederholung <input type="password" @bind="_repeat" autocomplete="new-password" /></label>
+    <button class="btn primary" @onclick="ChangeAsync">Passwort ändern</button>
+    <p class="muted">Nach der Änderung ist eine erneute Anmeldung erforderlich.</p>
+</div>
+
+@code {
+    private string? _current, _new, _repeat, _message, _name, _role;
+    private bool _ok;
+    private int? _userId;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var user = (await Auth.GetAuthenticationStateAsync()).User;
+        _userId = user.UserId();
+        _name = user.Identity?.Name;
+        _role = user.IsInRole(Roles.Administrator) ? "Administrator" : user.IsInRole(Roles.Operator) ? "Bediener" : "Nur Lesen";
+    }
+
+    private async Task ChangeAsync()
+    {
+        _ok = false;
+        if (_new != _repeat) { _message = "Die neuen Passwörter stimmen nicht überein."; return; }
+        _message = await Users.ChangePasswordAsync(_userId!.Value, _current ?? "", _new ?? "");
+        if (_message is null)
+        {
+            _ok = true;
+            _message = "Passwort geändert.";
+            _current = _new = _repeat = null;
+        }
+    }
+}

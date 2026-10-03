@@ -1,0 +1,78 @@
+@inject SiteAdminService Admin
+
+<div class="card">
+    <p class="muted">
+        Zeitfenster, in dem das Objekt <strong>unscharf</strong> sein darf. Außerhalb muss es scharf geschaltet sein;
+        Abweichungen werden nach Ablauf der Toleranz gemeldet. Gesetzliche Feiertage (siehe Stammdaten/Bundesland) und
+        eigene Feiertage verwenden die Feiertagszeile. Einzelne Tage oder Zeiträume werden im Reiter „Kalender“ überschrieben.
+    </p>
+    @if (!Site.ArmMonitoringEnabled)
+    {
+        <div class="alert warn">Die Zeitfensterüberwachung ist für dieses Objekt deaktiviert (Stammdaten).</div>
+    }
+    <fieldset disabled="@(!CanEdit)">
+        <table class="grid compact">
+            <thead><tr><th>Tag</th><th>Regel</th><th>unscharf ab</th><th>scharf bis spätestens</th></tr></thead>
+            <tbody>
+                @foreach (var e in _entries)
+                {
+                    <tr>
+                        <td>@(e.Kind == ScheduleDayKind.Holiday ? "Feiertag" : SiteAdminService.DayName(e.DayOfWeek!.Value))</td>
+                        <td>
+                            <select @bind="e.Mode">
+                                @foreach (var m in Enum.GetValues<ArmWindowMode>())
+                                {
+                                    <option value="@m">@Format.WindowMode(m)</option>
+                                }
+                            </select>
+                        </td>
+                        <td><input type="time" @bind="e.DisarmFrom" disabled="@(e.Mode != ArmWindowMode.Window)" /></td>
+                        <td><input type="time" @bind="e.ArmBy" disabled="@(e.Mode != ArmWindowMode.Window)" /></td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </fieldset>
+    @if (_error is not null) { <div class="alert error">@_error</div> }
+    @if (_saved) { <div class="alert ok">Gespeichert.</div> }
+    @if (CanEdit)
+    {
+        <div class="actions"><button class="btn primary" @onclick="SaveAsync">Speichern</button></div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Site Site { get; set; } = default!;
+    [Parameter] public bool CanEdit { get; set; }
+    [Parameter] public EventCallback OnSaved { get; set; }
+
+    private static readonly DayOfWeek[] Week =
+        [DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday, DayOfWeek.Thursday, DayOfWeek.Friday, DayOfWeek.Saturday, DayOfWeek.Sunday];
+
+    private List<ArmScheduleEntry> _entries = [];
+    private string? _error;
+    private bool _saved;
+
+    protected override void OnParametersSet()
+    {
+        _entries = Week.Select(d => Copy(Site.Schedule.FirstOrDefault(e => e.Kind == ScheduleDayKind.Weekday && e.DayOfWeek == d))
+                                    ?? new ArmScheduleEntry { Kind = ScheduleDayKind.Weekday, DayOfWeek = d })
+            .Append(Copy(Site.Schedule.FirstOrDefault(e => e.Kind == ScheduleDayKind.Holiday))
+                    ?? new ArmScheduleEntry { Kind = ScheduleDayKind.Holiday, Mode = ArmWindowMode.Closed })
+            .ToList();
+    }
+
+    private static ArmScheduleEntry? Copy(ArmScheduleEntry? e) => e is null ? null
+        : new ArmScheduleEntry { Kind = e.Kind, DayOfWeek = e.DayOfWeek, Mode = e.Mode, DisarmFrom = e.DisarmFrom, ArmBy = e.ArmBy };
+
+    private async Task SaveAsync()
+    {
+        _saved = false;
+        _error = await Admin.SaveScheduleAsync(Site.Id, _entries);
+        if (_error is null)
+        {
+            _saved = true;
+            await OnSaved.InvokeAsync();
+        }
+    }
+}

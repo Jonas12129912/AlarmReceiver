@@ -1,0 +1,115 @@
+@inject SiteAdminService Admin
+@inject IDbContextFactory<AlarmDbContext> DbFactory
+@inject AuthenticationStateProvider Auth
+
+<div class="cols">
+    <div class="card">
+        <h3>Abweichungen vom Wochenplan</h3>
+        <p class="muted small">Einzeltage haben Vorrang vor Zeiträumen; bei überlappenden Zeiträumen gilt der kürzere.</p>
+        <table class="grid compact">
+            <thead><tr><th>Datum</th><th>Regel</th><th>Kommentar</th><th>Erfasst</th><th></th></tr></thead>
+            <tbody>
+                @foreach (var o in Site.Overrides.Where(o => _showPast || o.EndDate >= Today).OrderBy(o => o.StartDate))
+                {
+                    <tr class="@(o.EndDate < Today ? "disabled" : "")">
+                        <td class="nowrap">@(o.IsSingleDay ? o.StartDate.ToString("ddd dd.MM.yyyy") : $"{o.StartDate:dd.MM.yyyy} – {o.EndDate:dd.MM.yyyy}")</td>
+                        <td>@Format.WindowMode(o.Mode)@(o.Mode == ArmWindowMode.Window ? $" {o.DisarmFrom:HH\\:mm}–{o.ArmBy:HH\\:mm}" : "")</td>
+                        <td>@o.Comment</td>
+                        <td class="small muted">@o.CreatedBy, @Format.LocalTime(o.CreatedUtc)</td>
+                        <td>
+                            @if (CanEdit)
+                            {
+                                <button class="btn small danger" @onclick="() => DeleteAsync(o.Id)">✕</button>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+        <label class="check"><input type="checkbox" @bind="_showPast" /> vergangene anzeigen</label>
+
+        @if (CanEdit)
+        {
+            <h3>Neue Abweichung</h3>
+            <div class="formgrid">
+                <label>Von <input type="date" @bind="_new.StartDate" /></label>
+                <label>Bis <input type="date" @bind="_new.EndDate" /></label>
+                <label>Regel
+                    <select @bind="_new.Mode">
+                        @foreach (var m in Enum.GetValues<ArmWindowMode>())
+                        {
+                            <option value="@m">@Format.WindowMode(m)</option>
+                        }
+                    </select>
+                </label>
+                @if (_new.Mode == ArmWindowMode.Window)
+                {
+                    <label>unscharf ab <input type="time" @bind="_new.DisarmFrom" /></label>
+                    <label>scharf bis <input type="time" @bind="_new.ArmBy" /></label>
+                }
+                <label>Kommentar <input @bind="_new.Comment" maxlength="500" /></label>
+            </div>
+            @if (_error is not null) { <div class="alert error">@_error</div> }
+            <div class="actions"><button class="btn primary" @onclick="AddAsync">Hinzufügen</button></div>
+        }
+    </div>
+
+    <div class="card">
+        <h3>Vorschau nächste 21 Tage</h3>
+        <table class="grid compact">
+            <tbody>
+                @foreach (var d in _preview)
+                {
+                    <tr class="@(d.Date == Today ? "today" : "")">
+                        <td class="nowrap">@d.Date.ToString("ddd dd.MM.")</td>
+                        <td>@d</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Site Site { get; set; } = default!;
+    [Parameter] public bool CanEdit { get; set; }
+    [Parameter] public EventCallback OnSaved { get; set; }
+
+    private static DateOnly Today => DateOnly.FromDateTime(DateTime.Now);
+    private CalendarOverride _new = NewOverride();
+    private List<AlarmReceiver.Core.Scheduling.DaySchedule> _preview = [];
+    private string? _error;
+    private bool _showPast;
+
+    private static CalendarOverride NewOverride() => new()
+    {
+        StartDate = DateOnly.FromDateTime(DateTime.Now), EndDate = DateOnly.FromDateTime(DateTime.Now),
+        Mode = ArmWindowMode.Window, DisarmFrom = new TimeOnly(7, 0), ArmBy = new TimeOnly(18, 0),
+    };
+
+    protected override async Task OnParametersSetAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        _preview = [];
+        for (int i = 0; i < 21; i++)
+            _preview.Add(await ArmWindowMonitor.ResolveAsync(db, Site, Today.AddDays(i), default));
+    }
+
+    private async Task AddAsync()
+    {
+        if (_new.EndDate < _new.StartDate) _new.EndDate = _new.StartDate;
+        var user = (await Auth.GetAuthenticationStateAsync()).User.Identity?.Name;
+        _error = await Admin.AddOverrideAsync(Site.Id, _new, user);
+        if (_error is null)
+        {
+            _new = NewOverride();
+            await OnSaved.InvokeAsync();
+        }
+    }
+
+    private async Task DeleteAsync(int id)
+    {
+        await Admin.DeleteOverrideAsync(Site.Id, id);
+        await OnSaved.InvokeAsync();
+    }
+}

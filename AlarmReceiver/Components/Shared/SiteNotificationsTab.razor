@@ -1,0 +1,102 @@
+@inject SiteAdminService Admin
+
+<div class="card">
+    @if (Site.Contacts.Count == 0)
+    {
+        <p>Bitte zuerst Ansprechpartner anlegen.</p>
+    }
+    else
+    {
+        <p class="muted">
+            Je Linie und Ansprechpartner festlegen, über welchen Kanal benachrichtigt wird:
+            <strong>A</strong> = bei Auslösung (Alarm/Störung/technisch bzw. Scharf),
+            <strong>R</strong> = bei Rücksetzung (bzw. Unscharf).
+            „Systemereignisse“ umfasst Ausfall/Wiederherstellung der Übertragungswege und Verletzungen des Scharf/Unscharf-Zeitfensters.
+        </p>
+        <fieldset disabled="@(!CanEdit)">
+            <div class="tablewrap">
+                <table class="grid compact matrix">
+                    <thead>
+                        <tr>
+                            <th>Linie</th>
+                            @foreach (var c in Site.Contacts.OrderBy(c => c.SortOrder))
+                            {
+                                <th title="@c.Email">@c.Name@(string.IsNullOrWhiteSpace(c.Email) ? " (keine E-Mail)" : "")</th>
+                            }
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr class="sysrow">
+                            <td>Systemereignisse</td>
+                            @foreach (var c in Site.Contacts.OrderBy(c => c.SortOrder))
+                            {
+                                <td>@Cell(null, c)</td>
+                            }
+                        </tr>
+                        @foreach (var l in Site.Lines.OrderBy(l => l.Number))
+                        {
+                            <tr>
+                                <td>@l.Number – @l.Text <span class="muted small">(@Format.LineType(l.Type))</span></td>
+                                @foreach (var c in Site.Contacts.OrderBy(c => c.SortOrder))
+                                {
+                                    <td>@Cell(l.Id, c)</td>
+                                }
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </fieldset>
+
+        @if (_saved) { <div class="alert ok">Gespeichert.</div> }
+        @if (CanEdit)
+        {
+            <div class="actions">
+                <button class="btn primary" @onclick="SaveAsync">Speichern</button>
+            </div>
+        }
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Site Site { get; set; } = default!;
+    [Parameter] public bool CanEdit { get; set; }
+    [Parameter] public EventCallback OnSaved { get; set; }
+
+    private Dictionary<(int?, int, NotificationChannel), NotificationRule> _rules = [];
+    private bool _saved;
+
+    protected override void OnParametersSet() =>
+        _rules = Site.NotificationRules.ToDictionary(r => (r.LineId, r.ContactId, r.Channel),
+            r => new NotificationRule { LineId = r.LineId, ContactId = r.ContactId, Channel = r.Channel, OnActivation = r.OnActivation, OnRestore = r.OnRestore });
+
+    private NotificationRule Rule(int? lineId, int contactId, NotificationChannel ch)
+    {
+        if (!_rules.TryGetValue((lineId, contactId, ch), out var r))
+        {
+            r = new NotificationRule { LineId = lineId, ContactId = contactId, Channel = ch, OnActivation = false, OnRestore = false };
+            _rules[(lineId, contactId, ch)] = r;
+        }
+        return r;
+    }
+
+    private RenderFragment Cell(int? lineId, Contact c) => __builder =>
+    {
+        foreach (var ch in Enum.GetValues<NotificationChannel>())
+        {
+            var r = Rule(lineId, c.Id, ch);
+            <span class="cell">
+                <span class="chan">@(ch == NotificationChannel.Email ? "✉" : ch.ToString())</span>
+                <label title="bei Auslösung"><input type="checkbox" @bind="r.OnActivation" />A</label>
+                <label title="bei Rücksetzung"><input type="checkbox" @bind="r.OnRestore" />R</label>
+            </span>
+        }
+    };
+
+    private async Task SaveAsync()
+    {
+        await Admin.SaveNotificationRulesAsync(Site.Id, _rules.Values.ToList());
+        _saved = true;
+        await OnSaved.InvokeAsync();
+    }
+}

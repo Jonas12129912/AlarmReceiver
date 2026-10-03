@@ -1,0 +1,36 @@
+using AlarmReceiver.Core.Data;
+using AlarmReceiver.Core.Modules;
+using AlarmReceiver.Core.Services;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace AlarmReceiver.Core;
+
+public static class CoreServiceCollectionExtensions
+{
+    /// <summary>Registriert Kerndienst, Überwachungen, Benachrichtigung und Datenbank.</summary>
+    public static IServiceCollection AddAlarmReceiverCore(this IServiceCollection services, string connectionString)
+    {
+        services.AddDbContextFactory<AlarmDbContext>(o => o.UseSqlite(connectionString));
+        services.AddSingleton(TimeProvider.System);
+        services.AddSingleton<LiveUpdates>();
+        services.AddSingleton<ConfigurationSignal>();
+        services.AddSingleton<TransmitterDirectory>();
+        services.AddSingleton<UserService>();
+        services.AddSingleton<SiteAdminService>();
+
+        services.AddSingleton<AlarmProcessor>();
+        services.AddSingleton<IAlarmCore>(sp => sp.GetRequiredService<AlarmProcessor>());
+        services.AddHostedService(sp => sp.GetRequiredService<AlarmProcessor>());
+
+        services.AddSingleton<ModuleManager>();
+        services.AddHostedService(sp => sp.GetRequiredService<ModuleManager>());
+
+        services.AddHostedService<PathSupervisor>();
+        services.AddHostedService<ArmWindowMonitor>();
+
+        services.AddSingleton<EmailSender>();
+        services.AddHostedService(sp => sp.GetRequiredService<EmailSender>());
+        return services;
+    }
+}

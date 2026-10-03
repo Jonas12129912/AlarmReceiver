@@ -1,0 +1,294 @@
+using AlarmReceiver.Core.Data;
+using AlarmReceiver.Core.Domain;
+using Microsoft.EntityFrameworkCore;
+
+namespace AlarmReceiver.Core.Services;
+
+/// <summary>
+/// Konfigurationsänderungen an Objekten. Es werden ausschließlich Konfigurationsfelder übernommen,
+/// Laufzeitzustände (Linien-/Wegezustand) bleiben unberührt, da der Kerndienst sie parallel pflegt.
+/// </summary>
+public sealed class SiteAdminService(
+    IDbContextFactory<AlarmDbContext> dbFactory,
+    ISecretProtector protector,
+    ConfigurationSignal signal,
+    TimeProvider time)
+{
+    public async Task<Site?> LoadAsync(int id, CancellationToken ct = default)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        return await db.Sites.AsNoTracking()
+            .Include(s => s.Contacts.OrderBy(c => c.SortOrder))
+            .Include(s => s.Lines.OrderBy(l => l.Number))
+            .Include(s => s.Paths.OrderBy(p => p.Role))
+            .Include(s => s.Schedule)
+            .Include(s => s.Overrides.OrderBy(o => o.StartDate))
+            .Include(s => s.NotificationRules)
+            .AsSplitQuery()
+            .FirstOrDefaultAsync(s => s.Id == id, ct);
+    }
+
+    public async Task<(int Id, string? Error)> SaveMasterDataAsync(Site input, CancellationToken ct = default)
+    {
+        input.IdentNumber = input.IdentNumber.Trim();
+        if (string.IsNullOrWhiteSpace(input.Name)) return (0, "Bitte einen Namen angeben.");
+        if (input.IdentNumber.Length is 0 or > 12 || !input.IdentNumber.All(char.IsAsciiDigit))
+            return (0, "Die Identnummer muss aus 1–12 Ziffern bestehen.");
+        if (input.ArmMonitoringToleranceMinutes is < 0 or > 240)
+            return (0, "Die Toleranz muss zwischen 0 und 240 Minuten liegen.");
+
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        if (await db.Sites.AnyAsync(s => s.IdentNumber == input.IdentNumber && s.Id != input.Id, ct))
+            return (0, $"Die Identnummer {input.IdentNumber} ist bereits einem anderen Objekt zugeordnet.");
+
+        Site site;
+        if (input.Id == 0)
+        {
+            site = new Site();
+            db.Sites.Add(site);
+            site.Schedule.Add(new ArmScheduleEntry { Kind = ScheduleDayKind.Holiday, Mode = ArmWindowMode.Closed });
+            foreach (var d in Enum.GetValues<DayOfWeek>())
+                site.Schedule.Add(new ArmScheduleEntry { Kind = ScheduleDayKind.Weekday, DayOfWeek = d, Mode = ArmWindowMode.Unmonitored });
+            site.Paths.Add(new TransmissionPath { Role = PathRole.Primary, Mode = ConnectionMode.Standing });
+        }
+        else
+        {
+            site = await db.Sites.FirstOrDefaultAsync(s => s.Id == input.Id, ct) ?? throw new InvalidOperationException("Objekt nicht gefunden.");
+        }
+
+        site.Name = input.Name.Trim();
+        site.SiteNumber = input.SiteNumber?.Trim();
+        site.IdentNumber = input.IdentNumber;
+        site.Street = input.Street;
+        site.HouseNumber = input.HouseNumber;
+        site.PostalCode = input.PostalCode;
+        site.City = input.City;
+        site.Country = input.Country;
+        site.Notes = input.Notes;
+        site.Enabled = input.Enabled;
+        site.HolidayRegion = string.IsNullOrWhiteSpace(input.HolidayRegion) ? null : input.HolidayRegion;
+        site.ArmMonitoringEnabled = input.ArmMonitoringEnabled;
+        site.ArmMonitoringToleranceMinutes = input.ArmMonitoringToleranceMinutes;
+        await db.SaveChangesAsync(ct);
+        signal.NotifyTransmittersChanged();
+        return (site.Id, null);
+    }
+
+    public async Task DeleteAsync(int id, CancellationToken ct = default)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var site = await db.Sites.FindAsync([id], ct);
+        if (site is null) return;
+        db.Sites.Remove(site);
+        await db.SaveChangesAsync(ct);
+        signal.NotifyTransmittersChanged();
+    }
+
+    public async Task<string?> SaveContactsAsync(int siteId, IReadOnlyList<Contact> input, CancellationToken ct = default)
+    {
+        if (input.Count > Site.MaxContacts) return $"Maximal {Site.MaxContacts} Ansprechpartner je Objekt.";
+        if (input.Any(c => string.IsNullOrWhiteSpace(c.Name))) return "Jeder Ansprechpartner benötigt einen Namen.";
+        foreach (var c in input.Where(c => !string.IsNullOrWhiteSpace(c.Email)))
+        {
+            if (!MimeKit.MailboxAddress.TryParse(c.Email!.Trim(), out _))
+                return $"Ungültige E-Mail-Adresse: {c.Email}";
+        }
+
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var existing = await db.Contacts.Where(c => c.SiteId == siteId).ToListAsync(ct);
+        db.Contacts.RemoveRange(existing.Where(e => input.All(i => i.Id != e.Id)));
+        for (int i = 0; i < input.Count; i++)
+        {
+            var src = input[i];
+            var c = existing.FirstOrDefault(e => e.Id == src.Id && src.Id != 0);
+            if (c is null)
+            {
+                c = new Contact { SiteId = siteId };
+                db.Contacts.Add(c);
+            }
+            c.Name = src.Name.Trim();
+            c.Function = src.Function?.Trim();
+            c.Email = string.IsNullOrWhiteSpace(src.Email) ? null : src.Email.Trim();
+            c.MobilePhone = string.IsNullOrWhiteSpace(src.MobilePhone) ? null : src.MobilePhone.Trim();
+            c.SortOrder = i;
+        }
+        await db.SaveChangesAsync(ct);
+        return null;
+    }
+
+    /// <summary>Speichert die Übertragungswege. <paramref name="newKeys"/>: neu eingegebene AES-Schlüssel (Hex) je Rolle.</summary>
+    public async Task<string?> SavePathsAsync(int siteId, IReadOnlyList<TransmissionPath> input,
+        IReadOnlyDictionary<PathRole, string?> newKeys, CancellationToken ct = default)
+    {
+        if (input.GroupBy(p => p.Role).Any(g => g.Count() > 1)) return "Je Rolle ist nur ein Übertragungsweg möglich.";
+
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var existing = await db.Paths.Where(p => p.SiteId == siteId).ToListAsync(ct);
+
+        foreach (var src in input)
+        {
+            var label = src.Role == PathRole.Primary ? "Primärweg" : "Sekundärweg";
+            if (src.TestIntervalSeconds < 10) return $"{label}: Testintervall zu klein.";
+            if (src.TestIntervalPrimaryFailedSeconds is < 10) return $"{label}: Testintervall bei Primärausfall zu klein.";
+            if (src.PollIntervalSeconds is < 1 or > 600) return $"{label}: Poll-Intervall muss zwischen 1 und 600 s liegen.";
+            if (src.StandingTimeoutSeconds < src.PollIntervalSeconds) return $"{label}: Überwachungszeit muss größer als das Poll-Intervall sein.";
+            if (src.TestToleranceSeconds is < 0 or > 86400) return $"{label}: Toleranz ungültig.";
+
+            var target = existing.FirstOrDefault(e => e.Role == src.Role);
+            string? protectedKey = target?.ProtectedKey;
+            if (newKeys.TryGetValue(src.Role, out var keyText) && !string.IsNullOrWhiteSpace(keyText))
+            {
+                if (!AesKey.TryParse(keyText, out var key)) return $"{label}: Der AES-Schlüssel muss aus 32 Hex-Zeichen (128 Bit) bestehen.";
+                protectedKey = protector.Protect(Convert.ToHexString(key));
+            }
+
+            if (src.Encrypted)
+            {
+                if (src.KeyNumber is not (>= 1 and <= 65534)) return $"{label}: Schlüsselnummer 1–65534 erforderlich.";
+                if (protectedKey is null) return $"{label}: AES-Schlüssel fehlt.";
+                if (await db.Paths.AnyAsync(p => p.KeyNumber == src.KeyNumber && p.SiteId != siteId, ct))
+                    return $"{label}: Schlüsselnummer {src.KeyNumber} wird bereits von einem anderen Objekt verwendet.";
+            }
+
+            if (target is null)
+            {
+                target = new TransmissionPath { SiteId = siteId, Role = src.Role };
+                db.Paths.Add(target);
+            }
+            target.Mode = src.Mode;
+            target.Enabled = src.Enabled;
+            target.Encrypted = src.Encrypted;
+            target.KeyNumber = src.Encrypted ? src.KeyNumber : null;
+            target.ProtectedKey = src.Encrypted ? protectedKey : null;
+            target.TestIntervalSeconds = src.TestIntervalSeconds;
+            target.TestIntervalPrimaryFailedSeconds = src.Role == PathRole.Secondary ? src.TestIntervalPrimaryFailedSeconds : null;
+            target.TestToleranceSeconds = src.TestToleranceSeconds;
+            target.PollIntervalSeconds = src.PollIntervalSeconds;
+            target.StandingTimeoutSeconds = src.StandingTimeoutSeconds;
+            if (!target.Enabled) target.IsFailed = false;
+        }
+
+        db.Paths.RemoveRange(existing.Where(e => input.All(i => i.Role != e.Role)));
+        await db.SaveChangesAsync(ct);
+        signal.NotifyTransmittersChanged();
+        return null;
+    }
+
+    public async Task<string?> SaveLinesAsync(int siteId, IReadOnlyList<Line> input, CancellationToken ct = default)
+    {
+        if (input.Any(l => l.Number is < 1 or > Site.MaxLines)) return $"Liniennummern müssen zwischen 1 und {Site.MaxLines} liegen.";
+        var dup = input.GroupBy(l => l.Number).FirstOrDefault(g => g.Count() > 1);
+        if (dup is not null) return $"Linie {dup.Key} ist mehrfach vorhanden.";
+
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var existing = await db.Lines.Where(l => l.SiteId == siteId).ToListAsync(ct);
+        db.Lines.RemoveRange(existing.Where(e => input.All(i => i.Id != e.Id)));
+        foreach (var src in input)
+        {
+            var line = existing.FirstOrDefault(e => e.Id == src.Id && src.Id != 0);
+            if (line is null)
+            {
+                line = new Line { SiteId = siteId };
+                db.Lines.Add(line);
+            }
+            if (line.Type != src.Type)
+            {
+                // Typwechsel: Zustand zurücksetzen, er ist im neuen Kontext nicht mehr aussagekräftig.
+                line.IsActive = false;
+                line.ArmViolation = false;
+                line.LastChangeUtc = null;
+            }
+            line.Number = src.Number;
+            line.Type = src.Type;
+            line.Text = src.Text?.Trim() ?? "";
+            line.Enabled = src.Enabled;
+        }
+        await db.SaveChangesAsync(ct);
+        return null;
+    }
+
+    public async Task SaveNotificationRulesAsync(int siteId, IReadOnlyList<NotificationRule> input, CancellationToken ct = default)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var lineIds = await db.Lines.Where(l => l.SiteId == siteId).Select(l => l.Id).ToListAsync(ct);
+        var contactIds = await db.Contacts.Where(c => c.SiteId == siteId).Select(c => c.Id).ToListAsync(ct);
+
+        db.NotificationRules.RemoveRange(db.NotificationRules.Where(r => r.SiteId == siteId));
+        foreach (var r in input.Where(r => (r.OnActivation || r.OnRestore)
+                                            && contactIds.Contains(r.ContactId)
+                                            && (r.LineId is null || lineIds.Contains(r.LineId.Value))))
+        {
+            db.NotificationRules.Add(new NotificationRule
+            {
+                SiteId = siteId, LineId = r.LineId, ContactId = r.ContactId, Channel = r.Channel,
+                OnActivation = r.OnActivation, OnRestore = r.OnRestore,
+            });
+        }
+        await db.SaveChangesAsync(ct);
+    }
+
+    public async Task<string?> SaveScheduleAsync(int siteId, IReadOnlyList<ArmScheduleEntry> input, CancellationToken ct = default)
+    {
+        foreach (var e in input)
+        {
+            if (ValidateWindow(e.Mode, e.DisarmFrom, e.ArmBy) is { } err)
+                return (e.Kind == ScheduleDayKind.Holiday ? "Feiertag" : DayName(e.DayOfWeek!.Value)) + ": " + err;
+        }
+
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        db.ScheduleEntries.RemoveRange(db.ScheduleEntries.Where(e => e.SiteId == siteId));
+        foreach (var e in input)
+        {
+            db.ScheduleEntries.Add(new ArmScheduleEntry
+            {
+                SiteId = siteId, Kind = e.Kind, DayOfWeek = e.Kind == ScheduleDayKind.Weekday ? e.DayOfWeek : null,
+                Mode = e.Mode, DisarmFrom = e.DisarmFrom, ArmBy = e.ArmBy,
+            });
+        }
+        await db.SaveChangesAsync(ct);
+        return null;
+    }
+
+    public async Task<string?> AddOverrideAsync(int siteId, CalendarOverride input, string? user, CancellationToken ct = default)
+    {
+        if (input.EndDate < input.StartDate) return "Das Ende liegt vor dem Beginn.";
+        if (input.EndDate.DayNumber - input.StartDate.DayNumber > 366) return "Ein Zeitraum darf höchstens ein Jahr umfassen.";
+        if (ValidateWindow(input.Mode, input.DisarmFrom, input.ArmBy) is { } err) return err;
+
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        db.CalendarOverrides.Add(new CalendarOverride
+        {
+            SiteId = siteId, StartDate = input.StartDate, EndDate = input.EndDate, Mode = input.Mode,
+            DisarmFrom = input.Mode == ArmWindowMode.Window ? input.DisarmFrom : null,
+            ArmBy = input.Mode == ArmWindowMode.Window ? input.ArmBy : null,
+            Comment = input.Comment?.Trim(), CreatedBy = user, CreatedUtc = time.GetUtcNow().UtcDateTime,
+        });
+        await db.SaveChangesAsync(ct);
+        return null;
+    }
+
+    public async Task DeleteOverrideAsync(int siteId, int overrideId, CancellationToken ct = default)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        await db.CalendarOverrides.Where(o => o.Id == overrideId && o.SiteId == siteId).ExecuteDeleteAsync(ct);
+    }
+
+    public static string? ValidateWindow(ArmWindowMode mode, TimeOnly? from, TimeOnly? to)
+    {
+        if (mode != ArmWindowMode.Window) return null;
+        if (from is null || to is null) return "Bitte Beginn und Ende des Zeitfensters angeben.";
+        if (to <= from) return "Das Ende des Zeitfensters muss nach dem Beginn liegen.";
+        return null;
+    }
+
+    public static string DayName(DayOfWeek d) => d switch
+    {
+        DayOfWeek.Monday => "Montag",
+        DayOfWeek.Tuesday => "Dienstag",
+        DayOfWeek.Wednesday => "Mittwoch",
+        DayOfWeek.Thursday => "Donnerstag",
+        DayOfWeek.Friday => "Freitag",
+        DayOfWeek.Saturday => "Samstag",
+        _ => "Sonntag",
+    };
+}

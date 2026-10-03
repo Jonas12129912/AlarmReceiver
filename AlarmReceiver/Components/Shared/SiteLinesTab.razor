@@ -1,0 +1,93 @@
+@inject SiteAdminService Admin
+
+<div class="card">
+    <p class="muted">Bis zu @Site.MaxLines Meldelinien. Die Liniennummer entspricht der in der VdS-Meldung übertragenen Adresse.
+        Bei Scharf/Unscharf-Linien bedeutet „ausgelöst“ scharf, „zurückgesetzt“ unscharf.</p>
+
+    @if (CanEdit)
+    {
+        <div class="actions">
+            <label>Linien von <input type="number" min="1" max="255" @bind="_from" class="short" /></label>
+            <label>bis <input type="number" min="1" max="255" @bind="_to" class="short" /></label>
+            <label>Typ
+                <select @bind="_bulkType">
+                    @foreach (var t in Enum.GetValues<LineType>())
+                    {
+                        <option value="@t">@Format.LineType(t)</option>
+                    }
+                </select>
+            </label>
+            <button class="btn" @onclick="AddRange">Hinzufügen</button>
+        </div>
+    }
+
+    <fieldset disabled="@(!CanEdit)">
+        <table class="grid compact">
+            <thead><tr><th>Nr.</th><th>Typ</th><th>Text</th><th>aktiv</th><th></th></tr></thead>
+            <tbody>
+                @foreach (var l in _lines.OrderBy(l => l.Number))
+                {
+                    <tr @key="l">
+                        <td><input type="number" min="1" max="255" @bind="l.Number" class="short" /></td>
+                        <td>
+                            <select @bind="l.Type">
+                                @foreach (var t in Enum.GetValues<LineType>())
+                                {
+                                    <option value="@t">@Format.LineType(t)</option>
+                                }
+                            </select>
+                        </td>
+                        <td><input @bind="l.Text" maxlength="200" class="wide" /></td>
+                        <td><input type="checkbox" @bind="l.Enabled" /></td>
+                        <td><button class="btn small danger" @onclick="() => _lines.Remove(l)">✕</button></td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </fieldset>
+
+    @if (_error is not null) { <div class="alert error">@_error</div> }
+    @if (_saved) { <div class="alert ok">Gespeichert.</div> }
+    @if (CanEdit)
+    {
+        <div class="actions"><button class="btn primary" @onclick="SaveAsync">Speichern</button></div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Site Site { get; set; } = default!;
+    [Parameter] public bool CanEdit { get; set; }
+    [Parameter] public EventCallback OnSaved { get; set; }
+
+    private List<Line> _lines = [];
+    private int _from = 1, _to = 8;
+    private LineType _bulkType = LineType.Alarm;
+    private string? _error;
+    private bool _saved;
+
+    protected override void OnParametersSet() =>
+        _lines = Site.Lines.Select(l => new Line { Id = l.Id, Number = l.Number, Type = l.Type, Text = l.Text, Enabled = l.Enabled }).ToList();
+
+    private void AddRange()
+    {
+        _error = null;
+        var from = Math.Clamp(_from, 1, Site.MaxLines);
+        var to = Math.Clamp(_to, from, Site.MaxLines);
+        for (int n = from; n <= to; n++)
+        {
+            if (_lines.All(l => l.Number != n))
+                _lines.Add(new Line { Number = n, Type = _bulkType, Text = $"Linie {n}", Enabled = true });
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        _saved = false;
+        _error = await Admin.SaveLinesAsync(Site.Id, _lines);
+        if (_error is null)
+        {
+            _saved = true;
+            await OnSaved.InvokeAsync();
+        }
+    }
+}

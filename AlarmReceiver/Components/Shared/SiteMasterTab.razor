@@ -1,0 +1,95 @@
+@using AlarmReceiver.Core.Scheduling
+@inject SiteAdminService Admin
+
+<div class="card">
+    <fieldset disabled="@(!CanEdit)">
+        <div class="formgrid">
+            <label>Name * <input @bind="_m.Name" maxlength="200" /></label>
+            <label>Objektnummer <input @bind="_m.SiteNumber" maxlength="50" /></label>
+            <label>Identnummer der AÜE * <input @bind="_m.IdentNumber" maxlength="12" inputmode="numeric" placeholder="bis 12 Ziffern" /></label>
+            <label class="check"><input type="checkbox" @bind="_m.Enabled" /> Objekt aktiv</label>
+
+            <label>Straße <input @bind="_m.Street" maxlength="200" /></label>
+            <label>Hausnummer <input @bind="_m.HouseNumber" maxlength="20" /></label>
+            <label>PLZ <input @bind="_m.PostalCode" maxlength="10" /></label>
+            <label>Ort <input @bind="_m.City" maxlength="100" /></label>
+            <label>Land <input @bind="_m.Country" maxlength="100" /></label>
+
+            <label>Feiertage (Bundesland)
+                <select @bind="_m.HolidayRegion">
+                    <option value="">globale Einstellung</option>
+                    @foreach (var r in GermanHolidays.Regions)
+                    {
+                        <option value="@r.Key">@r.Value</option>
+                    }
+                </select>
+            </label>
+            <label class="check"><input type="checkbox" @bind="_m.ArmMonitoringEnabled" /> Scharf/Unscharf-Zeitfenster überwachen</label>
+            <label>Toleranz (Minuten) <input type="number" min="0" max="240" @bind="_m.ArmMonitoringToleranceMinutes" /></label>
+        </div>
+        <label>Bemerkungen <textarea rows="3" @bind="_m.Notes" maxlength="2000"></textarea></label>
+    </fieldset>
+
+    @if (_error is not null) { <div class="alert error">@_error</div> }
+    @if (_saved) { <div class="alert ok">Gespeichert.</div> }
+
+    @if (CanEdit)
+    {
+        <div class="actions">
+            <button class="btn primary" @onclick="SaveAsync">@(_m.Id == 0 ? "Objekt anlegen" : "Speichern")</button>
+            @if (_m.Id != 0)
+            {
+                @if (_confirmDelete)
+                {
+                    <span>Objekt mit allen Linien und Einstellungen löschen? Meldungen bleiben erhalten.</span>
+                    <button class="btn danger" @onclick="DeleteAsync">Endgültig löschen</button>
+                    <button class="btn" @onclick="() => _confirmDelete = false">Abbrechen</button>
+                }
+                else
+                {
+                    <button class="btn danger" @onclick="() => _confirmDelete = true">Löschen …</button>
+                }
+            }
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Site Site { get; set; } = default!;
+    [Parameter] public bool CanEdit { get; set; }
+    [Parameter] public EventCallback<int> OnSaved { get; set; }
+    [Parameter] public EventCallback OnDeleted { get; set; }
+
+    private Site _m = new();
+    private string? _error;
+    private bool _saved, _confirmDelete;
+
+    protected override void OnParametersSet()
+    {
+        _m = new Site
+        {
+            Id = Site.Id, Name = Site.Name, SiteNumber = Site.SiteNumber, IdentNumber = Site.IdentNumber,
+            Street = Site.Street, HouseNumber = Site.HouseNumber, PostalCode = Site.PostalCode, City = Site.City,
+            Country = Site.Country, Notes = Site.Notes, Enabled = Site.Enabled, HolidayRegion = Site.HolidayRegion,
+            ArmMonitoringEnabled = Site.ArmMonitoringEnabled, ArmMonitoringToleranceMinutes = Site.ArmMonitoringToleranceMinutes,
+        };
+    }
+
+    private async Task SaveAsync()
+    {
+        _saved = false;
+        var (id, error) = await Admin.SaveMasterDataAsync(_m);
+        _error = error;
+        if (error is null)
+        {
+            _saved = true;
+            await OnSaved.InvokeAsync(id);
+        }
+    }
+
+    private async Task DeleteAsync()
+    {
+        await Admin.DeleteAsync(_m.Id);
+        await OnDeleted.InvokeAsync();
+    }
+}

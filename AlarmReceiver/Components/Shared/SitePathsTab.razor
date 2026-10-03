@@ -1,0 +1,132 @@
+@inject SiteAdminService Admin
+
+<div class="cols">
+    @foreach (var p in _paths)
+    {
+        <div class="card">
+            <h3>@Format.Role(p.Role)weg</h3>
+            <fieldset disabled="@(!CanEdit)">
+                <label class="check"><input type="checkbox" @bind="p.Present" /> @(p.Role == PathRole.Primary ? "Primärweg konfiguriert" : "Sekundärweg konfiguriert")</label>
+                @if (p.Present)
+                {
+                    <div class="formgrid">
+                        <label class="check"><input type="checkbox" @bind="p.Enabled" /> aktiv</label>
+                        <label>Verbindungsart
+                            <select @bind="p.Mode">
+                                <option value="@ConnectionMode.Standing">stehende Verbindung</option>
+                                <option value="@ConnectionMode.OnDemand">bedarfsgesteuerte Verbindung</option>
+                            </select>
+                        </label>
+                        <label class="check"><input type="checkbox" @bind="p.Encrypted" /> verschlüsselt (AES-128)</label>
+                        @if (p.Encrypted)
+                        {
+                            <label>Schlüsselnummer <input type="number" min="1" max="65534" @bind="p.KeyNumber" /></label>
+                            <label>AES-Schlüssel (32 Hex-Zeichen)
+                                <input type="password" @bind="p.NewKey" autocomplete="off"
+                                       placeholder="@(p.HasKey ? "gesetzt – zum Ändern neu eingeben" : "nicht gesetzt")" />
+                            </label>
+                        }
+                        <label>Testmeldungsintervall (Minuten) <input type="number" min="1" @bind="p.TestIntervalMinutes" /></label>
+                        <label>Toleranz (Sekunden) <input type="number" min="0" @bind="p.TestToleranceSeconds" /></label>
+                        @if (p.Role == PathRole.Secondary)
+                        {
+                            <label>Testintervall bei Ausfall des Primärwegs (Minuten, leer = unverändert)
+                                <input type="number" min="1" @bind="p.TestIntervalPrimaryFailedMinutes" />
+                            </label>
+                        }
+                        @if (p.Mode == ConnectionMode.Standing)
+                        {
+                            <label>Poll-Intervall (Sekunden) <input type="number" min="1" max="600" @bind="p.PollIntervalSeconds" /></label>
+                            <label>Überwachungszeit Verbindung (Sekunden) <input type="number" min="2" @bind="p.StandingTimeoutSeconds" /></label>
+                        }
+                    </div>
+                    @if (p.Mode == ConnectionMode.Standing)
+                    {
+                        <p class="muted small">Die Empfangsseite pollt die AÜE im Poll-Intervall. Bleibt jeglicher Protokollverkehr länger als die Überwachungszeit aus, wird der Weg als ausgefallen gemeldet.</p>
+                    }
+                    else
+                    {
+                        <p class="muted small">Die AÜE baut die Verbindung bei Bedarf auf. Bleibt die Testmeldung länger als Intervall + Toleranz aus, wird der Weg als ausgefallen gemeldet.</p>
+                    }
+                }
+            </fieldset>
+        </div>
+    }
+</div>
+
+<div class="card">
+    @if (_error is not null) { <div class="alert error">@_error</div> }
+    @if (_saved) { <div class="alert ok">Gespeichert. Die Änderungen gelten für neue Verbindungen.</div> }
+    @if (CanEdit)
+    {
+        <button class="btn primary" @onclick="SaveAsync">Speichern</button>
+    }
+    <p class="muted small">Die AÜE meldet sich für den Primärweg auf einem Primär-Empfangsport und für den Sekundärweg auf einem Sekundär-Empfangsport (siehe „Empfang“).</p>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Site Site { get; set; } = default!;
+    [Parameter] public bool CanEdit { get; set; }
+    [Parameter] public EventCallback OnSaved { get; set; }
+
+    private List<PathEdit> _paths = [];
+    private string? _error;
+    private bool _saved;
+
+    private sealed class PathEdit
+    {
+        public PathRole Role { get; init; }
+        public bool Present { get; set; }
+        public bool Enabled { get; set; } = true;
+        public ConnectionMode Mode { get; set; }
+        public bool Encrypted { get; set; }
+        public int? KeyNumber { get; set; }
+        public bool HasKey { get; set; }
+        public string? NewKey { get; set; }
+        public int TestIntervalMinutes { get; set; } = 1440;
+        public int TestToleranceSeconds { get; set; } = 60;
+        public int? TestIntervalPrimaryFailedMinutes { get; set; }
+        public int PollIntervalSeconds { get; set; } = 8;
+        public int StandingTimeoutSeconds { get; set; } = 30;
+    }
+
+    protected override void OnParametersSet()
+    {
+        _paths = [Create(PathRole.Primary), Create(PathRole.Secondary)];
+    }
+
+    private PathEdit Create(PathRole role)
+    {
+        var p = Site.Paths.FirstOrDefault(x => x.Role == role);
+        if (p is null)
+            return new PathEdit { Role = role, Mode = role == PathRole.Primary ? ConnectionMode.Standing : ConnectionMode.OnDemand };
+        return new PathEdit
+        {
+            Role = role, Present = true, Enabled = p.Enabled, Mode = p.Mode, Encrypted = p.Encrypted, KeyNumber = p.KeyNumber,
+            HasKey = !string.IsNullOrEmpty(p.ProtectedKey), TestIntervalMinutes = Math.Max(1, p.TestIntervalSeconds / 60),
+            TestToleranceSeconds = p.TestToleranceSeconds,
+            TestIntervalPrimaryFailedMinutes = p.TestIntervalPrimaryFailedSeconds is { } s ? Math.Max(1, s / 60) : null,
+            PollIntervalSeconds = p.PollIntervalSeconds, StandingTimeoutSeconds = p.StandingTimeoutSeconds,
+        };
+    }
+
+    private async Task SaveAsync()
+    {
+        _saved = false;
+        var input = _paths.Where(p => p.Present).Select(p => new TransmissionPath
+        {
+            Role = p.Role, Enabled = p.Enabled, Mode = p.Mode, Encrypted = p.Encrypted, KeyNumber = p.KeyNumber,
+            TestIntervalSeconds = p.TestIntervalMinutes * 60, TestToleranceSeconds = p.TestToleranceSeconds,
+            TestIntervalPrimaryFailedSeconds = p.TestIntervalPrimaryFailedMinutes * 60,
+            PollIntervalSeconds = p.PollIntervalSeconds, StandingTimeoutSeconds = p.StandingTimeoutSeconds,
+        }).ToList();
+        var keys = _paths.ToDictionary(p => p.Role, p => p.NewKey);
+
+        _error = await Admin.SavePathsAsync(Site.Id, input, keys);
+        if (_error is null)
+        {
+            _saved = true;
+            await OnSaved.InvokeAsync();
+        }
+    }
+}

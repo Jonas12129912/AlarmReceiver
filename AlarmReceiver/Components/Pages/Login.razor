@@ -1,0 +1,66 @@
+@page "/login"
+@attribute [AllowAnonymous]
+@attribute [ExcludeFromInteractiveRouting]
+@using Microsoft.AspNetCore.Authentication
+@using Microsoft.AspNetCore.Authentication.Cookies
+@inject UserService Users
+@inject NavigationManager Navigation
+@inject ILogger<Login> Logger
+
+<PageTitle>Anmeldung – AlarmReceiver</PageTitle>
+
+<div class="login">
+    <h1>AlarmReceiver</h1>
+    <EditForm Model="Input" FormName="login" OnValidSubmit="SignInAsync" method="post">
+        <DataAnnotationsValidator />
+        @if (_error is not null)
+        {
+            <div class="alert error">@_error</div>
+        }
+        <label>Benutzername
+            <InputText @bind-Value="Input.UserName" autocomplete="username" autofocus />
+        </label>
+        <label>Passwort
+            <InputText type="password" @bind-Value="Input.Password" autocomplete="current-password" />
+        </label>
+        <button type="submit" class="btn primary">Anmelden</button>
+    </EditForm>
+</div>
+
+@code {
+    [CascadingParameter] private HttpContext HttpContext { get; set; } = default!;
+
+    [SupplyParameterFromForm] private LoginModel Input { get; set; } = default!;
+
+    [SupplyParameterFromQuery] private string? ReturnUrl { get; set; }
+
+    private string? _error;
+
+    protected override void OnInitialized() => Input ??= new();
+
+    private sealed class LoginModel
+    {
+        [System.ComponentModel.DataAnnotations.Required(ErrorMessage = "Benutzername fehlt.")]
+        public string UserName { get; set; } = "";
+
+        [System.ComponentModel.DataAnnotations.Required(ErrorMessage = "Passwort fehlt.")]
+        public string Password { get; set; } = "";
+    }
+
+    private async Task SignInAsync()
+    {
+        var user = await Users.ValidateAsync(Input.UserName, Input.Password);
+        if (user is null)
+        {
+            Logger.LogWarning("Fehlgeschlagene Anmeldung für {User} von {Ip}", Input.UserName, HttpContext.Connection.RemoteIpAddress);
+            await Task.Delay(1000);
+            _error = "Benutzername oder Passwort ist falsch.";
+            return;
+        }
+
+        await HttpContext.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, UserPrincipal.Create(user));
+        Logger.LogInformation("Benutzer {User} angemeldet", user.UserName);
+        var target = !string.IsNullOrEmpty(ReturnUrl) && ReturnUrl.StartsWith('/') && !ReturnUrl.StartsWith("//") ? ReturnUrl : "/";
+        Navigation.NavigateTo(target, forceLoad: true);
+    }
+}

@@ -1,0 +1,102 @@
+@page "/sites/new"
+@page "/sites/{Id:int}"
+@attribute [Authorize]
+@inject SiteAdminService Admin
+@inject NavigationManager Navigation
+
+<PageTitle>@(_site?.Name ?? "Objekt") – AlarmReceiver</PageTitle>
+
+@if (_notFound)
+{
+    <div class="card">Objekt nicht gefunden. <a href="/sites">Zur Liste</a></div>
+}
+else if (_site is not null)
+{
+    <div class="headline">
+        <h1>@(_site.Id == 0 ? "Neues Objekt" : _site.Name)</h1>
+        @if (_site.Id != 0 && !_site.Enabled)
+        {
+            <span class="badge">deaktiviert</span>
+        }
+    </div>
+
+    @if (_site.Id == 0)
+    {
+        <SiteMasterTab Site="_site" CanEdit="_isAdmin" OnSaved="CreatedAsync" />
+    }
+    else
+    {
+        <div class="tabs">
+            @foreach (var (key, label) in Tabs)
+            {
+                <button class="tab @(_tab == key ? "active" : "")" @onclick="() => _tab = key">@label</button>
+            }
+        </div>
+
+        @switch (_tab)
+        {
+            case "status":
+                <SiteStatusTab Site="_site" />
+                break;
+            case "master":
+                <SiteMasterTab Site="_site" CanEdit="_isAdmin" OnSaved="ReloadAsync" OnDeleted="DeletedAsync" />
+                break;
+            case "contacts":
+                <SiteContactsTab Site="_site" CanEdit="_isAdmin" OnSaved="ReloadAsync" />
+                break;
+            case "paths":
+                <SitePathsTab Site="_site" CanEdit="_isAdmin" OnSaved="ReloadAsync" />
+                break;
+            case "lines":
+                <SiteLinesTab Site="_site" CanEdit="_isAdmin" OnSaved="ReloadAsync" />
+                break;
+            case "notify":
+                <SiteNotificationsTab Site="_site" CanEdit="_isAdmin" OnSaved="ReloadAsync" />
+                break;
+            case "schedule":
+                <SiteScheduleTab Site="_site" CanEdit="_isAdmin" OnSaved="ReloadAsync" />
+                break;
+            case "calendar":
+                <SiteCalendarTab Site="_site" CanEdit="_isOperator" OnSaved="ReloadAsync" />
+                break;
+        }
+    }
+}
+
+@code {
+    [Parameter] public int? Id { get; set; }
+    [CascadingParameter] private Task<AuthenticationState> AuthState { get; set; } = default!;
+
+    private static readonly (string, string)[] Tabs =
+    [
+        ("status", "Status"), ("master", "Stammdaten"), ("contacts", "Ansprechpartner"), ("paths", "Übertragungswege"),
+        ("lines", "Meldelinien"), ("notify", "Benachrichtigung"), ("schedule", "Zeitfenster"), ("calendar", "Kalender"),
+    ];
+
+    private Site? _site;
+    private bool _notFound, _isAdmin, _isOperator;
+    private string _tab = "status";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var user = (await AuthState).User;
+        _isAdmin = user.IsInRole(Roles.Administrator);
+        _isOperator = user.IsInRole(Roles.Operator);
+        await ReloadAsync();
+    }
+
+    private async Task ReloadAsync()
+    {
+        if (Id is null)
+        {
+            _site = new Site();
+            return;
+        }
+        _site = await Admin.LoadAsync(Id.Value);
+        _notFound = _site is null;
+    }
+
+    private void CreatedAsync(int id) => Navigation.NavigateTo($"/sites/{id}");
+
+    private void DeletedAsync() => Navigation.NavigateTo("/sites");
+}

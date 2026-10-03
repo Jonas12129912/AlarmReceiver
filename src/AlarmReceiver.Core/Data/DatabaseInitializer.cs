@@ -1,0 +1,93 @@
+using AlarmReceiver.Core.Domain;
+using AlarmReceiver.Core.Services;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+
+namespace AlarmReceiver.Core.Data;
+
+public static class DatabaseInitializer
+{
+    /// <summary>Führt Migrationen aus und legt Grunddaten an (Administrator, Empfangsports, Dashboard).</summary>
+    public static async Task InitializeAsync(IDbContextFactory<AlarmDbContext> factory, UserService users,
+        string initialAdminPassword, ILogger logger, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        await db.Database.MigrateAsync(ct);
+        await db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;", ct);
+
+        if (!await db.Users.AnyAsync(ct))
+        {
+            var admin = new AppUser
+            {
+                UserName = "admin",
+                DisplayName = "Administrator",
+                Role = UserRole.Administrator,
+                CreatedUtc = DateTime.UtcNow,
+            };
+            admin.PasswordHash = users.Hash(admin, initialAdminPassword);
+            db.Users.Add(admin);
+            logger.LogWarning("Benutzer 'admin' angelegt. Bitte das Initialpasswort nach der ersten Anmeldung ändern.");
+        }
+
+        if (!await db.Endpoints.AnyAsync(ct))
+        {
+            db.Endpoints.AddRange(
+                new ReceiverEndpoint { ModuleId = "vds2465", Name = "VdS 2465 Primärweg", BindAddress = "0.0.0.0", Port = 4100, Role = PathRole.Primary },
+                new ReceiverEndpoint { ModuleId = "vds2465", Name = "VdS 2465 Sekundärweg", BindAddress = "0.0.0.0", Port = 4101, Role = PathRole.Secondary });
+        }
+
+        if (!await db.Dashboards.AnyAsync(ct))
+            db.Dashboards.Add(new Dashboard { Name = "Übersicht", ShowEventLog = true });
+
+        if (!await db.SmtpSettings.AnyAsync(ct))
+            db.SmtpSettings.Add(new SmtpSettings());
+
+        await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>Legt ein Demo-Objekt an, sofern noch keine Objekte existieren (nur für Test/Inbetriebnahme).</summary>
+    public static async Task SeedDemoAsync(IDbContextFactory<AlarmDbContext> factory, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        if (await db.Sites.AnyAsync(ct)) return;
+
+        var site = new Site
+        {
+            Name = "Demo-Lager", SiteNumber = "D-001", IdentNumber = "123456",
+            Street = "Musterstraße", HouseNumber = "1", PostalCode = "12345", City = "Musterstadt",
+            ArmMonitoringEnabled = true,
+            Contacts = [new Contact { Name = "Wachdienst", Email = "wache@example.org", MobilePhone = "+49 170 0000000" }],
+            Lines =
+            [
+                new Line { Number = 1, Type = LineType.Alarm, Text = "Einbruch Halle" },
+                new Line { Number = 2, Type = LineType.Alarm, Text = "Überfall Kasse" },
+                new Line { Number = 3, Type = LineType.Fault, Text = "Netzstörung" },
+                new Line { Number = 4, Type = LineType.Technical, Text = "Wassermelder Keller" },
+                new Line { Number = 5, Type = LineType.ArmState, Text = "Sicherungsbereich 1" },
+            ],
+            Paths =
+            [
+                new TransmissionPath { Role = PathRole.Primary, Mode = ConnectionMode.Standing, TestIntervalSeconds = 3600 },
+                new TransmissionPath { Role = PathRole.Secondary, Mode = ConnectionMode.OnDemand, TestIntervalSeconds = 86400, TestIntervalPrimaryFailedSeconds = 3600 },
+            ],
+            Schedule =
+            [
+                .. Enum.GetValues<DayOfWeek>().Select(d => new ArmScheduleEntry
+                {
+                    Kind = ScheduleDayKind.Weekday, DayOfWeek = d,
+                    Mode = d is DayOfWeek.Saturday or DayOfWeek.Sunday ? ArmWindowMode.Closed : ArmWindowMode.Window,
+                    DisarmFrom = new TimeOnly(6, 0), ArmBy = new TimeOnly(20, 0),
+                }),
+                new ArmScheduleEntry { Kind = ScheduleDayKind.Holiday, Mode = ArmWindowMode.Closed },
+            ],
+        };
+        db.Sites.Add(site);
+        await db.SaveChangesAsync(ct);
+
+        var dashboard = await db.Dashboards.OrderBy(d => d.Id).FirstOrDefaultAsync(ct);
+        if (dashboard is not null)
+            db.DashboardSites.Add(new DashboardSite { DashboardId = dashboard.Id, SiteId = site.Id });
+        db.NotificationRules.Add(new NotificationRule { SiteId = site.Id, LineId = site.Lines[0].Id, ContactId = site.Contacts[0].Id, OnActivation = true });
+        await db.SaveChangesAsync(ct);
+    }
+}

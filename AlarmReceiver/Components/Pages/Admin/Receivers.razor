@@ -1,0 +1,134 @@
+@page "/admin/receivers"
+@attribute [Authorize(Roles = Roles.Administrator)]
+@implements IDisposable
+@inject IDbContextFactory<AlarmDbContext> DbFactory
+@inject ModuleManager Modules
+@inject ConfigurationSignal Signal
+
+<PageTitle>Empfang – AlarmReceiver</PageTitle>
+<h1>Empfangsmodule</h1>
+
+@foreach (var m in Modules.Modules)
+{
+    var conns = m.GetConnections();
+    <div class="card">
+        <div class="headline">
+            <h3><span class="lamp @(m.State == AlarmReceiver.Core.Modules.ModuleState.Running ? "green" : "red")"></span> @m.DisplayName</h3>
+            <span class="muted">@m.State</span>
+        </div>
+        <p>@m.StatusText</p>
+
+        <h4>Empfangsports</h4>
+        <table class="grid compact">
+            <thead><tr><th>Bezeichnung</th><th>IP-Adresse</th><th>Port</th><th>Weg</th><th>aktiv</th><th></th></tr></thead>
+            <tbody>
+                @foreach (var ep in _endpoints.Where(e => e.ModuleId == m.Id))
+                {
+                    <tr>
+                        <td><input @bind="ep.Name" maxlength="100" /></td>
+                        <td><input @bind="ep.BindAddress" maxlength="64" class="mid" /></td>
+                        <td><input type="number" min="1" max="65535" @bind="ep.Port" class="short" /></td>
+                        <td>
+                            <select @bind="ep.Role">
+                                <option value="@PathRole.Primary">Primärweg</option>
+                                <option value="@PathRole.Secondary">Sekundärweg</option>
+                            </select>
+                        </td>
+                        <td><input type="checkbox" @bind="ep.Enabled" /></td>
+                        <td><button class="btn small danger" @onclick="() => _endpoints.Remove(ep)">✕</button></td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+        <div class="actions">
+            <button class="btn" @onclick="() => AddEndpoint(m)">Port hinzufügen</button>
+            <button class="btn primary" @onclick="SaveAsync">Speichern und Modul neu starten</button>
+        </div>
+        @if (_error is not null) { <div class="alert error">@_error</div> }
+        @if (_saved) { <div class="alert ok">Gespeichert, Module werden neu gestartet.</div> }
+        <p class="muted small">„0.0.0.0“ = alle IPv4-Adressen, „::“ = alle IPv4- und IPv6-Adressen. Ein Neustart trennt bestehende Verbindungen; die AÜE bauen sie selbständig wieder auf.</p>
+
+        <h4>Aktive Verbindungen (@conns.Count)</h4>
+        <table class="grid compact">
+            <thead><tr><th>Gegenstelle</th><th>Lokal</th><th>Weg</th><th>Objekt</th><th>verschlüsselt</th><th>seit</th><th>letzter Verkehr</th></tr></thead>
+            <tbody>
+                @foreach (var c in conns)
+                {
+                    <tr>
+                        <td>@c.Remote</td>
+                        <td>@c.Local</td>
+                        <td>@Format.Role(c.Role)</td>
+                        <td>@(c.SiteId is { } sid ? c.SiteName : "nicht identifiziert")</td>
+                        <td>@(c.Encrypted ? "ja" : "nein")</td>
+                        <td>@Format.LocalTime(c.ConnectedUtc)</td>
+                        <td>@Format.LocalTime(c.LastTrafficUtc)</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@code {
+    private List<ReceiverEndpoint> _endpoints = [];
+    private string? _error;
+    private bool _saved;
+    private readonly CancellationTokenSource _cts = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        _endpoints = await db.Endpoints.AsNoTracking().OrderBy(e => e.Port).ToListAsync();
+        _ = RefreshAsync();
+    }
+
+    // Verbindungsliste regelmäßig aktualisieren.
+    private async Task RefreshAsync()
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(3));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(_cts.Token))
+                await InvokeAsync(StateHasChanged);
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    private void AddEndpoint(AlarmReceiver.Core.Modules.IReceiverModule m) =>
+        _endpoints.Add(new ReceiverEndpoint { ModuleId = m.Id, BindAddress = "0.0.0.0", Port = 4100, Role = PathRole.Primary, Name = m.DisplayName });
+
+    private async Task SaveAsync()
+    {
+        _saved = false;
+        _error = null;
+        foreach (var e in _endpoints)
+        {
+            if (!System.Net.IPAddress.TryParse(e.BindAddress?.Trim(), out _)) { _error = $"Ungültige IP-Adresse: {e.BindAddress}"; return; }
+            if (e.Port is < 1 or > 65535) { _error = $"Ungültiger Port: {e.Port}"; return; }
+        }
+        var dup = _endpoints.GroupBy(e => (e.BindAddress.Trim(), e.Port)).FirstOrDefault(g => g.Count() > 1);
+        if (dup is not null) { _error = $"Port {dup.Key.Item2} ist mehrfach vergeben."; return; }
+
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var existing = await db.Endpoints.ToListAsync();
+        db.Endpoints.RemoveRange(existing);
+        await db.SaveChangesAsync();
+        foreach (var e in _endpoints)
+        {
+            db.Endpoints.Add(new ReceiverEndpoint
+            {
+                ModuleId = e.ModuleId, Name = e.Name, BindAddress = e.BindAddress.Trim(), Port = e.Port, Role = e.Role, Enabled = e.Enabled,
+            });
+        }
+        await db.SaveChangesAsync();
+        _endpoints = await db.Endpoints.AsNoTracking().OrderBy(e => e.Port).ToListAsync();
+        Signal.NotifyEndpointsChanged();
+        _saved = true;
+    }
+
+    public void Dispose()
+    {
+        _cts.Cancel();
+        _cts.Dispose();
+    }
+}

@@ -1,0 +1,13 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/AlarmReceiver.Core/AlarmReceiver.Core.csproj" />
+    <Project Path="src/AlarmReceiver.Modules.Vds2465/AlarmReceiver.Modules.Vds2465.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/AlarmReceiver.Tests/AlarmReceiver.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/AlarmReceiver.Simulator/AlarmReceiver.Simulator.csproj" />
+  </Folder>
+  <Project Path="AlarmReceiver/AlarmReceiver.csproj" />
+</Solution>

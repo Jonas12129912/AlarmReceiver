@@ -1,0 +1,55 @@
+<div class="tablewrap">
+    <table class="grid events">
+        <thead>
+            <tr>
+                <th>Empfangen</th>
+                <th>Zeit AÜE</th>
+                <th>Objekt</th>
+                <th>Linie</th>
+                <th>Status</th>
+                <th>Linientext</th>
+                <th>Übertragener Text</th>
+                @if (ShowDetails)
+                {
+                    <th>Details</th>
+                }
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var e in Events)
+            {
+                <tr class="@Format.EventCss(e)" @key="e.Id">
+                    <td class="nowrap">@Format.LocalTime(e.ReceivedUtc)</td>
+                    <td class="nowrap">@Format.TxTime(e.TransmitterTimestamp)</td>
+                    <td>
+                        @if (e.SiteId is { } sid)
+                        {
+                            <a href="/sites/@sid">@e.SiteName</a>
+                        }
+                        else
+                        {
+                            @e.SiteName
+                        }
+                    </td>
+                    <td class="num">@e.LineNumber</td>
+                    <td class="nowrap">@Format.Kind(e)@(e.Path is { } p ? $" ({Format.Role(p)})" : "")</td>
+                    <td>@e.ConfiguredText</td>
+                    <td>@e.TransmittedText</td>
+                    @if (ShowDetails)
+                    {
+                        <td class="details" title="@e.Raw">@e.Details</td>
+                    }
+                </tr>
+            }
+            @if (Events.Count == 0)
+            {
+                <tr><td colspan="8" class="muted">Keine Meldungen.</td></tr>
+            }
+        </tbody>
+    </table>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<AlarmEvent> Events { get; set; } = [];
+    [Parameter] public bool ShowDetails { get; set; } = true;
+}

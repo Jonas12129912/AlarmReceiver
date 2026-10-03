@@ -1,0 +1,56 @@
+@page "/sites"
+@attribute [Authorize]
+@inject IDbContextFactory<AlarmDbContext> DbFactory
+
+<PageTitle>Objekte – AlarmReceiver</PageTitle>
+<div class="headline">
+    <h1>Objekte</h1>
+    <AuthorizeView Roles="@Roles.Administrator">
+        <a class="btn primary" href="/sites/new">Neues Objekt</a>
+    </AuthorizeView>
+</div>
+
+<div class="card filters">
+    <label>Suche <input @bind="_filter" @bind:event="oninput" placeholder="Name, Nummer, Ort, Identnummer" /></label>
+</div>
+
+<div class="tablewrap">
+<table class="grid">
+    <thead>
+        <tr><th></th><th>Name</th><th>Objektnr.</th><th>Identnr.</th><th>Adresse</th><th>Wege</th><th>Linien</th><th>Zeitfenster</th></tr>
+    </thead>
+    <tbody>
+        @foreach (var s in Filtered)
+        {
+            var critical = s.Paths.Any(p => p.Enabled && p.IsFailed) || s.Lines.Any(l => l.Enabled && (l.Type == LineType.ArmState ? l.ArmViolation : l.IsActive));
+            <tr class="@(s.Enabled ? "" : "disabled")">
+                <td><span class="lamp @(critical ? "red" : "green")"></span></td>
+                <td><a href="/sites/@s.Id">@s.Name</a></td>
+                <td>@s.SiteNumber</td>
+                <td>@s.IdentNumber</td>
+                <td>@s.AddressLine</td>
+                <td>@string.Join(", ", s.Paths.Where(p => p.Enabled).OrderBy(p => p.Role).Select(p => $"{Format.Role(p.Role)}: {Format.Mode(p.Mode)}{(p.Encrypted ? " 🔒" : "")}"))</td>
+                <td class="num">@s.Lines.Count</td>
+                <td>@(s.ArmMonitoringEnabled ? "überwacht" : "–")</td>
+            </tr>
+        }
+    </tbody>
+</table>
+</div>
+
+@code {
+    private List<Site> _sites = [];
+    private string? _filter;
+
+    private IEnumerable<Site> Filtered => string.IsNullOrWhiteSpace(_filter)
+        ? _sites
+        : _sites.Where(s => new[] { s.Name, s.SiteNumber, s.City, s.IdentNumber, s.Street }
+            .Any(v => v?.Contains(_filter.Trim(), StringComparison.OrdinalIgnoreCase) == true));
+
+    protected override async Task OnInitializedAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        _sites = await db.Sites.AsNoTracking().Include(s => s.Paths).Include(s => s.Lines)
+            .AsSplitQuery().OrderBy(s => s.Name).ToListAsync();
+    }
+}

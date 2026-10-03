@@ -1,0 +1,161 @@
+@page "/dashboards"
+@attribute [Authorize(Roles = Roles.Operator)]
+@inject IDbContextFactory<AlarmDbContext> DbFactory
+
+<PageTitle>Ansichten – AlarmReceiver</PageTitle>
+<h1>Ansichten konfigurieren</h1>
+
+<div class="cols">
+    <div class="card">
+        <h3>Ansichten</h3>
+        <ul class="selectlist">
+            @foreach (var d in _dashboards)
+            {
+                <li class="@(d.Id == _current?.Id ? "active" : "")" @onclick="() => SelectAsync(d.Id)">@d.Name</li>
+            }
+        </ul>
+        <div class="actions">
+            <input @bind="_newName" placeholder="Name der neuen Ansicht" />
+            <button class="btn" @onclick="AddAsync">Anlegen</button>
+        </div>
+    </div>
+
+    @if (_current is not null)
+    {
+        <div class="card grow">
+            <div class="formgrid">
+                <label>Name <input @bind="_current.Name" maxlength="100" /></label>
+                <label>Reihenfolge <input type="number" @bind="_current.SortOrder" class="short" /></label>
+                <label class="check"><input type="checkbox" @bind="_current.ShowEventLog" /> Meldungsfenster anzeigen</label>
+                <label class="check"><input type="checkbox" @bind="_current.ShowTestMessages" /> Testmeldungen im Meldungsfenster</label>
+            </div>
+
+            <h3>Objekte in dieser Ansicht</h3>
+            <table class="grid compact">
+                <tbody>
+                    @for (int i = 0; i < _members.Count; i++)
+                    {
+                        var idx = i;
+                        var site = _allSites.FirstOrDefault(s => s.Id == _members[i]);
+                        <tr>
+                            <td>@site?.Name</td>
+                            <td class="muted small">@site?.AddressLine</td>
+                            <td class="nowrap">
+                                <button class="btn small" disabled="@(idx == 0)" @onclick="() => Move(idx, -1)">▲</button>
+                                <button class="btn small" disabled="@(idx == _members.Count - 1)" @onclick="() => Move(idx, 1)">▼</button>
+                                <button class="btn small danger" @onclick="() => _members.RemoveAt(idx)">✕</button>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+
+            <div class="actions">
+                <select @bind="_addSiteId">
+                    <option value="0">Objekt auswählen …</option>
+                    @foreach (var s in _allSites.Where(s => !_members.Contains(s.Id)))
+                    {
+                        <option value="@s.Id">@s.Name</option>
+                    }
+                </select>
+                <button class="btn" @onclick="AddSite">Hinzufügen</button>
+                <button class="btn" @onclick="AddAll">Alle Objekte hinzufügen</button>
+            </div>
+
+            @if (_saved) { <div class="alert ok">Gespeichert.</div> }
+            <div class="actions">
+                <button class="btn primary" @onclick="SaveAsync">Speichern</button>
+                @if (_confirmDelete)
+                {
+                    <button class="btn danger" @onclick="DeleteAsync">Ansicht wirklich löschen</button>
+                    <button class="btn" @onclick="() => _confirmDelete = false">Abbrechen</button>
+                }
+                else
+                {
+                    <button class="btn danger" @onclick="() => _confirmDelete = true">Löschen …</button>
+                }
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private List<Dashboard> _dashboards = [];
+    private List<Site> _allSites = [];
+    private Dashboard? _current;
+    private List<int> _members = [];
+    private string? _newName;
+    private int _addSiteId;
+    private bool _saved, _confirmDelete;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        _allSites = await db.Sites.AsNoTracking().OrderBy(s => s.Name).ToListAsync();
+        await LoadListAsync();
+        if (_dashboards.Count > 0) await SelectAsync(_dashboards[0].Id);
+    }
+
+    private async Task LoadListAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        _dashboards = await db.Dashboards.AsNoTracking().OrderBy(d => d.SortOrder).ThenBy(d => d.Name).ToListAsync();
+    }
+
+    private async Task SelectAsync(int id)
+    {
+        _saved = _confirmDelete = false;
+        await using var db = await DbFactory.CreateDbContextAsync();
+        _current = await db.Dashboards.AsNoTracking().FirstOrDefaultAsync(d => d.Id == id);
+        _members = await db.DashboardSites.Where(x => x.DashboardId == id).OrderBy(x => x.SortOrder).Select(x => x.SiteId).ToListAsync();
+    }
+
+    private async Task AddAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_newName)) return;
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var d = new Dashboard { Name = _newName.Trim(), SortOrder = _dashboards.Count, ShowEventLog = true };
+        db.Dashboards.Add(d);
+        await db.SaveChangesAsync();
+        _newName = null;
+        await LoadListAsync();
+        await SelectAsync(d.Id);
+    }
+
+    private void AddSite()
+    {
+        if (_addSiteId != 0 && !_members.Contains(_addSiteId)) _members.Add(_addSiteId);
+        _addSiteId = 0;
+    }
+
+    private void AddAll() => _members.AddRange(_allSites.Select(s => s.Id).Where(id => !_members.Contains(id)));
+
+    private void Move(int i, int delta) => (_members[i], _members[i + delta]) = (_members[i + delta], _members[i]);
+
+    private async Task SaveAsync()
+    {
+        if (_current is null) return;
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var d = await db.Dashboards.Include(x => x.Sites).FirstAsync(x => x.Id == _current.Id);
+        d.Name = string.IsNullOrWhiteSpace(_current.Name) ? d.Name : _current.Name.Trim();
+        d.SortOrder = _current.SortOrder;
+        d.ShowEventLog = _current.ShowEventLog;
+        d.ShowTestMessages = _current.ShowTestMessages;
+        d.Sites.Clear();
+        for (int i = 0; i < _members.Count; i++)
+            d.Sites.Add(new DashboardSite { SiteId = _members[i], SortOrder = i });
+        await db.SaveChangesAsync();
+        _saved = true;
+        await LoadListAsync();
+    }
+
+    private async Task DeleteAsync()
+    {
+        if (_current is null) return;
+        await using var db = await DbFactory.CreateDbContextAsync();
+        await db.Dashboards.Where(d => d.Id == _current.Id).ExecuteDeleteAsync();
+        _current = null;
+        await LoadListAsync();
+        if (_dashboards.Count > 0) await SelectAsync(_dashboards[0].Id);
+    }
+}

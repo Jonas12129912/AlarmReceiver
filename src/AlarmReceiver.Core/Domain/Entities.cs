@@ -1,0 +1,376 @@
+using System.ComponentModel.DataAnnotations;
+
+namespace AlarmReceiver.Core.Domain;
+
+/// <summary>Überwachtes Objekt mit einer Alarmübertragungseinrichtung (AÜE).</summary>
+public class Site
+{
+    public const int MaxContacts = 10;
+    public const int MaxLines = 255;
+
+    public int Id { get; set; }
+
+    [Required, MaxLength(200)]
+    public string Name { get; set; } = "";
+
+    /// <summary>Interne Objektnummer (frei).</summary>
+    [MaxLength(50)]
+    public string? SiteNumber { get; set; }
+
+    /// <summary>Identifikationsnummer der AÜE (VdS 2465 Identnummer), eindeutig.</summary>
+    [Required, MaxLength(32)]
+    public string IdentNumber { get; set; } = "";
+
+    [MaxLength(200)] public string? Street { get; set; }
+    [MaxLength(20)] public string? HouseNumber { get; set; }
+    [MaxLength(10)] public string? PostalCode { get; set; }
+    [MaxLength(100)] public string? City { get; set; }
+    [MaxLength(100)] public string? Country { get; set; } = "Deutschland";
+    [MaxLength(2000)] public string? Notes { get; set; }
+
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>Bundesland-Kürzel für gesetzliche Feiertage (z. B. "NW"); null = globale Einstellung.</summary>
+    [MaxLength(4)]
+    public string? HolidayRegion { get; set; }
+
+    /// <summary>Überwachung des Scharf/Unscharf-Zeitfensters aktiv.</summary>
+    public bool ArmMonitoringEnabled { get; set; }
+
+    /// <summary>Toleranz in Minuten, bevor eine Zeitfensterverletzung gemeldet wird.</summary>
+    public int ArmMonitoringToleranceMinutes { get; set; } = 5;
+
+    public List<Contact> Contacts { get; set; } = [];
+    public List<Line> Lines { get; set; } = [];
+    public List<TransmissionPath> Paths { get; set; } = [];
+    public List<ArmScheduleEntry> Schedule { get; set; } = [];
+    public List<CalendarOverride> Overrides { get; set; } = [];
+    public List<NotificationRule> NotificationRules { get; set; } = [];
+
+    public string AddressLine =>
+        string.Join(", ", new[]
+        {
+            string.Join(" ", new[] { Street, HouseNumber }.Where(s => !string.IsNullOrWhiteSpace(s))),
+            string.Join(" ", new[] { PostalCode, City }.Where(s => !string.IsNullOrWhiteSpace(s))),
+        }.Where(s => !string.IsNullOrWhiteSpace(s)));
+}
+
+public class Contact
+{
+    public int Id { get; set; }
+    public int SiteId { get; set; }
+    public Site? Site { get; set; }
+
+    [Required, MaxLength(200)]
+    public string Name { get; set; } = "";
+
+    [MaxLength(100)] public string? Function { get; set; }
+    [MaxLength(254), EmailAddress] public string? Email { get; set; }
+    [MaxLength(40)] public string? MobilePhone { get; set; }
+    public int SortOrder { get; set; }
+}
+
+/// <summary>Meldelinie 1–255 eines Objekts inkl. aktuellem Zustand.</summary>
+public class Line
+{
+    public int Id { get; set; }
+    public int SiteId { get; set; }
+    public Site? Site { get; set; }
+
+    [Range(1, Site.MaxLines)]
+    public int Number { get; set; }
+
+    public LineType Type { get; set; }
+
+    [MaxLength(200)]
+    public string Text { get; set; } = "";
+
+    public bool Enabled { get; set; } = true;
+
+    // --- Laufzeitzustand ---
+
+    /// <summary>Linie ausgelöst (bzw. bei Scharf/Unscharf-Linien: scharf).</summary>
+    public bool IsActive { get; set; }
+
+    public DateTime? LastChangeUtc { get; set; }
+
+    [MaxLength(500)]
+    public string? LastTransmittedText { get; set; }
+
+    /// <summary>Nur Scharf/Unscharf-Linien: aktuell bestehende Zeitfensterverletzung.</summary>
+    public bool ArmViolation { get; set; }
+
+    public List<NotificationRule> NotificationRules { get; set; } = [];
+}
+
+/// <summary>Übertragungsweg (primär/sekundär) einer AÜE.</summary>
+public class TransmissionPath
+{
+    public int Id { get; set; }
+    public int SiteId { get; set; }
+    public Site? Site { get; set; }
+
+    public PathRole Role { get; set; }
+    public ConnectionMode Mode { get; set; }
+
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>Verschlüsselung (AES) gefordert.</summary>
+    public bool Encrypted { get; set; }
+
+    /// <summary>VdS-Schlüsselnummer (1–65535), nur bei Verschlüsselung.</summary>
+    public int? KeyNumber { get; set; }
+
+    /// <summary>AES-Schlüssel, geschützt gespeichert (siehe ISecretProtector).</summary>
+    [MaxLength(1000)]
+    public string? ProtectedKey { get; set; }
+
+    /// <summary>Erwartetes Testmeldungsintervall in Sekunden.</summary>
+    public int TestIntervalSeconds { get; set; } = 24 * 3600;
+
+    /// <summary>Nur Sekundärweg: Testmeldungsintervall bei Ausfall des Primärwegs (null = unverändert).</summary>
+    public int? TestIntervalPrimaryFailedSeconds { get; set; }
+
+    /// <summary>Zuschlag auf das Testintervall, bevor ein Ausfall gemeldet wird.</summary>
+    public int TestToleranceSeconds { get; set; } = 60;
+
+    /// <summary>Nur stehende Verbindung: max. Zeit ohne Protokollverkehr, bevor die Verbindung als ausgefallen gilt.</summary>
+    public int StandingTimeoutSeconds { get; set; } = 30;
+
+    /// <summary>Nur stehende Verbindung: Poll-Intervall der Empfangsseite.</summary>
+    public int PollIntervalSeconds { get; set; } = 8;
+
+    // --- Laufzeitzustand ---
+    public bool IsConnected { get; set; }
+    public bool IsFailed { get; set; }
+    public DateTime? FailedSinceUtc { get; set; }
+    public DateTime? LastActivityUtc { get; set; }
+    public DateTime? LastTestMessageUtc { get; set; }
+    public DateTime? StateChangedUtc { get; set; }
+
+    [MaxLength(100)]
+    public string? RemoteEndPoint { get; set; }
+
+    /// <summary>Effektives Testintervall unter Berücksichtigung eines ausgefallenen Primärwegs.</summary>
+    public int EffectiveTestIntervalSeconds(bool primaryFailed) =>
+        Role == PathRole.Secondary && primaryFailed && TestIntervalPrimaryFailedSeconds is > 0
+            ? TestIntervalPrimaryFailedSeconds.Value
+            : TestIntervalSeconds;
+}
+
+/// <summary>Regelmäßiges Zeitfenster je Wochentag bzw. für Feiertage.</summary>
+public class ArmScheduleEntry
+{
+    public int Id { get; set; }
+    public int SiteId { get; set; }
+    public Site? Site { get; set; }
+
+    public ScheduleDayKind Kind { get; set; }
+
+    /// <summary>Nur bei Kind = Weekday.</summary>
+    public DayOfWeek? DayOfWeek { get; set; }
+
+    public ArmWindowMode Mode { get; set; } = ArmWindowMode.Unmonitored;
+
+    /// <summary>Beginn des Zeitfensters, in dem unscharf geschaltet sein darf.</summary>
+    public TimeOnly? DisarmFrom { get; set; }
+
+    /// <summary>Ende des Zeitfensters; danach muss scharf geschaltet sein.</summary>
+    public TimeOnly? ArmBy { get; set; }
+}
+
+/// <summary>Abweichung vom Regelzeitplan für einen Kalendertag oder einen Zeitraum.</summary>
+public class CalendarOverride
+{
+    public int Id { get; set; }
+    public int SiteId { get; set; }
+    public Site? Site { get; set; }
+
+    public DateOnly StartDate { get; set; }
+    public DateOnly EndDate { get; set; }
+
+    public ArmWindowMode Mode { get; set; } = ArmWindowMode.Window;
+    public TimeOnly? DisarmFrom { get; set; }
+    public TimeOnly? ArmBy { get; set; }
+
+    [MaxLength(500)]
+    public string? Comment { get; set; }
+
+    [MaxLength(100)]
+    public string? CreatedBy { get; set; }
+
+    public DateTime CreatedUtc { get; set; }
+
+    public bool IsSingleDay => StartDate == EndDate;
+}
+
+/// <summary>Zusätzlicher (nicht gesetzlicher) Feiertag, global oder je Objekt.</summary>
+public class CustomHoliday
+{
+    public int Id { get; set; }
+    public DateOnly Date { get; set; }
+
+    [Required, MaxLength(200)]
+    public string Name { get; set; } = "";
+
+    /// <summary>null = gilt für alle Objekte.</summary>
+    public int? SiteId { get; set; }
+    public Site? Site { get; set; }
+}
+
+/// <summary>Benachrichtigung eines Ansprechpartners. LineId = null: Systemereignisse des Objekts (Wegausfall, Zeitfenster).</summary>
+public class NotificationRule
+{
+    public int Id { get; set; }
+    public int SiteId { get; set; }
+    public Site? Site { get; set; }
+
+    public int? LineId { get; set; }
+    public Line? Line { get; set; }
+
+    public int ContactId { get; set; }
+    public Contact? Contact { get; set; }
+
+    public NotificationChannel Channel { get; set; } = NotificationChannel.Email;
+
+    public bool OnActivation { get; set; } = true;
+    public bool OnRestore { get; set; }
+}
+
+/// <summary>Gespeicherte Meldung bzw. Ereignis.</summary>
+public class AlarmEvent
+{
+    public long Id { get; set; }
+
+    public int? SiteId { get; set; }
+    public Site? Site { get; set; }
+
+    public EventKind Kind { get; set; }
+
+    public int? LineNumber { get; set; }
+    public LineType? LineType { get; set; }
+    public PathRole? Path { get; set; }
+
+    [MaxLength(200)] public string? SiteName { get; set; }
+    [MaxLength(200)] public string? ConfiguredText { get; set; }
+    [MaxLength(500)] public string? TransmittedText { get; set; }
+    [MaxLength(1000)] public string? Details { get; set; }
+
+    /// <summary>Zeitstempel aus der Übertragung (sofern übermittelt).</summary>
+    public DateTimeOffset? TransmitterTimestamp { get; set; }
+
+    /// <summary>Lokaler Empfangszeitpunkt (UTC).</summary>
+    public DateTime ReceivedUtc { get; set; }
+
+    [MaxLength(50)] public string? ModuleId { get; set; }
+    [MaxLength(100)] public string? RemoteEndPoint { get; set; }
+    [MaxLength(4000)] public string? Raw { get; set; }
+
+    /// <summary>Ereignis gilt als „rot“ (Alarm, Störung, Ausfall).</summary>
+    public bool IsCritical { get; set; }
+}
+
+public class AppUser
+{
+    public int Id { get; set; }
+
+    [Required, MaxLength(100)]
+    public string UserName { get; set; } = "";
+
+    [MaxLength(200)]
+    public string? DisplayName { get; set; }
+
+    [Required]
+    public string PasswordHash { get; set; } = "";
+
+    public UserRole Role { get; set; }
+    public bool Enabled { get; set; } = true;
+    public DateTime CreatedUtc { get; set; }
+    public DateTime? LastLoginUtc { get; set; }
+}
+
+public class Dashboard
+{
+    public int Id { get; set; }
+
+    [Required, MaxLength(100)]
+    public string Name { get; set; } = "";
+
+    public int SortOrder { get; set; }
+    public bool ShowEventLog { get; set; } = true;
+    public bool ShowTestMessages { get; set; }
+
+    public List<DashboardSite> Sites { get; set; } = [];
+}
+
+public class DashboardSite
+{
+    public int Id { get; set; }
+    public int DashboardId { get; set; }
+    public Dashboard? Dashboard { get; set; }
+    public int SiteId { get; set; }
+    public Site? Site { get; set; }
+    public int SortOrder { get; set; }
+}
+
+/// <summary>Empfangsport eines Empfangsmoduls.</summary>
+public class ReceiverEndpoint
+{
+    public int Id { get; set; }
+
+    [Required, MaxLength(50)]
+    public string ModuleId { get; set; } = "";
+
+    [MaxLength(100)]
+    public string Name { get; set; } = "";
+
+    [Required, MaxLength(64)]
+    public string BindAddress { get; set; } = "0.0.0.0";
+
+    [Range(1, 65535)]
+    public int Port { get; set; }
+
+    public PathRole Role { get; set; }
+    public bool Enabled { get; set; } = true;
+}
+
+public class SmtpSettings
+{
+    public int Id { get; set; }
+    public bool Enabled { get; set; }
+    [MaxLength(200)] public string? Host { get; set; }
+    public int Port { get; set; } = 587;
+    public SmtpSecurity Security { get; set; } = SmtpSecurity.StartTls;
+    [MaxLength(200)] public string? UserName { get; set; }
+    [MaxLength(1000)] public string? ProtectedPassword { get; set; }
+    [MaxLength(254)] public string? FromAddress { get; set; }
+    [MaxLength(200)] public string? FromName { get; set; } = "AlarmReceiver";
+    [MaxLength(200)] public string? SubjectPrefix { get; set; } = "[Alarm]";
+}
+
+/// <summary>Ausgangswarteschlange für Benachrichtigungen (mit Wiederholung).</summary>
+public class NotificationOutbox
+{
+    public long Id { get; set; }
+    public long? EventId { get; set; }
+    public AlarmEvent? Event { get; set; }
+    public NotificationChannel Channel { get; set; }
+    [MaxLength(254)] public string Recipient { get; set; } = "";
+    [MaxLength(500)] public string Subject { get; set; } = "";
+    public string Body { get; set; } = "";
+    public DateTime CreatedUtc { get; set; }
+    public DateTime? SentUtc { get; set; }
+    public DateTime? NextAttemptUtc { get; set; }
+    public int Attempts { get; set; }
+    [MaxLength(1000)] public string? LastError { get; set; }
+    public bool Abandoned { get; set; }
+}
+
+/// <summary>Globale Einstellung als Schlüssel/Wert.</summary>
+public class AppSetting
+{
+    [Key, MaxLength(100)]
+    public string Key { get; set; } = "";
+    [MaxLength(2000)]
+    public string? Value { get; set; }
+}

@@ -1,0 +1,119 @@
+@page "/admin/email"
+@attribute [Authorize(Roles = Roles.Administrator)]
+@inject IDbContextFactory<AlarmDbContext> DbFactory
+@inject ISecretProtector Protector
+@inject EmailSender Sender
+
+<PageTitle>E-Mail – AlarmReceiver</PageTitle>
+<h1>E-Mail-Versand</h1>
+
+<div class="cols">
+    <div class="card">
+        <h3>SMTP-Server</h3>
+        <div class="formgrid">
+            <label class="check"><input type="checkbox" @bind="_s.Enabled" /> E-Mail-Versand aktiv</label>
+            <label>Server <input @bind="_s.Host" maxlength="200" /></label>
+            <label>Port <input type="number" @bind="_s.Port" class="short" /></label>
+            <label>Sicherheit
+                <select @bind="_s.Security">
+                    <option value="@SmtpSecurity.StartTls">STARTTLS</option>
+                    <option value="@SmtpSecurity.SslOnConnect">SSL/TLS</option>
+                    <option value="@SmtpSecurity.Auto">automatisch</option>
+                    <option value="@SmtpSecurity.None">keine</option>
+                </select>
+            </label>
+            <label>Benutzer <input @bind="_s.UserName" maxlength="200" autocomplete="off" /></label>
+            <label>Passwort <input type="password" @bind="_password" autocomplete="new-password"
+                                   placeholder="@(string.IsNullOrEmpty(_s.ProtectedPassword) ? "nicht gesetzt" : "gesetzt – zum Ändern neu eingeben")" /></label>
+            <label>Absenderadresse <input type="email" @bind="_s.FromAddress" maxlength="254" /></label>
+            <label>Absendername <input @bind="_s.FromName" maxlength="200" /></label>
+            <label>Betreff-Präfix <input @bind="_s.SubjectPrefix" maxlength="200" /></label>
+        </div>
+        @if (_message is not null) { <div class="alert @(_ok ? "ok" : "error")">@_message</div> }
+        <div class="actions">
+            <button class="btn primary" @onclick="SaveAsync">Speichern</button>
+            <input type="email" @bind="_testRecipient" placeholder="Empfänger für Test" />
+            <button class="btn" @onclick="TestAsync" disabled="@_testing">Test-E-Mail senden</button>
+        </div>
+    </div>
+
+    <div class="card grow">
+        <h3>Versandprotokoll</h3>
+        <table class="grid compact">
+            <thead><tr><th>Erstellt</th><th>Empfänger</th><th>Betreff</th><th>Status</th></tr></thead>
+            <tbody>
+                @foreach (var o in _outbox)
+                {
+                    <tr class="@(o.Abandoned ? "ev-critical" : o.SentUtc is null ? "ev-warn" : "")">
+                        <td class="nowrap">@Format.LocalTime(o.CreatedUtc)</td>
+                        <td>@o.Recipient</td>
+                        <td>@o.Subject</td>
+                        <td>@(o.SentUtc is { } s ? $"versendet {Format.LocalTime(s)}" : o.Abandoned ? $"aufgegeben: {o.LastError}" : $"ausstehend ({o.Attempts} Versuche) {o.LastError}")</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</div>
+
+@code {
+    private SmtpSettings _s = new();
+    private string? _password, _message, _testRecipient;
+    private bool _ok, _testing;
+    private List<NotificationOutbox> _outbox = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        _s = await db.SmtpSettings.AsNoTracking().FirstOrDefaultAsync() ?? new SmtpSettings();
+        _outbox = await db.Outbox.AsNoTracking().OrderByDescending(o => o.Id).Take(200).ToListAsync();
+    }
+
+    private SmtpSettings Effective()
+    {
+        var copy = new SmtpSettings
+        {
+            Id = _s.Id, Enabled = _s.Enabled, Host = _s.Host?.Trim(), Port = _s.Port, Security = _s.Security, UserName = _s.UserName?.Trim(),
+            ProtectedPassword = _s.ProtectedPassword, FromAddress = _s.FromAddress?.Trim(), FromName = _s.FromName, SubjectPrefix = _s.SubjectPrefix,
+        };
+        if (!string.IsNullOrEmpty(_password)) copy.ProtectedPassword = Protector.Protect(_password);
+        return copy;
+    }
+
+    private async Task SaveAsync()
+    {
+        var eff = Effective();
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var row = await db.SmtpSettings.FirstOrDefaultAsync();
+        if (row is null) db.SmtpSettings.Add(row = new SmtpSettings());
+        eff.Id = row.Id;
+        db.Entry(row).CurrentValues.SetValues(eff);
+        await db.SaveChangesAsync();
+        _s = eff;
+        _s.Id = row.Id;
+        _password = null;
+        _ok = true;
+        _message = "Gespeichert.";
+    }
+
+    private async Task TestAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_testRecipient)) { _ok = false; _message = "Bitte Empfänger angeben."; return; }
+        _testing = true;
+        try
+        {
+            await Sender.SendTestAsync(Effective(), _testRecipient.Trim(), CancellationToken.None);
+            _ok = true;
+            _message = $"Test-E-Mail an {_testRecipient} versendet.";
+        }
+        catch (Exception ex)
+        {
+            _ok = false;
+            _message = "Fehler: " + ex.Message;
+        }
+        finally
+        {
+            _testing = false;
+        }
+    }
+}

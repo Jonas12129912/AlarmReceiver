@@ -1,0 +1,149 @@
+@page "/admin/users"
+@attribute [Authorize(Roles = Roles.Administrator)]
+@inject IDbContextFactory<AlarmDbContext> DbFactory
+@inject UserService UserService
+@inject AuthenticationStateProvider Auth
+
+<PageTitle>Benutzer – AlarmReceiver</PageTitle>
+<h1>Benutzer</h1>
+
+<div class="cols">
+    <div class="card grow">
+        <table class="grid">
+            <thead><tr><th>Benutzername</th><th>Anzeigename</th><th>Rolle</th><th>aktiv</th><th>Letzte Anmeldung</th><th></th></tr></thead>
+            <tbody>
+                @foreach (var u in _users)
+                {
+                    <tr class="@(u.Enabled ? "" : "disabled")">
+                        <td>@u.UserName</td>
+                        <td>@u.DisplayName</td>
+                        <td>@Roles.Display(u.Role)</td>
+                        <td>@(u.Enabled ? "ja" : "nein")</td>
+                        <td>@Format.LocalTime(u.LastLoginUtc)</td>
+                        <td><button class="btn small" @onclick="() => Edit(u)">Bearbeiten</button></td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+        <button class="btn" @onclick="() => Edit(new AppUser { Role = UserRole.ReadOnly })">Neuer Benutzer</button>
+        <p class="muted small">
+            <strong>Administrator</strong>: sämtliche Konfiguration. <strong>Bediener</strong>: Kalenderänderungen, Feiertage, Ansichten.
+            <strong>Nur Lesen</strong>: Übersicht und Meldungen einsehen.
+        </p>
+    </div>
+
+    @if (_edit is not null)
+    {
+        <div class="card">
+            <h3>@(_edit.Id == 0 ? "Neuer Benutzer" : $"Benutzer {_edit.UserName}")</h3>
+            <label>Benutzername <input @bind="_edit.UserName" maxlength="100" disabled="@(_edit.Id != 0)" /></label>
+            <label>Anzeigename <input @bind="_edit.DisplayName" maxlength="200" /></label>
+            <label>Rolle
+                <select @bind="_edit.Role">
+                    @foreach (var r in Enum.GetValues<UserRole>().Reverse())
+                    {
+                        <option value="@r">@Roles.Display(r)</option>
+                    }
+                </select>
+            </label>
+            <label class="check"><input type="checkbox" @bind="_edit.Enabled" /> aktiv</label>
+            <label>@(_edit.Id == 0 ? "Passwort" : "Neues Passwort (leer = unverändert)")
+                <input type="password" @bind="_password" autocomplete="new-password" />
+            </label>
+            @if (_error is not null) { <div class="alert error">@_error</div> }
+            <div class="actions">
+                <button class="btn primary" @onclick="SaveAsync">Speichern</button>
+                <button class="btn" @onclick="() => _edit = null">Abbrechen</button>
+                @if (_edit.Id != 0 && _edit.Id != _myId)
+                {
+                    <button class="btn danger" @onclick="DeleteAsync">Löschen</button>
+                }
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private List<AppUser> _users = [];
+    private AppUser? _edit;
+    private string? _password, _error;
+    private int? _myId;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _myId = (await Auth.GetAuthenticationStateAsync()).User.UserId();
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        _users = await db.Users.AsNoTracking().OrderBy(u => u.UserName).ToListAsync();
+    }
+
+    private void Edit(AppUser u)
+    {
+        _error = null;
+        _password = null;
+        _edit = new AppUser { Id = u.Id, UserName = u.UserName, DisplayName = u.DisplayName, Role = u.Role, Enabled = u.Enabled };
+    }
+
+    private async Task SaveAsync()
+    {
+        _error = null;
+        var e = _edit!;
+        if (string.IsNullOrWhiteSpace(e.UserName)) { _error = "Benutzername fehlt."; return; }
+        if (e.Id == _myId && (e.Role != UserRole.Administrator || !e.Enabled))
+        {
+            _error = "Sie können sich nicht selbst die Administratorrechte entziehen oder sich deaktivieren.";
+            return;
+        }
+        if (e.Id == 0 || !string.IsNullOrEmpty(_password))
+        {
+            if (UserService.ValidatePassword(_password) is { } pe) { _error = pe; return; }
+        }
+
+        await using var db = await DbFactory.CreateDbContextAsync();
+        AppUser user;
+        if (e.Id == 0)
+        {
+            if (await db.Users.AnyAsync(u => u.UserName == e.UserName.Trim())) { _error = "Benutzername ist bereits vergeben."; return; }
+            user = new AppUser { UserName = e.UserName.Trim(), CreatedUtc = DateTime.UtcNow };
+            db.Users.Add(user);
+        }
+        else
+        {
+            user = await db.Users.FirstAsync(u => u.Id == e.Id);
+        }
+
+        user.DisplayName = e.DisplayName;
+        user.Role = e.Role;
+        user.Enabled = e.Enabled;
+        if (!string.IsNullOrEmpty(_password)) user.PasswordHash = UserService.Hash(user, _password);
+
+        if (!await HasOtherAdminAsync(db, user)) { _error = "Es muss mindestens ein aktiver Administrator bestehen bleiben."; return; }
+
+        await db.SaveChangesAsync();
+        _edit = null;
+        await LoadAsync();
+    }
+
+    private static async Task<bool> HasOtherAdminAsync(AlarmDbContext db, AppUser changed) =>
+        (changed.Role == UserRole.Administrator && changed.Enabled)
+        || await db.Users.AnyAsync(u => u.Id != changed.Id && u.Role == UserRole.Administrator && u.Enabled);
+
+    private async Task DeleteAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var user = await db.Users.FirstAsync(u => u.Id == _edit!.Id);
+        db.Users.Remove(user);
+        if (!await db.Users.AnyAsync(u => u.Id != user.Id && u.Role == UserRole.Administrator && u.Enabled))
+        {
+            _error = "Der letzte Administrator kann nicht gelöscht werden.";
+            return;
+        }
+        await db.SaveChangesAsync();
+        _edit = null;
+        await LoadAsync();
+    }
+}

@@ -1,0 +1,127 @@
+@page "/admin/holidays"
+@attribute [Authorize(Roles = Roles.Operator)]
+@using AlarmReceiver.Core.Scheduling
+@inject IDbContextFactory<AlarmDbContext> DbFactory
+@inject AuthenticationStateProvider Auth
+
+<PageTitle>Feiertage – AlarmReceiver</PageTitle>
+<h1>Feiertage</h1>
+
+<div class="cols">
+    <div class="card">
+        <h3>Gesetzliche Feiertage</h3>
+        <fieldset disabled="@(!_isAdmin)">
+            <label>Standard-Bundesland
+                <select @bind="_region">
+                    <option value="">nur bundesweite Feiertage</option>
+                    @foreach (var r in GermanHolidays.Regions)
+                    {
+                        <option value="@r.Key">@r.Value</option>
+                    }
+                </select>
+            </label>
+        </fieldset>
+        @if (_isAdmin)
+        {
+            <button class="btn primary" @onclick="SaveRegionAsync">Speichern</button>
+        }
+        <p class="muted small">Gilt für alle Objekte, bei denen in den Stammdaten kein eigenes Bundesland gewählt ist.</p>
+
+        <label>Jahr <input type="number" @bind="_year" @bind:after="StateHasChanged" class="short" /></label>
+        <table class="grid compact">
+            <tbody>
+                @foreach (var h in GermanHolidays.For(_year, _region))
+                {
+                    <tr><td class="nowrap">@h.Date.ToString("ddd dd.MM.yyyy")</td><td>@h.Name</td></tr>
+                }
+            </tbody>
+        </table>
+    </div>
+
+    <div class="card">
+        <h3>Zusätzliche Feiertage / Schließtage</h3>
+        <p class="muted small">Diese Tage verwenden die Feiertagsregel des Zeitplans – für alle Objekte oder nur ein einzelnes.</p>
+        <table class="grid compact">
+            <thead><tr><th>Datum</th><th>Bezeichnung</th><th>gilt für</th><th></th></tr></thead>
+            <tbody>
+                @foreach (var h in _custom)
+                {
+                    <tr class="@(h.Date < DateOnly.FromDateTime(DateTime.Now) ? "disabled" : "")">
+                        <td class="nowrap">@h.Date.ToString("ddd dd.MM.yyyy")</td>
+                        <td>@h.Name</td>
+                        <td>@(h.Site?.Name ?? "alle Objekte")</td>
+                        <td><button class="btn small danger" @onclick="() => DeleteAsync(h.Id)">✕</button></td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+        <div class="formgrid">
+            <label>Datum <input type="date" @bind="_new.Date" /></label>
+            <label>Bezeichnung <input @bind="_new.Name" maxlength="200" /></label>
+            <label>gilt für
+                <select @bind="_newSite">
+                    <option value="0">alle Objekte</option>
+                    @foreach (var s in _sites)
+                    {
+                        <option value="@s.Id">@s.Name</option>
+                    }
+                </select>
+            </label>
+        </div>
+        @if (_error is not null) { <div class="alert error">@_error</div> }
+        <button class="btn primary" @onclick="AddAsync">Hinzufügen</button>
+    </div>
+</div>
+
+@code {
+    private string _region = "";
+    private int _year = DateTime.Now.Year;
+    private bool _isAdmin;
+    private List<CustomHoliday> _custom = [];
+    private List<Site> _sites = [];
+    private CustomHoliday _new = new() { Date = DateOnly.FromDateTime(DateTime.Now) };
+    private int _newSite;
+    private string? _error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _isAdmin = (await Auth.GetAuthenticationStateAsync()).User.IsInRole(Roles.Administrator);
+        await using var db = await DbFactory.CreateDbContextAsync();
+        _region = (await db.Settings.FindAsync(AlarmProcessor.HolidayRegionSetting))?.Value ?? "";
+        _sites = await db.Sites.AsNoTracking().OrderBy(s => s.Name).ToListAsync();
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        _custom = await db.CustomHolidays.AsNoTracking().Include(h => h.Site).OrderByDescending(h => h.Date).Take(500).ToListAsync();
+    }
+
+    private async Task SaveRegionAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var s = await db.Settings.FindAsync(AlarmProcessor.HolidayRegionSetting);
+        if (s is null) db.Settings.Add(s = new AppSetting { Key = AlarmProcessor.HolidayRegionSetting });
+        s.Value = _region;
+        await db.SaveChangesAsync();
+    }
+
+    private async Task AddAsync()
+    {
+        _error = null;
+        if (string.IsNullOrWhiteSpace(_new.Name)) { _error = "Bitte eine Bezeichnung angeben."; return; }
+        await using var db = await DbFactory.CreateDbContextAsync();
+        db.CustomHolidays.Add(new CustomHoliday { Date = _new.Date, Name = _new.Name.Trim(), SiteId = _newSite == 0 ? null : _newSite });
+        await db.SaveChangesAsync();
+        _new = new CustomHoliday { Date = _new.Date };
+        await LoadAsync();
+    }
+
+    private async Task DeleteAsync(int id)
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        await db.CustomHolidays.Where(h => h.Id == id).ExecuteDeleteAsync();
+        await LoadAsync();
+    }
+}

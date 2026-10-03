@@ -1,0 +1,98 @@
+using AlarmReceiver.Core.Domain;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
+
+namespace AlarmReceiver.Core.Data;
+
+public class AlarmDbContext(DbContextOptions<AlarmDbContext> options) : DbContext(options)
+{
+    public DbSet<Site> Sites => Set<Site>();
+    public DbSet<Contact> Contacts => Set<Contact>();
+    public DbSet<Line> Lines => Set<Line>();
+    public DbSet<TransmissionPath> Paths => Set<TransmissionPath>();
+    public DbSet<ArmScheduleEntry> ScheduleEntries => Set<ArmScheduleEntry>();
+    public DbSet<CalendarOverride> CalendarOverrides => Set<CalendarOverride>();
+    public DbSet<CustomHoliday> CustomHolidays => Set<CustomHoliday>();
+    public DbSet<NotificationRule> NotificationRules => Set<NotificationRule>();
+    public DbSet<AlarmEvent> Events => Set<AlarmEvent>();
+    public DbSet<AppUser> Users => Set<AppUser>();
+    public DbSet<Dashboard> Dashboards => Set<Dashboard>();
+    public DbSet<DashboardSite> DashboardSites => Set<DashboardSite>();
+    public DbSet<ReceiverEndpoint> Endpoints => Set<ReceiverEndpoint>();
+    public DbSet<SmtpSettings> SmtpSettings => Set<SmtpSettings>();
+    public DbSet<NotificationOutbox> Outbox => Set<NotificationOutbox>();
+    public DbSet<AppSetting> Settings => Set<AppSetting>();
+
+    protected override void OnModelCreating(ModelBuilder b)
+    {
+        b.Entity<Site>(e =>
+        {
+            e.HasIndex(x => x.IdentNumber).IsUnique();
+            e.HasMany(x => x.Contacts).WithOne(x => x.Site).HasForeignKey(x => x.SiteId).OnDelete(DeleteBehavior.Cascade);
+            e.HasMany(x => x.Lines).WithOne(x => x.Site).HasForeignKey(x => x.SiteId).OnDelete(DeleteBehavior.Cascade);
+            e.HasMany(x => x.Paths).WithOne(x => x.Site).HasForeignKey(x => x.SiteId).OnDelete(DeleteBehavior.Cascade);
+            e.HasMany(x => x.Schedule).WithOne(x => x.Site).HasForeignKey(x => x.SiteId).OnDelete(DeleteBehavior.Cascade);
+            e.HasMany(x => x.Overrides).WithOne(x => x.Site).HasForeignKey(x => x.SiteId).OnDelete(DeleteBehavior.Cascade);
+            e.HasMany(x => x.NotificationRules).WithOne(x => x.Site).HasForeignKey(x => x.SiteId).OnDelete(DeleteBehavior.Cascade);
+            e.Ignore(x => x.AddressLine);
+        });
+
+        b.Entity<Line>(e =>
+        {
+            e.HasIndex(x => new { x.SiteId, x.Number }).IsUnique();
+            e.HasMany(x => x.NotificationRules).WithOne(x => x.Line).HasForeignKey(x => x.LineId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        b.Entity<TransmissionPath>(e =>
+        {
+            e.HasIndex(x => new { x.SiteId, x.Role }).IsUnique();
+            e.HasIndex(x => x.KeyNumber);
+        });
+
+        b.Entity<NotificationRule>()
+            .HasOne(x => x.Contact).WithMany().HasForeignKey(x => x.ContactId).OnDelete(DeleteBehavior.Cascade);
+
+        b.Entity<CalendarOverride>().HasIndex(x => new { x.SiteId, x.StartDate });
+
+        b.Entity<CustomHoliday>(e =>
+        {
+            e.HasIndex(x => x.Date);
+            e.HasOne(x => x.Site).WithMany().HasForeignKey(x => x.SiteId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        b.Entity<AlarmEvent>(e =>
+        {
+            e.HasIndex(x => x.ReceivedUtc);
+            e.HasIndex(x => new { x.SiteId, x.ReceivedUtc });
+            e.HasOne(x => x.Site).WithMany().HasForeignKey(x => x.SiteId).OnDelete(DeleteBehavior.SetNull);
+        });
+
+        b.Entity<AppUser>().HasIndex(x => x.UserName).IsUnique();
+
+        b.Entity<Dashboard>().HasMany(x => x.Sites).WithOne(x => x.Dashboard).HasForeignKey(x => x.DashboardId).OnDelete(DeleteBehavior.Cascade);
+        b.Entity<DashboardSite>().HasOne(x => x.Site).WithMany().HasForeignKey(x => x.SiteId).OnDelete(DeleteBehavior.Cascade);
+
+        b.Entity<ReceiverEndpoint>().HasIndex(x => new { x.BindAddress, x.Port }).IsUnique();
+
+        b.Entity<NotificationOutbox>(e =>
+        {
+            e.HasIndex(x => new { x.SentUtc, x.Abandoned });
+            e.HasOne(x => x.Event).WithMany().HasForeignKey(x => x.EventId).OnDelete(DeleteBehavior.SetNull);
+        });
+
+        // Alle DateTime-Werte sind UTC; SQLite liefert sie ohne Kind zurück.
+        var utc = new ValueConverter<DateTime, DateTime>(v => v.ToUniversalTime(), v => DateTime.SpecifyKind(v, DateTimeKind.Utc));
+        var utcNullable = new ValueConverter<DateTime?, DateTime?>(
+            v => v.HasValue ? v.Value.ToUniversalTime() : v,
+            v => v.HasValue ? DateTime.SpecifyKind(v.Value, DateTimeKind.Utc) : v);
+
+        foreach (var entity in b.Model.GetEntityTypes())
+        {
+            foreach (var prop in entity.GetProperties())
+            {
+                if (prop.ClrType == typeof(DateTime)) prop.SetValueConverter(utc);
+                else if (prop.ClrType == typeof(DateTime?)) prop.SetValueConverter(utcNullable);
+            }
+        }
+    }
+}

@@ -1,0 +1,86 @@
+using AlarmReceiver.Components;
+using AlarmReceiver.Core;
+using AlarmReceiver.Core.Data;
+using AlarmReceiver.Core.Services;
+using AlarmReceiver.Modules.Vds2465;
+using AlarmReceiver.Security;
+using AlarmReceiver.Ui;
+using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.EntityFrameworkCore;
+
+var builder = WebApplication.CreateBuilder(args);
+
+builder.Host.UseWindowsService(o => o.ServiceName = "AlarmReceiver");
+
+var dataDir = builder.Configuration["AlarmReceiver:DataDirectory"];
+if (string.IsNullOrWhiteSpace(dataDir))
+    dataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "AlarmReceiver");
+dataDir = Path.GetFullPath(dataDir, builder.Environment.ContentRootPath);
+Directory.CreateDirectory(dataDir);
+
+var connectionString = builder.Configuration.GetConnectionString("AlarmDb")
+    ?? $"Data Source={Path.Combine(dataDir, "alarmreceiver.db")};Cache=Shared;Default Timeout=30";
+
+var dataProtection = builder.Services.AddDataProtection()
+    .SetApplicationName("AlarmReceiver")
+    .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(dataDir, "keys")));
+if (OperatingSystem.IsWindows())
+    dataProtection.ProtectKeysWithDpapi(protectToLocalMachine: true);
+builder.Services.AddSingleton<ISecretProtector, DataProtectionSecretProtector>();
+
+builder.Services.AddAlarmReceiverCore(connectionString);
+builder.Services.AddVds2465Module(builder.Configuration);
+
+builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
+    .AddCookie(o =>
+    {
+        o.LoginPath = "/login";
+        o.AccessDeniedPath = "/access-denied";
+        o.ExpireTimeSpan = TimeSpan.FromHours(12);
+        o.SlidingExpiration = true;
+        o.Cookie.Name = "AlarmReceiver.Auth";
+        o.Cookie.HttpOnly = true;
+        o.Cookie.SameSite = SameSiteMode.Strict;
+        o.Events.OnValidatePrincipal = UserPrincipal.ValidateAsync;
+    });
+builder.Services.AddAuthorization();
+builder.Services.AddCascadingAuthenticationState();
+builder.Services.AddHttpContextAccessor();
+
+builder.Services.AddRazorComponents().AddInteractiveServerComponents();
+
+var app = builder.Build();
+
+await DatabaseInitializer.InitializeAsync(
+    app.Services.GetRequiredService<IDbContextFactory<AlarmDbContext>>(),
+    app.Services.GetRequiredService<UserService>(),
+    app.Configuration["AlarmReceiver:InitialAdminPassword"] ?? "admin",
+    app.Logger);
+if (app.Configuration.GetValue<bool>("AlarmReceiver:SeedDemoData"))
+    await DatabaseInitializer.SeedDemoAsync(app.Services.GetRequiredService<IDbContextFactory<AlarmDbContext>>());
+
+if (!app.Environment.IsDevelopment())
+{
+    app.UseExceptionHandler("/error", createScopeForErrors: true);
+}
+
+app.UseAuthentication();
+app.UseAuthorization();
+app.UseAntiforgery();
+
+app.MapPost("/account/logout", async (HttpContext ctx, IAntiforgery antiforgery) =>
+{
+    await antiforgery.ValidateRequestAsync(ctx);
+    await ctx.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+    return Results.Redirect("/login");
+});
+
+app.MapGet("/api/events.csv", EventExport.ExportCsvAsync).RequireAuthorization();
+
+app.MapStaticAssets();
+app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
+
+app.Run();

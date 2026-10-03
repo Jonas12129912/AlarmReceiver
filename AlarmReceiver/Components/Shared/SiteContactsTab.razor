@@ -1,0 +1,68 @@
+@inject SiteAdminService Admin
+
+<div class="card">
+    <p class="muted">Bis zu @Site.MaxContacts Ansprechpartner. Welcher Ansprechpartner bei welcher Linie benachrichtigt wird, wird im Reiter „Benachrichtigung“ festgelegt.</p>
+    <fieldset disabled="@(!CanEdit)">
+        <table class="grid">
+            <thead><tr><th>#</th><th>Name *</th><th>Funktion</th><th>E-Mail</th><th>Mobilnummer</th><th></th></tr></thead>
+            <tbody>
+                @for (int i = 0; i < _contacts.Count; i++)
+                {
+                    var c = _contacts[i];
+                    var idx = i;
+                    <tr>
+                        <td>@(i + 1)</td>
+                        <td><input @bind="c.Name" maxlength="200" /></td>
+                        <td><input @bind="c.Function" maxlength="100" /></td>
+                        <td><input type="email" @bind="c.Email" maxlength="254" /></td>
+                        <td><input type="tel" @bind="c.MobilePhone" maxlength="40" /></td>
+                        <td class="nowrap">
+                            <button class="btn small" disabled="@(idx == 0)" @onclick="() => Move(idx, -1)">▲</button>
+                            <button class="btn small" disabled="@(idx == _contacts.Count - 1)" @onclick="() => Move(idx, 1)">▼</button>
+                            <button class="btn small danger" @onclick="() => _contacts.RemoveAt(idx)">✕</button>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </fieldset>
+
+    @if (_error is not null) { <div class="alert error">@_error</div> }
+    @if (_saved) { <div class="alert ok">Gespeichert.</div> }
+
+    @if (CanEdit)
+    {
+        <div class="actions">
+            <button class="btn" disabled="@(_contacts.Count >= Site.MaxContacts)" @onclick="() => _contacts.Add(new Contact())">Ansprechpartner hinzufügen</button>
+            <button class="btn primary" @onclick="SaveAsync">Speichern</button>
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Site Site { get; set; } = default!;
+    [Parameter] public bool CanEdit { get; set; }
+    [Parameter] public EventCallback OnSaved { get; set; }
+
+    private List<Contact> _contacts = [];
+    private string? _error;
+    private bool _saved;
+
+    protected override void OnParametersSet() =>
+        _contacts = Site.Contacts.OrderBy(c => c.SortOrder)
+            .Select(c => new Contact { Id = c.Id, Name = c.Name, Function = c.Function, Email = c.Email, MobilePhone = c.MobilePhone })
+            .ToList();
+
+    private void Move(int i, int delta) => (_contacts[i], _contacts[i + delta]) = (_contacts[i + delta], _contacts[i]);
+
+    private async Task SaveAsync()
+    {
+        _saved = false;
+        _error = await Admin.SaveContactsAsync(Site.Id, _contacts);
+        if (_error is null)
+        {
+            _saved = true;
+            await OnSaved.InvokeAsync();
+        }
+    }
+}

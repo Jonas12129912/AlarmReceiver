@@ -1,0 +1,41 @@
+@inherits LayoutComponentBase
+
+<div class="shell">
+    <header class="topbar">
+        <a class="brand" href="/">AlarmReceiver</a>
+        <AuthorizeView>
+            <Authorized>
+                <nav class="mainnav">
+                    <NavLink href="/" Match="NavLinkMatch.All">Übersicht</NavLink>
+                    <NavLink href="/events">Meldungen</NavLink>
+                    <NavLink href="/sites">Objekte</NavLink>
+                    <AuthorizeView Roles="@Roles.Operator" Context="op">
+                        <NavLink href="/dashboards">Ansichten</NavLink>
+                        <NavLink href="/admin/holidays">Feiertage</NavLink>
+                    </AuthorizeView>
+                    <AuthorizeView Roles="@Roles.Administrator" Context="adm">
+                        <NavLink href="/admin/receivers">Empfang</NavLink>
+                        <NavLink href="/admin/email">E-Mail</NavLink>
+                        <NavLink href="/admin/users">Benutzer</NavLink>
+                    </AuthorizeView>
+                </nav>
+                <div class="userbox">
+                    <NavLink href="/account">@context.User.FindFirst("display_name")?.Value</NavLink>
+                    <form method="post" action="account/logout">
+                        <AntiforgeryToken />
+                        <button type="submit" class="linkbtn">Abmelden</button>
+                    </form>
+                </div>
+            </Authorized>
+        </AuthorizeView>
+    </header>
+    <main class="content">
+        @Body
+    </main>
+</div>
+
+<div id="blazor-error-ui" data-nosnippet>
+    Es ist ein Fehler aufgetreten.
+    <a href="." class="reload">Neu laden</a>
+    <span class="dismiss">🗙</span>
+</div>

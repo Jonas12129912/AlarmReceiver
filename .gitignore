@@ -1,0 +1,11 @@
+bin/
+obj/
+.vs/
+*.user
+App_Data/
+*.db
+*.db-shm
+*.db-wal
+TestResults/
+publish/
+.claude/settings.local.json

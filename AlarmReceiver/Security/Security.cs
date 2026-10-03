@@ -1,0 +1,72 @@
+using System.Security.Claims;
+using AlarmReceiver.Core.Data;
+using AlarmReceiver.Core.Domain;
+using AlarmReceiver.Core.Services;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.EntityFrameworkCore;
+
+namespace AlarmReceiver.Security;
+
+/// <summary>Rollennamen. Höhere Rollen erhalten die Rollenclaims der niedrigeren zusätzlich.</summary>
+public static class Roles
+{
+    public const string Administrator = nameof(UserRole.Administrator);
+    public const string Operator = nameof(UserRole.Operator);
+    public const string ReadOnly = nameof(UserRole.ReadOnly);
+
+    public static string Display(UserRole r) => r switch
+    {
+        UserRole.Administrator => "Administrator",
+        UserRole.Operator => "Bediener",
+        _ => "Nur Lesen",
+    };
+}
+
+public static class UserPrincipal
+{
+    public static ClaimsPrincipal Create(AppUser user)
+    {
+        var claims = new List<Claim>
+        {
+            new(ClaimTypes.NameIdentifier, user.Id.ToString()),
+            new(ClaimTypes.Name, user.UserName),
+            new("display_name", user.DisplayName ?? user.UserName),
+            new("pwd_stamp", Stamp(user)),
+        };
+        foreach (var role in Enum.GetValues<UserRole>().Where(r => r <= user.Role))
+            claims.Add(new Claim(ClaimTypes.Role, role.ToString()));
+        return new ClaimsPrincipal(new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme));
+    }
+
+    public static int? UserId(this ClaimsPrincipal p) =>
+        int.TryParse(p.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;
+
+    /// <summary>Ändert sich bei Passwort-, Rollen- oder Statusänderung und macht bestehende Anmeldungen ungültig.</summary>
+    private static string Stamp(AppUser u) =>
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes($"{u.PasswordHash}|{u.Role}|{u.Enabled}")))[..16];
+
+    public static async Task ValidateAsync(CookieValidatePrincipalContext ctx)
+    {
+        var id = ctx.Principal?.UserId();
+        var factory = ctx.HttpContext.RequestServices.GetRequiredService<IDbContextFactory<AlarmDbContext>>();
+        await using var db = await factory.CreateDbContextAsync();
+        var user = id is null ? null : await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == id);
+        if (user is not { Enabled: true } || ctx.Principal!.FindFirstValue("pwd_stamp") != Stamp(user))
+        {
+            ctx.RejectPrincipal();
+            await ctx.HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+        }
+    }
+}
+
+public sealed class DataProtectionSecretProtector(IDataProtectionProvider provider) : ISecretProtector
+{
+    private readonly IDataProtector _protector = provider.CreateProtector("AlarmReceiver.Secrets.v1");
+
+    public string Protect(string plain) => _protector.Protect(plain);
+
+    public string Unprotect(string protectedValue) => _protector.Unprotect(protectedValue);
+}
