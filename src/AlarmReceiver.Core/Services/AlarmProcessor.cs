@@ -1,6 +1,7 @@
 using System.Threading.Channels;
 using AlarmReceiver.Core.Data;
 using AlarmReceiver.Core.Domain;
+using AlarmReceiver.Core.EventCodes;
 using AlarmReceiver.Core.Modules;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Hosting;
@@ -23,6 +24,7 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
     private readonly LiveUpdates _live;
     private readonly TimeProvider _time;
     private readonly ISecretProtector _protector;
+    private readonly EventCodeCatalog? _eventCodes;
     private readonly ILogger<AlarmProcessor> _logger;
     private readonly Dictionary<(int SiteId, PathRole Role), Guid> _activeConnections = [];
     private readonly Dictionary<string, DateTime> _problemThrottle = [];
@@ -30,9 +32,10 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
     private sealed record WorkItem(Func<WorkContext, Task> Work, TaskCompletionSource Done);
 
     public AlarmProcessor(IDbContextFactory<AlarmDbContext> dbFactory, TransmitterDirectory directory, LiveUpdates live,
-        TimeProvider time, ISecretProtector protector, ILogger<AlarmProcessor> logger)
+        TimeProvider time, ISecretProtector protector, ILogger<AlarmProcessor> logger, EventCodeCatalog? eventCodes = null)
     {
         _protector = protector;
+        _eventCodes = eventCodes;
         _dbFactory = dbFactory;
         _directory = directory;
         _live = live;
@@ -47,7 +50,7 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
     public TimeZoneInfo TimeZone => _time.LocalTimeZone;
 
     /// <summary>Kontext eines Arbeitsschritts: DB-Kontext und gesammelte Ereignisse.</summary>
-    public sealed class WorkContext(AlarmDbContext db, DateTime nowUtc, TimeZoneInfo tz, CancellationToken ct)
+    public sealed class WorkContext(AlarmDbContext db, DateTime nowUtc, TimeZoneInfo tz, CancellationToken ct, EventCodeTable? eventCodes = null)
     {
         public AlarmDbContext Db { get; } = db;
         public DateTime NowUtc { get; } = nowUtc;
@@ -65,7 +68,7 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
         }
 
         public Task NotifyAsync(Site site, AlarmEvent e, int? lineId, bool activation) =>
-            NotificationPlanner.PlanAsync(Db, site, e, lineId, activation, TimeZone, NowUtc, Ct);
+            NotificationPlanner.PlanAsync(Db, site, e, lineId, activation, TimeZone, NowUtc, Ct, eventCodes);
     }
 
     /// <summary>Führt einen Arbeitsschritt in der Verarbeitungswarteschlange aus und wartet auf die Speicherung.</summary>
@@ -97,7 +100,7 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
             try
             {
                 await using var db = await _dbFactory.CreateDbContextAsync(stoppingToken);
-                var ctx = new WorkContext(db, _time.GetUtcNow().UtcDateTime, _time.LocalTimeZone, stoppingToken);
+                var ctx = new WorkContext(db, _time.GetUtcNow().UtcDateTime, _time.LocalTimeZone, stoppingToken, _eventCodes?.Current);
                 await item.Work(ctx);
                 await db.SaveChangesAsync(stoppingToken);
                 item.Done.TrySetResult();
@@ -229,6 +232,7 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
                 var device = Base(EventKind.DeviceMessage);
                 device.TransmittedText = Truncate(s.Text, 500);
                 device.Details = Truncate(s.Description, 1000);
+                device.MessageCode = s.MessageCode;
                 device.IsCritical = s.Active;
                 ctx.AddEvent(device);
                 await ctx.NotifyAsync(site, device, null, s.Active);
@@ -249,6 +253,7 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
                 unknown.LineNumber = s.LineNumber;
                 unknown.TransmittedText = Truncate(s.Text, 500);
                 unknown.Details = Truncate(s.Description, 1000);
+                unknown.MessageCode = s.MessageCode;
                 unknown.IsCritical = s.Active && s.Armed is null;
                 ctx.AddEvent(unknown);
                 continue;
@@ -263,6 +268,7 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
             ev.ConfiguredText = line.Text;
             ev.TransmittedText = Truncate(s.Text, 500);
             ev.Details = Truncate(s.Description, 1000);
+            ev.MessageCode = s.MessageCode;
 
             if (line.Type == LineType.ArmState)
             {

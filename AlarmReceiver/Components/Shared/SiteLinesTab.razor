@@ -1,3 +1,6 @@
+@using AlarmReceiver.Core.EventCodes
+@inject EventCodeCatalog Codes
+@inject IDbContextFactory<AlarmDbContext> DbFactory
 @inject SiteAdminService Admin
 
 <div class="card">
@@ -18,6 +21,31 @@
                 </select>
             </label>
             <button class="btn" @onclick="AddRange">Hinzufügen</button>
+        </div>
+    }
+
+    @if (CanEdit && _suggestions.Count > 0)
+    {
+        <div class="alert">
+            <strong>Gemeldete, nicht angelegte Linien</strong>
+            @if (Codes.Current.IsEmpty)
+            {
+                <span class="muted">(ohne Eventcodetabelle VdS 2465-5 ohne Typvorschlag)</span>
+            }
+            <table class="grid compact">
+                <thead><tr><th>Nr.</th><th>Letzte Meldung</th><th>Vorschlag</th><th></th></tr></thead>
+                <tbody>
+                    @foreach (var s in _suggestions.Where(s => _lines.All(l => l.Number != s.Number)))
+                    {
+                        <tr>
+                            <td class="num">@s.Number</td>
+                            <td>@Format.LocalTime(s.LastUtc) @s.CodeText</td>
+                            <td>@Format.LineType(s.Type): @s.Text</td>
+                            <td><button class="btn small" @onclick="() => Adopt(s)">Übernehmen</button></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
         </div>
     }
 
@@ -65,8 +93,40 @@
     private string? _error;
     private bool _saved;
 
-    protected override void OnParametersSet() =>
+    private sealed record Suggestion(int Number, DateTime LastUtc, string? CodeText, LineType Type, string Text);
+    private List<Suggestion> _suggestions = [];
+
+    protected override async Task OnParametersSetAsync()
+    {
         _lines = Site.Lines.Select(l => new Line { Id = l.Id, Number = l.Number, Type = l.Type, Text = l.Text, Enabled = l.Enabled }).ToList();
+        if (CanEdit) _suggestions = await LoadSuggestionsAsync();
+    }
+
+    /// <summary>Linien, zu denen Meldungen eingingen, die aber nicht angelegt sind – mit Typ und Text aus VdS 2465-5.</summary>
+    private async Task<List<Suggestion>> LoadSuggestionsAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var rows = await db.Events.AsNoTracking()
+            .Where(e => e.SiteId == Site.Id && e.Kind == EventKind.UnknownLine && e.LineNumber != null)
+            .OrderByDescending(e => e.Id).Take(5000)
+            .Select(e => new { Number = e.LineNumber!.Value, e.ReceivedUtc, e.MessageCode })
+            .ToListAsync();
+        rows = rows.DistinctBy(r => r.Number).ToList(); // jeweils die letzte Meldung je Linie
+        var codes = Codes.Current;
+        return rows.Where(r => r.Number is >= 1 and <= Site.MaxLines).OrderBy(r => r.Number).Select(r =>
+        {
+            var entry = r.MessageCode is { } mc ? codes.ForVds2465(mc) : null;
+            return entry is null
+                ? new Suggestion(r.Number, r.ReceivedUtc, r.MessageCode is { } c ? $"(Meldungsart {c:X2}H)" : null, LineType.Alarm, $"Linie {r.Number}")
+                : new Suggestion(r.Number, r.ReceivedUtc, entry.DisplayText, EventCodeTable.SuggestLineType(entry), entry.Text);
+        }).ToList();
+    }
+
+    private void Adopt(Suggestion s)
+    {
+        if (_lines.All(l => l.Number != s.Number))
+            _lines.Add(new Line { Number = s.Number, Type = s.Type, Text = s.Text, Enabled = true });
+    }
 
     private void AddRange()
     {

@@ -1,3 +1,5 @@
+@inject AlarmReceiver.Core.EventCodes.EventCodeCatalog EventCodes
+
 <div class="tablewrap">
     <table class="grid events">
         <thead>
@@ -7,6 +9,10 @@
                 <th>Objekt</th>
                 <th>Linie</th>
                 <th>Status</th>
+                @if (_codes.IsEmpty is false)
+                {
+                    <th>Meldungsart</th>
+                }
                 <th>Linientext</th>
                 <th>Übertragener Text</th>
                 @if (ShowDetails)
@@ -33,6 +39,11 @@
                     </td>
                     <td class="num">@e.LineNumber</td>
                     <td class="nowrap">@Format.Kind(e)@(e.Path is { } p ? $" ({Format.Role(p)})" : "")</td>
+                    @if (_codes.IsEmpty is false)
+                    {
+                        var ec = e.MessageCode is { } mc ? _codes.ForVds2465(mc) : null;
+                        <td title="@(ec is null ? null : $"{_codes.CategoryName(ec.Category)} ({ec.Key}): {ec.Description}")">@ec?.DisplayText</td>
+                    }
                     <td>@e.ConfiguredText</td>
                     <td>@e.TransmittedText</td>
                     @if (ShowDetails)
@@ -43,7 +54,7 @@
             }
             @if (Events.Count == 0)
             {
-                <tr><td colspan="8" class="muted">Keine Meldungen.</td></tr>
+                <tr><td colspan="9" class="muted">Keine Meldungen.</td></tr>
             }
         </tbody>
     </table>
@@ -52,4 +63,6 @@
 @code {
     [Parameter, EditorRequired] public IReadOnlyList<AlarmEvent> Events { get; set; } = [];
     [Parameter] public bool ShowDetails { get; set; } = true;
+
+    private AlarmReceiver.Core.EventCodes.EventCodeTable _codes => EventCodes.Current;
 }

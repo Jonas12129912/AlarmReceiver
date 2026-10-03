@@ -281,6 +281,9 @@ public class AlarmEvent
     [MaxLength(500)] public string? TransmittedText { get; set; }
     [MaxLength(1000)] public string? Details { get; set; }
 
+    /// <summary>Übertragene Meldungsart nach VdS 2465 Teil 1 (Klartext über die Eventcodetabelle VdS 2465-5).</summary>
+    public byte? MessageCode { get; set; }
+
     /// <summary>Zeitstempel aus der Übertragung (sofern übermittelt).</summary>
     public DateTimeOffset? TransmitterTimestamp { get; set; }
 

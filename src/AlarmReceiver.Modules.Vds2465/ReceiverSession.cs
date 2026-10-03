@@ -484,7 +484,8 @@ internal sealed class ReceiverSession(
             text,
             m.Describe(),
             m.IsDeviceMessage,
-            StatusOnly: m.Type == RecordType.Status)).ToList();
+            StatusOnly: m.Type == RecordType.Status,
+            MessageCode: m.MessageCode)).ToList();
         signals.AddRange(blockStates.Select(b => new LineSignal(b.Line, b.Active, null, null, "Blockstatus", StatusOnly: true)));
 
         DateTimeOffset? txTime = stamp is { } s ? new DateTimeOffset(s, TimeZoneInfo.Local.GetUtcOffset(s)) : null;

@@ -707,7 +707,7 @@ internal sealed class SecurIpSession(
     }
 
     private static LineSignal ToSignal(SecurIpMessage m, bool statusOnly) =>
-        new(m.Address, m.Active, m.IsArmStateCode ? m.Active : null, null, m.Describe(), m.IsDeviceMessage, statusOnly);
+        new(m.Address, m.Active, m.IsArmStateCode ? m.Active : null, null, m.Describe(), m.IsDeviceMessage, statusOnly, m.MessageCode);
 
     private static VdsRecord AnswerRequest(VdsRecord request)
     {

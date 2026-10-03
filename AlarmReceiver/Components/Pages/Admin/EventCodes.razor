@@ -1,0 +1,153 @@
+@page "/admin/eventcodes"
+@attribute [Authorize(Roles = Roles.Administrator)]
+@using AlarmReceiver.Core.EventCodes
+@inject EventCodeCatalog Catalog
+@inject TimeProvider Time
+
+<PageTitle>Eventcodes – AlarmReceiver</PageTitle>
+<h1>Eventcodetabelle (VdS 2465-5)</h1>
+
+<div class="card">
+    <p class="muted">
+        Die Eventcodetabelle liefert Klartexte und Kategorien zu den übertragenen Meldungsarten (Meldungsliste,
+        E-Mail, CSV-Export) und Vorschläge für den Linientyp. Die Tabelle wird vom VdS-Verlag als CSV-Datei
+        („VdS 2465-5 Eventcodetabelle.csv“) veröffentlicht; sie wird hier unverändert eingelesen und im Datenverzeichnis
+        aufbereitet gespeichert. Eine neue Fassung ersetzt die bisherige.
+    </p>
+
+    @if (_table.IsEmpty)
+    {
+        <p><strong>Keine Tabelle geladen.</strong> Meldungen werden ohne Klartexte der Norm angezeigt.</p>
+    }
+    else
+    {
+        <table class="grid compact">
+            <tbody>
+                <tr><th>Quelle</th><td>@_table.Source</td></tr>
+                <tr><th>Eingelesen</th><td>@Format.LocalTime(_table.ImportedUtc)</td></tr>
+                <tr><th>Einträge</th><td>@_table.Entries.Count (davon @_table.Vds2465Count Meldungsarten VdS 2465)</td></tr>
+            </tbody>
+        </table>
+    }
+
+    <div class="actions">
+        <label>CSV-Datei <InputFile OnChange="ImportAsync" accept=".csv,text/csv" disabled="@_busy" /></label>
+        @if (!_table.IsEmpty)
+        {
+            @if (_confirmRemove)
+            {
+                <button class="btn danger" @onclick="RemoveAsync">Tabelle entfernen</button>
+                <button class="btn" @onclick="() => _confirmRemove = false">Abbrechen</button>
+            }
+            else
+            {
+                <button class="btn" @onclick="() => _confirmRemove = true">Entfernen …</button>
+            }
+        }
+    </div>
+    @if (_busy) { <div class="alert">Datei wird eingelesen …</div> }
+    @if (_error is not null) { <div class="alert error">@_error</div> }
+    @if (_message is not null) { <div class="alert ok">@_message</div> }
+</div>
+
+@if (!_table.IsEmpty)
+{
+    <div class="card">
+        <div class="actions">
+            <label>Kategorie
+                <select @bind="_category">
+                    <option value="0">alle</option>
+                    @foreach (var c in _table.Categories.OrderBy(c => c.Key))
+                    {
+                        <option value="@c.Key">@c.Key – @c.Value</option>
+                    }
+                </select>
+            </label>
+            <label>Herkunft
+                <select @bind="_schema">
+                    <option value="">alle</option>
+                    @foreach (var s in _table.Entries.Select(e => e.Schema).OfType<string>().Distinct().Order())
+                    {
+                        <option value="@s">@s</option>
+                    }
+                </select>
+            </label>
+            <label>Suche <input @bind="_search" @bind:event="oninput" placeholder="Text oder Code" /></label>
+        </div>
+        <div class="tablewrap">
+            <table class="grid compact">
+                <thead><tr><th>Kat./Code/Zustand</th><th>Meldungstext</th><th>Zustand</th><th>Herkunft</th><th>Code</th><th>Beschreibung</th></tr></thead>
+                <tbody>
+                    @foreach (var e in Filtered.Take(MaxRows))
+                    {
+                        <tr>
+                            <td class="nowrap">@e.Key</td>
+                            <td>@e.Text</td>
+                            <td>@e.StateText</td>
+                            <td class="nowrap">@e.Schema</td>
+                            <td>@e.SourceCode</td>
+                            <td class="details">@e.Description</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        @if (Filtered.Skip(MaxRows).Any())
+        {
+            <p class="muted">Es werden die ersten @MaxRows Treffer angezeigt.</p>
+        }
+    </div>
+}
+
+@code {
+    private const int MaxRows = 300;
+    private const long MaxFileSize = 64 * 1024 * 1024;
+
+    private EventCodeTable _table = EventCodeTable.Empty;
+    private string? _error, _message, _search, _schema = EventCodeTable.Vds2465Schema;
+    private int _category;
+    private bool _busy, _confirmRemove;
+
+    protected override void OnInitialized() => _table = Catalog.Current;
+
+    private IEnumerable<EventCodeEntry> Filtered => _table.Entries
+        .Where(e => _category == 0 || e.Category == _category)
+        .Where(e => string.IsNullOrEmpty(_schema) || e.Schema == _schema)
+        .Where(e => string.IsNullOrWhiteSpace(_search)
+            || e.Text.Contains(_search.Trim(), StringComparison.OrdinalIgnoreCase)
+            || e.StateText?.Contains(_search.Trim(), StringComparison.OrdinalIgnoreCase) == true
+            || string.Equals(e.SourceCode, _search.Trim(), StringComparison.OrdinalIgnoreCase)
+            || e.Key.StartsWith(_search.Trim(), StringComparison.Ordinal));
+
+    private async Task ImportAsync(InputFileChangeEventArgs args)
+    {
+        _error = _message = null;
+        _busy = true;
+        try
+        {
+            await using var stream = args.File.OpenReadStream(MaxFileSize);
+            _table = await Catalog.ImportCsvAsync(stream, args.File.Name, Time.GetUtcNow().UtcDateTime);
+            _message = $"{_table.Entries.Count} Einträge eingelesen, davon {_table.Vds2465Count} Meldungsarten VdS 2465.";
+        }
+        catch (FormatException ex)
+        {
+            _error = "Die Datei konnte nicht eingelesen werden: " + ex.Message;
+        }
+        catch (IOException ex)
+        {
+            _error = "Fehler beim Hochladen: " + ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task RemoveAsync()
+    {
+        await Catalog.RemoveAsync();
+        _table = Catalog.Current;
+        _confirmRemove = false;
+        _message = "Tabelle entfernt.";
+    }
+}

@@ -1,6 +1,7 @@
 using System.Text;
 using AlarmReceiver.Core.Data;
 using AlarmReceiver.Core.Domain;
+using AlarmReceiver.Core.EventCodes;
 using Microsoft.EntityFrameworkCore;
 
 namespace AlarmReceiver.Core.Services;
@@ -11,7 +12,7 @@ public static class NotificationPlanner
     /// <param name="lineId">Linie des Ereignisses; null = Systemereignis des Objekts.</param>
     /// <param name="activation">true: Auslösung/Scharf/Ausfall, false: Rücksetzung/Unscharf/Wiederherstellung.</param>
     public static async Task PlanAsync(AlarmDbContext db, Site site, AlarmEvent ev, int? lineId, bool activation,
-        TimeZoneInfo tz, DateTime nowUtc, CancellationToken ct)
+        TimeZoneInfo tz, DateTime nowUtc, CancellationToken ct, EventCodeTable? eventCodes = null)
     {
         if (!site.Enabled) return;
 
@@ -31,7 +32,7 @@ public static class NotificationPlanner
                 Channel = rule.Channel,
                 Recipient = rule.Contact.Email!,
                 Subject = Subject(site, ev),
-                Body = Body(site, ev, rule.Contact, tz),
+                Body = Body(site, ev, rule.Contact, tz, eventCodes),
                 CreatedUtc = nowUtc,
                 NextAttemptUtc = nowUtc,
             });
@@ -74,7 +75,7 @@ public static class NotificationPlanner
         return sb.ToString();
     }
 
-    private static string Body(Site site, AlarmEvent ev, Contact contact, TimeZoneInfo tz)
+    private static string Body(Site site, AlarmEvent ev, Contact contact, TimeZoneInfo tz, EventCodeTable? eventCodes)
     {
         var local = TimeZoneInfo.ConvertTimeFromUtc(ev.ReceivedUtc, tz);
         var sb = new StringBuilder();
@@ -86,6 +87,8 @@ public static class NotificationPlanner
         if (ev.LineNumber is { } n) sb.AppendLine($"Linie:             {n}");
         if (!string.IsNullOrWhiteSpace(ev.ConfiguredText)) sb.AppendLine($"Linientext:        {ev.ConfiguredText}");
         if (!string.IsNullOrWhiteSpace(ev.TransmittedText)) sb.AppendLine($"Übertragener Text: {ev.TransmittedText}");
+        if (ev.MessageCode is { } mc && eventCodes?.ForVds2465(mc) is { } code)
+            sb.AppendLine($"Meldungsart:       {code.DisplayText} ({eventCodes.CategoryName(code.Category)}, VdS 2465-5 {code.Key})");
         if (!string.IsNullOrWhiteSpace(ev.Details)) sb.AppendLine($"Details:           {ev.Details}");
         if (ev.Path is { } p) sb.AppendLine($"Übertragungsweg:   {(p == PathRole.Primary ? "Primär" : "Sekundär")}");
         sb.AppendLine($"Empfangen:         {local:dd.MM.yyyy HH:mm:ss}");

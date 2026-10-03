@@ -91,6 +91,17 @@ optional. Empfangsports Standard: 4200 = Primärweg, 4201 = Sekundärweg.
   Reihenfolge = AES-Schlüsselbytes) und INIT_KEY-Darstellung am Gerät prüfen. Der ÜE-Simulator
   (`Simulation/SecurIpTransmitterSimulator`) nutzt dieselbe Implementierung und ersetzt diesen Test nicht.
 
+## Eventcodetabelle (VdS 2465-5)
+
+Optional. Unter „Eventcodes“ (Administrator) wird die vom VdS-Verlag veröffentlichte Datei
+„VdS 2465-5 Eventcodetabelle.csv“ unverändert hochgeladen; sie wird geprüft und kompakt als `eventcodes.json` im
+Datenverzeichnis abgelegt (die Datei selbst ist nicht Teil des Repositorys). Damit erscheinen zu jeder übertragenen
+Meldungsart (VdS 2465 Teil 1, beide Module) Klartext, Zustand und Kategorie in Meldungsliste, E-Mail und CSV-Export;
+die Meldungsart wird je Ereignis gespeichert, sodass auch ältere Meldungen nach dem Einlesen Klartexte zeigen.
+Im Reiter „Meldelinien“ werden gemeldete, aber nicht angelegte Linien mit Typ- und Textvorschlag angeboten
+(Brand/Überfall/Einbruch/Medizin → Alarm, Sabotage/Störung/Gerät → Störung, Sicherungs-/Internbereich →
+Scharf/Unscharf, sonst Technisch). Teil 5 ändert das Übertragungsprotokoll nicht.
+
 ## Einsatzzweck
 
 AlarmReceiver dient als **Zweitinformationsquelle**. Die primäre Aufschaltung erfolgt weiterhin auf eine nach

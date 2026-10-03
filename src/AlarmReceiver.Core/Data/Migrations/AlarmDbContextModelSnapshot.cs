@@ -43,6 +43,9 @@ namespace AlarmReceiver.Core.Data.Migrations
                     b.Property<int?>("LineType")
                         .HasColumnType("INTEGER");
 
+                    b.Property<byte?>("MessageCode")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("ModuleId")
                         .HasMaxLength(50)
                         .HasColumnType("TEXT");

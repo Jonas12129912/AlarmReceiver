@@ -12,7 +12,7 @@ public static class EventExport
 
     /// <summary>CSV-Export der Meldungshistorie mit denselben Filtern wie die Oberfläche.</summary>
     public static async Task<IResult> ExportCsvAsync(
-        IDbContextFactory<AlarmDbContext> dbFactory,
+        IDbContextFactory<AlarmDbContext> dbFactory, AlarmReceiver.Core.EventCodes.EventCodeCatalog eventCodes,
         int? site, DateOnly? from, DateOnly? to, EventCategory? category, bool? tests, string? text,
         CancellationToken ct)
     {
@@ -25,8 +25,9 @@ public static class EventExport
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var rows = await query.Apply(db.Events.AsNoTracking(), TimeZoneInfo.Local).Take(MaxRows).ToListAsync(ct);
 
+        var codes = eventCodes.Current;
         var sb = new StringBuilder();
-        sb.AppendLine("Empfangen;Zeit AÜE;Objekt;Weg;Linie;Ereignis;Linientext;Übertragener Text;Details;Gegenstelle");
+        sb.AppendLine("Empfangen;Zeit AÜE;Objekt;Weg;Linie;Ereignis;Meldungsart;Linientext;Übertragener Text;Details;Gegenstelle");
         foreach (var e in rows)
         {
             sb.AppendJoin(';', new[]
@@ -37,6 +38,7 @@ public static class EventExport
                 e.Path is { } p ? Format.Role(p) : "",
                 e.LineNumber?.ToString(CultureInfo.InvariantCulture),
                 Format.Kind(e),
+                e.MessageCode is { } mc ? codes.ForVds2465(mc)?.DisplayText : null,
                 e.ConfiguredText,
                 e.TransmittedText,
                 e.Details,

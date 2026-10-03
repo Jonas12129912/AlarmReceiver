@@ -35,7 +35,7 @@ if (OperatingSystem.IsWindows())
     dataProtection.ProtectKeysWithDpapi(protectToLocalMachine: true);
 builder.Services.AddSingleton<ISecretProtector, DataProtectionSecretProtector>();
 
-builder.Services.AddAlarmReceiverCore(connectionString);
+builder.Services.AddAlarmReceiverCore(connectionString, dataDir);
 builder.Services.AddVds2465Module(builder.Configuration);
 
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
