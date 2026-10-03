@@ -216,9 +216,10 @@ public static class BlockStatus
         var d = r.Data;
         if (r.Type == Block)
         {
-            // G|B, Adresse, Adresszusatz, Adresserweiterung, Statusbytes … – Bit 0 des 1. Oktetts = Adresse
+            // G|B, Adresse, Adresszusatz, Adresserweiterung, Statusbytes … – Bit 0 des 1. Oktetts = Adresse.
+            // Startadresse 0 (Zentrale) bedeutet „ab Eingang 1“ (mit Telenot comXline verifiziert).
             if (d.Length < 5 || d[2] != 0 || d[3] == 0x10 || (d[3] & 0x0F) != 0x01) yield break;
-            int baseLine = (d[3] >> 4) * 256 + d[1];
+            int baseLine = (d[3] >> 4) * 256 + (d[1] == 0 ? 1 : d[1]);
             for (int i = 4; i < d.Length; i++)
                 for (int bit = 0; bit < 8; bit++)
                     yield return (baseLine + (i - 4) * 8 + bit, (d[i] & (1 << bit)) == 0);

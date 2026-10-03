@@ -112,4 +112,24 @@ public class ProtocolTests
         var t = new DateTime(2026, 10, 3, 14, 5, 9);
         Assert.Equal(t, VdsRecords.DecodeDateTime(VdsRecords.EncodeDateTime(t).Data));
     }
+
+    /// <summary>
+    /// Blockstatus 24H, wie ihn eine Telenot comXline sendet: Startadresse 0, Bit 0 = ML1, Bit = 0 bedeutet ausgelöst.
+    /// Beobachtet: ML5 ausgelöst → 6FH (Bit 4 = 0). Mit Startadresse 0 wörtlich genommen wurde ML5 als Linie 4 gebucht.
+    /// </summary>
+    [Fact]
+    public void Block_status_with_start_address_0_begins_at_input_1()
+    {
+        var inputs = BlockStatus.Inputs(new VdsRecord(BlockStatus.Block, [0x00, 0x00, 0x00, 0x01, 0x6F])).ToList();
+
+        Assert.Equal(Enumerable.Range(1, 8), inputs.Select(i => i.Line));
+        Assert.Equal([5, 8], inputs.Where(i => i.Active).Select(i => i.Line));
+    }
+
+    [Fact]
+    public void Block_status_with_explicit_start_address_is_unchanged()
+    {
+        var inputs = BlockStatus.Inputs(new VdsRecord(BlockStatus.Block, [0x00, 0x09, 0x00, 0x01, 0xFE])).ToList();
+        Assert.Equal(9, inputs.Single(i => i.Active).Line);
+    }
 }
