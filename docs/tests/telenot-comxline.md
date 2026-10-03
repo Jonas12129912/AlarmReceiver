@@ -94,3 +94,15 @@ daraus ergibt sich, ob die Linienkonfiguration je Anbindungsart unterschiedlich 
 
 Für die Auswertung: Mitschnittdatei(en) unter „Empfang“ herunterladen (enthalten keine Schlüssel, aber
 Meldungsinhalte), dazu Fotos/Screenshots der compasX-Masken für Identifikator und INIT_KEY.
+
+## Ergebnisse 03.10.2026 – comXline 1516 GSM, FW 33.77, allein (Teil A)
+
+| Test | Ergebnis |
+|---|---|
+| A1 SecurIP Erstinbetriebnahme | i. O. nach Korrektur: CBC-Verkettung **je Richtung** (vorher gekreuzt angenommen). Schlüssel-Bytereihenfolge und IV-Bildung wie angenommen. INIT_KEY-Prüfsumme zeigt compasX mit niederwertigem Byte zuerst. SESSION_KEY von der ÜE als AES-128 angefordert. |
+| A2 SecurIP Meldungen | i. O. Adresse = ML-Nummer, GMA 0, Bereich 0, Erw 01; Meldungsart wie in compasX parametriert; Text 54H bei jeder Meldung. Testmeldung als 02H (Adr 0, Erw 10, Art 02). ÜE-Störungen auf Adr 0/Erw 10: Netz 32, Akku 33, Übertragungsweg 34 (Bit 7 = Rücksetzung). Zusätzlich 55H, 57H, 59H (MAC/IMEI/SIM), 61H. |
+| A3.1 S2 unverschlüsselt, stehend | i. O. nach Korrektur: ÜE hängt FF an jede Datensendung und sendet weiter – bei stehender Verbindung kein Abbau mehr. Blockstatus 24H mit Startadresse 0 = ab ML1 (vorher um eins verschoben). Neustart als 02H Art 53, Testmeldung als 40H. |
+| A3.2 S2 verschlüsselt (Schlüsselnummer 1) | i. O. beim ersten Versuch – Schlüssel-Bytereihenfolge bestätigt. |
+| Linie 0 (Störungen ÜE) | i. O. |
+
+Verbindungsabbrüche während des Tests stammten von Parametrieränderungen (Neustart der ÜE).
