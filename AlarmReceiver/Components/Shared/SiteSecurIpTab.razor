@@ -35,7 +35,7 @@
             </div>
         }
         <div class="actions">
-            <input @bind="_initKeyInput" maxlength="80" placeholder="leer = erzeugen, sonst 68 Hex-Zeichen" class="mono" autocomplete="off" />
+            <input @bind="_initKeyInput" maxlength="80" placeholder="leer = erzeugen, sonst 68 Hex-Zeichen" class="mono key" autocomplete="off" />
             @if (_confirm || Site.ProtectedMasterKey is null)
             {
                 <button class="btn primary" @onclick="SetInitKeyAsync">@(string.IsNullOrWhiteSpace(_initKeyInput) ? "INIT_KEY erzeugen" : "INIT_KEY übernehmen")</button>

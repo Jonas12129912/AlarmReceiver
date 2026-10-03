@@ -82,6 +82,16 @@ public sealed class EventCodeTests
             Assert.Equal("Testkategorie A", reloaded.CategoryName(3));
             Assert.Equal("Sicherungsbereich – Scharf", reloaded.ForVds2465(0x61)!.DisplayText);
 
+            // ZIP-Archiv wie vom VdS-Verlag veröffentlicht
+            using var zipStream = new MemoryStream();
+            using (var archive = new ZipArchive(zipStream, ZipArchiveMode.Create, leaveOpen: true))
+            await using (var entry = archive.CreateEntry("Eventcodetabelle.csv").Open())
+                await entry.WriteAsync(Encoding.UTF8.GetBytes(Sample));
+            zipStream.Position = 0;
+            var fromZip = await catalog.ImportCsvAsync(zipStream, "vds.zip", DateTime.UtcNow);
+            Assert.Equal(5, fromZip.Entries.Count);
+            Assert.Equal("vds.zip / Eventcodetabelle.csv", fromZip.Source);
+
             await catalog.RemoveAsync();
             Assert.True(new EventCodeCatalog(options, NullLogger<EventCodeCatalog>.Instance).Current.IsEmpty);
         }

@@ -184,3 +184,5 @@ table.matrix tr.sysrow td { background: #f8fafc; font-weight: 600; }
 
 .bad { color: var(--red); font-weight: 600; }
 
+.mono { font-family: Consolas, "Cascadia Mono", monospace; }
+input.key { width: 46ch; max-width: 100%; }

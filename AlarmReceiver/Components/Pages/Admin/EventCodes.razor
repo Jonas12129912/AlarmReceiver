@@ -11,7 +11,7 @@
     <p class="muted">
         Die Eventcodetabelle liefert Klartexte und Kategorien zu den übertragenen Meldungsarten (Meldungsliste,
         E-Mail, CSV-Export) und Vorschläge für den Linientyp. Die Tabelle wird vom VdS-Verlag als CSV-Datei
-        („VdS 2465-5 Eventcodetabelle.csv“) veröffentlicht; sie wird hier unverändert eingelesen und im Datenverzeichnis
+        („VdS 2465-5 Eventcodetabelle.csv“, auch als ZIP-Archiv) veröffentlicht; sie wird hier unverändert eingelesen und im Datenverzeichnis
         aufbereitet gespeichert. Eine neue Fassung ersetzt die bisherige.
     </p>
 
@@ -31,7 +31,7 @@
     }
 
     <div class="actions">
-        <label>CSV-Datei <InputFile OnChange="ImportAsync" accept=".csv,text/csv" disabled="@_busy" /></label>
+        <label>Datei (CSV oder ZIP des VdS-Verlags) <InputFile OnChange="ImportAsync" accept=".csv,.zip,text/csv,application/zip" disabled="@_busy" /></label>
         @if (!_table.IsEmpty)
         {
             @if (_confirmRemove)

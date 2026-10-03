@@ -47,7 +47,20 @@ public sealed class EventCodeCatalog
         using var buffer = new MemoryStream();
         await csv.CopyToAsync(buffer, ct);
         buffer.Position = 0;
-        var table = VdsEventCodeCsv.Parse(buffer, sourceName, nowUtc);
+        EventCodeTable table;
+        if (buffer.Length >= 4 && buffer.GetBuffer() is [(byte)'P', (byte)'K', 3, 4, ..])
+        {
+            // ZIP-Archiv, wie vom VdS-Verlag veröffentlicht: enthaltene CSV-Datei verwenden.
+            using var zip = new System.IO.Compression.ZipArchive(buffer, System.IO.Compression.ZipArchiveMode.Read);
+            var entry = zip.Entries.FirstOrDefault(e => e.Name.EndsWith(".csv", StringComparison.OrdinalIgnoreCase))
+                ?? throw new FormatException("Das ZIP-Archiv enthält keine CSV-Datei.");
+            await using var entryStream = entry.Open();
+            table = VdsEventCodeCsv.Parse(entryStream, $"{sourceName} / {entry.Name}", nowUtc);
+        }
+        else
+        {
+            table = VdsEventCodeCsv.Parse(buffer, sourceName, nowUtc);
+        }
 
         await _lock.WaitAsync(ct);
         try

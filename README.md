@@ -94,7 +94,7 @@ optional. Empfangsports Standard: 4200 = Primärweg, 4201 = Sekundärweg.
 ## Eventcodetabelle (VdS 2465-5)
 
 Optional. Unter „Eventcodes“ (Administrator) wird die vom VdS-Verlag veröffentlichte Datei
-„VdS 2465-5 Eventcodetabelle.csv“ unverändert hochgeladen; sie wird geprüft und kompakt als `eventcodes.json` im
+„VdS 2465-5 Eventcodetabelle.csv“ (oder das ZIP-Archiv, in dem sie veröffentlicht wird) unverändert hochgeladen; sie wird geprüft und kompakt als `eventcodes.json` im
 Datenverzeichnis abgelegt (die Datei selbst ist nicht Teil des Repositorys). Damit erscheinen zu jeder übertragenen
 Meldungsart (VdS 2465 Teil 1, beide Module) Klartext, Zustand und Kategorie in Meldungsliste, E-Mail und CSV-Export;
 die Meldungsart wird je Ereignis gespeichert, sodass auch ältere Meldungen nach dem Einlesen Klartexte zeigen.

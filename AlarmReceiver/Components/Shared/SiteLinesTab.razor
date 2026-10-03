@@ -24,7 +24,7 @@
         </div>
     }
 
-    @if (CanEdit && _suggestions.Count > 0)
+    @if (CanEdit && OpenSuggestions.Any())
     {
         <div class="alert">
             <strong>Gemeldete, nicht angelegte Linien</strong>
@@ -35,7 +35,7 @@
             <table class="grid compact">
                 <thead><tr><th>Nr.</th><th>Letzte Meldung</th><th>Vorschlag</th><th></th></tr></thead>
                 <tbody>
-                    @foreach (var s in _suggestions.Where(s => _lines.All(l => l.Number != s.Number)))
+                    @foreach (var s in OpenSuggestions)
                     {
                         <tr>
                             <td class="num">@s.Number</td>
@@ -95,6 +95,7 @@
 
     private sealed record Suggestion(int Number, DateTime LastUtc, string? CodeText, LineType Type, string Text);
     private List<Suggestion> _suggestions = [];
+    private IEnumerable<Suggestion> OpenSuggestions => _suggestions.Where(s => _lines.All(l => l.Number != s.Number));
 
     protected override async Task OnParametersSetAsync()
     {
