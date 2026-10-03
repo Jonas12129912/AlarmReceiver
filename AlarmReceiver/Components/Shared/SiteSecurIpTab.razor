@@ -14,7 +14,7 @@
             <tr><th>Schlüsselstatus</th><td>@KeyState</td></tr>
             @if (_initChecksum is not null)
             {
-                <tr><th>Prüfsumme INIT_KEY</th><td class="mono">@_initChecksum <span class="muted">(RFC 1071 über die 32 Schlüsselbytes – zum Abgleich mit der Anzeige nach der Eingabe an der ÜE)</span></td></tr>
+                <tr><th>Prüfsumme INIT_KEY</th><td class="mono">@_initChecksum <span class="muted">(RFC 1071, Darstellung wie compasX – zum Abgleich nach der Eingabe an der ÜE)</span></td></tr>
             }
             <tr><th>Erstinbetriebnahme</th><td>@Format.LocalTime(Site.SecurIpCommissionedUtc)</td></tr>
             <tr><th>Gerät</th><td>@(Site.DeviceInfo ?? "–")</td></tr>
@@ -131,9 +131,10 @@
             var hex = new string((_checkInput ?? "").Where(Uri.IsHexDigit).ToArray());
             if (hex.Length == 0) return null;
             if (hex.Length is not (64 or 68)) return $"{hex.Length} von 64 Hex-Zeichen";
-            var sum = SiteAdminService.InternetChecksum(Convert.FromHexString(hex[..64])).ToString("X4");
+            var raw = SiteAdminService.InternetChecksum(Convert.FromHexString(hex[..64]));
+            var sum = SiteAdminService.ChecksumText(raw);
             var match = _initChecksum is null ? "" : sum == _initChecksum ? " – stimmt mit dem hinterlegten INIT_KEY überein" : " – weicht vom hinterlegten INIT_KEY ab";
-            var given = hex.Length == 68 ? (hex[64..].ToUpperInvariant() == sum ? ", angegebene Prüfsumme korrekt" : $", angegebene Prüfsumme {hex[64..].ToUpperInvariant()} falsch") : "";
+            var given = hex.Length == 68 ? (hex[64..].ToUpperInvariant() is var g && (g == sum || g == raw.ToString("X4")) ? ", angegebene Prüfsumme korrekt" : $", angegebene Prüfsumme {hex[64..].ToUpperInvariant()} falsch") : "";
             return $"Prüfsumme {sum}{given}{match}";
         }
     }

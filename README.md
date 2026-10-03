@@ -87,9 +87,10 @@ optional. Empfangsports Standard: 4200 = Primärweg, 4201 = Sekundärweg.
   gleichen Linienzustände ab. Bedarfsgesteuerte Verbindungen werden mit Satztyp FF beendet (AE frühestens nach
   10 Pollingzyklen).
 - Unbekannter Identifikator: verzögerter unverschlüsselter Sync Request mit Identifikator FFFFFFFFFFFFH, dann Abbau.
-- Offene Punkte für die Inbetriebnahme mit realen Geräten: Bytereihenfolge der Schlüssel (angenommen: übertragene
-  Reihenfolge = AES-Schlüsselbytes) und INIT_KEY-Darstellung am Gerät prüfen. Der ÜE-Simulator
-  (`Simulation/SecurIpTransmitterSimulator`) nutzt dieselbe Implementierung und ersetzt diesen Test nicht.
+- Mit Telenot comXline (PK03H) am 03.10.2026 verifiziert: Schlüsselbytes in Übertragungsreihenfolge, IV aus dem
+  Prä-IV, CBC-Verkettung **je Richtung** (jede Seite setzt ihre eigene Kette fort), Erstinbetriebnahme, SESSION_KEY
+  AES-128, stehende Verbindung, Meldungen. Die INIT_KEY-Prüfsumme (RFC 1071) wird wie in compasX mit dem
+  niederwertigen Byte zuerst angezeigt.
 
 ## Diagnose-Mitschnitt
 

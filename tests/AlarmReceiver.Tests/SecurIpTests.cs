@@ -217,6 +217,53 @@ public sealed class SecurIpModuleTests : IAsyncLifetime
         Assert.DoesNotContain(_core.Reports, r => r.Kind == ConnectionReportKind.Established);
     }
 
+    /// <summary>
+    /// Verkettung je Richtung, wie mit einer Telenot comXline beobachtet: Die ÜE verschlüsselt ihr zweites Telegramm
+    /// mit dem letzten Chiffreblock ihrer eigenen Sync Response; die Kette der AE beginnt mit dem abgeleiteten IV.
+    /// Bewusst ohne Simulator nachgebildet, damit Simulator und Empfänger nicht dieselbe Fehlannahme teilen.
+    /// </summary>
+    [Fact]
+    public async Task Commissioning_uses_separate_cbc_chain_per_direction()
+    {
+        var initKey = SecurIpCrypto.GenerateKey(32);
+        AddSite(ConnectionMode.Standing, initKey: initKey);
+
+        using var client = new TcpClient();
+        await client.ConnectAsync(IPAddress.Loopback, _primaryPort);
+        var stream = client.GetStream();
+
+        // 1. Sync Request (unverschlüsselt) mit Prä-IV
+        var syncRequest = SecurIpCodec.Decode((await SecurIpCodec.ReadRawAsync(stream, default))!, null, null);
+        var iv = SecurIpCrypto.DeriveIv(initKey, syncRequest.Payload);
+
+        // 2. Sync Response mit dem abgeleiteten IV
+        uint tc = 1000;
+        var (syncResponse, ueChain) = SecurIpCodec.Encode(
+            new SecurIpFrame(EncryptionType.Aes256, Identifier, tc, syncRequest.Tc + 1, SecurIpIk.SyncResponse, [EncryptionType.Aes256]),
+            initKey, iv, 64);
+        await stream.WriteAsync(syncResponse);
+
+        // 3. MASTER_KEY_SEND der AE: deren Kette beginnt ebenfalls mit dem abgeleiteten IV
+        var mkRaw = (await SecurIpCodec.ReadRawAsync(stream, default).WaitAsync(TimeSpan.FromSeconds(5)))!;
+        var mkSend = SecurIpCodec.Decode(mkRaw, initKey, iv);
+        var (_, code, masterKey) = SecurIpCrypto.ParseKeyChange(mkSend.Payload);
+        Assert.Equal(KeyChangeCode.MasterKeySend, code);
+        var aeChain = mkRaw.LastCipherBlock;
+
+        // 4. MASTER_KEY_CONFIRM: mit MASTER_KEY, IV = letzter Chiffreblock der eigenen Sync Response
+        var (confirm, _) = SecurIpCodec.Encode(
+            new SecurIpFrame(EncryptionType.Aes256, Identifier, ++tc, mkSend.Tc + 1, SecurIpIk.KeyChange,
+                SecurIpCrypto.BuildKeyConfirm(KeyChangeCode.MasterKeyConfirm, 32)),
+            masterKey, ueChain, 64);
+        await stream.WriteAsync(confirm);
+
+        // 5. AE speichert den MASTER_KEY und pollt – entschlüsselbar mit ihrer fortgesetzten Kette
+        var pollRaw = (await SecurIpCodec.ReadRawAsync(stream, default).WaitAsync(TimeSpan.FromSeconds(5)))!;
+        Assert.Equal(SecurIpIk.Poll, SecurIpCodec.Decode(pollRaw, masterKey, aeChain).Ik);
+        await WaitUntilAsync(() => _core.StoredMasterKeys.ContainsKey(1));
+        Assert.Equal(masterKey, _core.StoredMasterKeys[1]);
+    }
+
     [Fact]
     public async Task Lost_response_is_repeated()
     {

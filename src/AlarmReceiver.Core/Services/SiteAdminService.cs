@@ -166,7 +166,7 @@ public sealed class SiteAdminService(
         if (string.IsNullOrEmpty(value)) return null;
         try
         {
-            return InternetChecksum(Convert.FromHexString(protector.Unprotect(value))).ToString("X4");
+            return ChecksumText(InternetChecksum(Convert.FromHexString(protector.Unprotect(value))));
         }
         catch (Exception ex) when (ex is FormatException or System.Security.Cryptography.CryptographicException)
         {
@@ -175,7 +175,10 @@ public sealed class SiteAdminService(
     }
 
     /// <summary>INIT_KEY-Darstellung: Schlüssel als Hex, gefolgt von der RFC 1071-Prüfsumme (VdS 2465-2 9.3).</summary>
-    public static string FormatInitKey(byte[] key) => Convert.ToHexString(key) + InternetChecksum(key).ToString("X4");
+    public static string FormatInitKey(byte[] key) => Convert.ToHexString(key) + ChecksumText(InternetChecksum(key));
+
+    /// <summary>Prüfsumme in der Darstellung von compasX bzw. gängiger NSL-Software: niederwertiges Byte zuerst.</summary>
+    public static string ChecksumText(ushort sum) => $"{sum & 0xFF:X2}{sum >> 8:X2}";
 
     public static bool TryParseInitKey(string? text, out byte[] key)
     {
@@ -183,7 +186,9 @@ public sealed class SiteAdminService(
         var hex = new string((text ?? "").Where(Uri.IsHexDigit).ToArray());
         if (hex.Length != 68) return false;
         var k = Convert.FromHexString(hex[..64]);
-        if (InternetChecksum(k).ToString("X4") != hex[64..].ToUpperInvariant()) return false;
+        var sum = InternetChecksum(k);
+        var given = hex[64..].ToUpperInvariant();
+        if (given != ChecksumText(sum) && given != sum.ToString("X4")) return false; // beide Bytereihenfolgen zulassen
         key = k;
         return true;
     }

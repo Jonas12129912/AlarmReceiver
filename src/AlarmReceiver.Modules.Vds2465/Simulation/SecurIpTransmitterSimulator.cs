@@ -28,7 +28,6 @@ public sealed class SecurIpTransmitterSimulator : IAsyncDisposable
     private uint _peerTc;
     private byte[] _ivSend = new byte[16];
     private byte[] _ivReceive = new byte[16];
-    private byte[]? _prevIvReceive;
     private bool _idle;
     private bool _endAfterAck;
     private bool _closeOnNext;
@@ -95,9 +94,8 @@ public sealed class SecurIpTransmitterSimulator : IAsyncDisposable
         var iv = SecurIpCrypto.DeriveIv(_key, request.Payload);
         _ivSend = iv;
         await SendAsync(SecurIpIk.SyncResponse, [_sessionKeyType], ct);
-        // Die Sync Response geht nicht in die Verkettung ein: die AE verschlüsselt ihr nächstes Telegramm mit dem IV.
+        // Verkettung je Richtung: die Kette der AE beginnt ebenfalls mit dem abgeleiteten IV.
         _ivReceive = iv;
-        _prevIvReceive = null;
         _loop = Task.Run(() => LoopAsync(_cts.Token), CancellationToken.None);
     }
 
@@ -179,7 +177,7 @@ public sealed class SecurIpTransmitterSimulator : IAsyncDisposable
                     _idle = false;
                     var frame = Decode(raw);
                     _peerTc = frame.Tc;
-                    _ivSend = raw.LastCipherBlock;
+                    _ivReceive = raw.LastCipherBlock;
                     if (_closeOnNext) break;
                     if (!await HandleAsync(frame, ct)) break;
                     _idle = true;
@@ -205,18 +203,7 @@ public sealed class SecurIpTransmitterSimulator : IAsyncDisposable
         }
     }
 
-    private SecurIpFrame Decode(SecurIpRaw raw)
-    {
-        try
-        {
-            return SecurIpCodec.Decode(raw, _key, _ivReceive);
-        }
-        catch (S2FrameException) when (_prevIvReceive is not null)
-        {
-            // Unser Service Request hat sich mit dem Telegramm der AE gekreuzt.
-            return SecurIpCodec.Decode(raw, _key, _prevIvReceive);
-        }
-    }
+    private SecurIpFrame Decode(SecurIpRaw raw) => SecurIpCodec.Decode(raw, _key, _ivReceive);
 
     /// <returns>false, wenn die Verbindung beendet werden soll.</returns>
     private async Task<bool> HandleAsync(SecurIpFrame frame, CancellationToken ct)
@@ -310,8 +297,7 @@ public sealed class SecurIpTransmitterSimulator : IAsyncDisposable
         _tc = unchecked(_tc + 1);
         var frame = new SecurIpFrame(EncryptionType.For(_key), _identifier, _tc, unchecked(_peerTc + 1), ik, payload);
         var (bytes, last) = SecurIpCodec.Encode(frame, _key, _ivSend, BlockLength);
-        _prevIvReceive = _ivReceive;
-        _ivReceive = last;
+        _ivSend = last;
         await _stream!.WriteAsync(bytes, ct);
     }
 

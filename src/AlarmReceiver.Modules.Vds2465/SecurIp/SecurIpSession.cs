@@ -17,8 +17,9 @@ namespace AlarmReceiver.Modules.Vds2465.SecurIp;
 /// MASTER_KEY bzw. bei Erstinbetriebnahme INIT_KEY) → bei Erstinbetriebnahme MASTER_KEY_SEND/CONFIRM und Abbau,
 /// sonst SESSION_KEY_SEND/CONFIRM → Uhrzeitsynchronisation (IK 04H mit Satz 50H) → Polling mit Mitteilung der
 /// Überwachungszeit → Meldungserlaubnis. Die Verschlüsselung ist über alle Telegramme einer Verbindung verkettet
-/// (CBC, VdS 2465-2 7): Jedes Telegramm wird mit dem letzten Chiffreblock des zuletzt empfangenen Telegramms
-/// verschlüsselt und mit dem letzten Chiffreblock des zuletzt gesendeten Telegramms entschlüsselt.
+/// (CBC, VdS 2465-2 7), und zwar je Richtung: Jede Seite verschlüsselt mit dem letzten Chiffreblock ihres eigenen
+/// vorigen Telegramms und entschlüsselt mit dem letzten Chiffreblock des vorigen Telegramms der Gegenseite; beide
+/// Ketten beginnen mit dem aus dem Prä-IV abgeleiteten IV (mit Telenot comXline verifiziert).
 /// </para>
 /// </summary>
 internal sealed class SecurIpSession(
@@ -44,7 +45,10 @@ internal sealed class SecurIpSession(
     private byte[]? _previousKey;
     private byte[] _ivSend = new byte[16];
     private byte[] _ivReceive = new byte[16];
-    private byte[]? _prevIvReceive;
+    private byte[] _preIv = [];
+    private byte[] _initialIv = [];
+    private byte[] _syncResponseLastBlock = [];
+    private byte[]? _baseKey;
     private byte[] _lastSent = [];
 
     private DateTime _sessionKeySince;
@@ -178,6 +182,7 @@ internal sealed class SecurIpSession(
         bool commissioning = credentials.MasterKey is null;
         var baseKey = credentials.MasterKey ?? credentials.InitKey!;
         var iv = SecurIpCrypto.DeriveIv(baseKey, preIv);
+        (_preIv, _initialIv, _baseKey, _syncResponseLastBlock) = (preIv, iv, baseKey, raw.LastCipherBlock);
         _key = baseKey;
         _ivReceive = iv;
         _identifier = raw.Identifier;
@@ -202,9 +207,12 @@ internal sealed class SecurIpSession(
         if (sync.Rc != unchecked(_myTc + 1))
             throw new ProtocolViolationException("Empfangszähler der Sync Response ungültig.");
 
-        // Die Sync Response verändert die IV-Verkettung nicht (VdS 2465-2 7, Tabelle).
+        // Verkettung je Richtung: Jede Seite setzt ihre eigene CBC-Kette fort (IV des nächsten Telegramms = letzter
+        // Chiffreblock des eigenen vorigen Telegramms); beide Ketten beginnen mit dem aus dem Prä-IV abgeleiteten IV.
+        // Mit Telenot comXline (FW 31) am 03.10.2026 so verifiziert.
         _peerTc = sync.Tc;
         _ivSend = iv;
+        _ivReceive = raw.LastCipherBlock;
         Path = t.Path(Role);
         int sessionKeyLength = sync.Payload.Length > 0 && sync.Payload[0] == EncryptionType.Aes256 ? 32 : 16;
 
@@ -460,8 +468,7 @@ internal sealed class SecurIpSession(
         _myTc = unchecked(_myTc + 1);
         var frame = new SecurIpFrame(EncryptionType.For(_key), _identifier, _myTc, unchecked(_peerTc + 1), ik, payload);
         var (bytes, last) = SecurIpCodec.Encode(frame, _key, _ivSend, options.BlockLength);
-        _prevIvReceive = _ivReceive;
-        _ivReceive = last;
+        _ivSend = last;
         _lastSent = bytes;
         logger.LogTrace("SecurIP {Remote} -> IK {Ik:X2} TC={Tc:X8}", Remote, ik, frame.Tc);
         TraceLine("->", Describe(frame, frame.EncryptionType));
@@ -513,18 +520,6 @@ internal sealed class SecurIpSession(
         }
     }
 
-    private bool TryDecodeOverlappingServiceRequest(SecurIpRaw raw)
-    {
-        try
-        {
-            return SecurIpCodec.Decode(raw, _key, _prevIvReceive).Ik == SecurIpIk.ServiceRequest;
-        }
-        catch (S2FrameException)
-        {
-            return false;
-        }
-    }
-
     /// <summary>Entschlüsselt ein Telegramm, prüft Identifikator und Zähler und schreibt die IV-Verkettung fort.</summary>
     private SecurIpFrame? Accept(SecurIpRaw raw)
     {
@@ -537,15 +532,25 @@ internal sealed class SecurIpSession(
             frame = SecurIpCodec.Decode(raw, _key, _ivReceive);
             _previousKey = null;
         }
-        catch (S2FrameException) when (_previousKey is not null)
+        catch (S2FrameException) when (_previousKey is not null && TryDecode(raw, _previousKey, _ivReceive) is { } old)
         {
             // Schlüsselwechsel noch nicht bestätigt: Telegramm noch mit dem bisherigen Schlüssel (8.1)
-            frame = SecurIpCodec.Decode(raw, _previousKey, _ivReceive);
+            frame = old;
             (_key, _previousKey) = (_previousKey, null);
         }
-        catch (S2FrameException) when (_prevIvReceive is not null && TryDecodeOverlappingServiceRequest(raw))
+        catch (S2FrameException ex)
         {
-            // Service Request der ÜE hat sich mit unserem Telegramm gekreuzt – wird verworfen, die Antwort folgt.
+            var hint = DiagnoseFrame(raw);
+            TraceLine("!!", $"Telegramm nicht entschlüsselbar: {ex.Message} {hint} TL={raw.Block.Length}");
+            throw new S2FrameException($"{ex.Message} {hint}".Trim());
+        }
+
+        _ivReceive = raw.LastCipherBlock; // Kette der ÜE fortschreiben, auch wenn das Telegramm verworfen wird
+
+        if (frame.Ik == SecurIpIk.ServiceRequest && frame.Tc == _peerTc && frame.Rc == _myTc)
+        {
+            // Service Request hat sich mit unserem Telegramm gekreuzt (RC bezieht sich auf das vorige) – verwerfen,
+            // die Antwort auf unser Telegramm folgt.
             TraceLine("<-", "IK 07H Service Request (gekreuzt mit unserem Telegramm, verworfen)");
             return null;
         }
@@ -566,7 +571,6 @@ internal sealed class SecurIpSession(
             _peerTc = frame.Tc;
         }
 
-        _ivSend = raw.LastCipherBlock;
         logger.LogTrace("SecurIP {Remote} <- IK {Ik:X2} TC={Tc:X8}", Remote, frame.Ik, frame.Tc);
         TraceLine("<-", Describe(frame, raw.EncryptionType));
         return frame;
@@ -837,6 +841,47 @@ internal sealed class SecurIpSession(
     /// Prüft bei einer nicht entschlüsselbaren Sync Response naheliegende Abweichungen (Bytereihenfolge des Schlüssels,
     /// IV-Bildung), damit eine abweichende Implementierung der ÜE bei der Inbetriebnahme erkannt wird.
     /// </summary>
+    private static SecurIpFrame? TryDecode(SecurIpRaw raw, byte[]? key, byte[]? iv)
+    {
+        if (key is null || iv is null || iv.Length != 16) return null;
+        try
+        {
+            return SecurIpCodec.Decode(raw, key, iv);
+        }
+        catch (S2FrameException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Probiert bei einem nicht entschlüsselbaren Telegramm alle naheliegenden Kombinationen aus Schlüssel und IV
+    /// (abweichende Verkettung, IV neu abgeleitet, Schlüsselwechsel noch nicht wirksam) und benennt die passende.
+    /// </summary>
+    private string DiagnoseFrame(SecurIpRaw raw)
+    {
+        var keys = new List<(string, byte[]?)> { ("aktueller Schlüssel", _key), ("vorheriger Schlüssel", _previousKey), ("Basisschlüssel der Anmeldung", _baseKey) };
+        foreach (var (keyName, key) in keys.Where(k => k.Item2 is not null).DistinctBy(k => Convert.ToHexString(k.Item2!)))
+        {
+            var ivs = new (string, byte[]?)[]
+            {
+                ("letzter Chiffreblock des vorigen Telegramms der ÜE", _ivReceive),
+                ("letzter Chiffreblock unseres letzten Telegramms", _ivSend),
+                ("IV der Anmeldung (aus Prä-IV)", _initialIv),
+                ("letzter Chiffreblock der Sync Response", _syncResponseLastBlock),
+                ("IV neu aus Prä-IV mit diesem Schlüssel", key!.Length == 32 || key.Length == 16 ? SecurIpCrypto.DeriveIv(key, _preIv) : null),
+                ("Prä-IV", _preIv),
+                ("IV = 0", new byte[16]),
+            };
+            foreach (var (ivName, iv) in ivs)
+            {
+                if (TryDecode(raw, key, iv) is { } f)
+                    return $"Diagnose: entschlüsselbar mit {keyName} und IV = {ivName} (IK {f.Ik:X2}H, TC={f.Tc:X8}, RC={f.Rc:X8}, L={f.Payload.Length}) – bitte an die Entwicklung melden.";
+            }
+        }
+        return "Diagnose: mit keiner Kombination aus Schlüssel und IV entschlüsselbar.";
+    }
+
     internal static string DiagnoseSyncResponse(SecurIpRaw raw, byte[] key, byte[] preIv)
     {
         var reversed = key.Reverse().ToArray();

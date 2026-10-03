@@ -267,7 +267,10 @@ public static class SecurIpCrypto
     /// RFC 1071-Prüfsumme als 4 Hex-Zeichen (MSB … LSB), VdS 2465-2 9.3.
     /// </summary>
     public static string FormatInitKey(byte[] key) =>
-        Convert.ToHexString(key) + InternetChecksum.Compute(key).ToString("X4");
+        Convert.ToHexString(key) + ChecksumText(InternetChecksum.Compute(key));
+
+    /// <summary>Prüfsumme wie in compasX angezeigt: niederwertiges Byte zuerst.</summary>
+    public static string ChecksumText(ushort sum) => $"{sum & 0xFF:X2}{sum >> 8:X2}";
 
     /// <summary>Prüft eine INIT_KEY-Darstellung (Schlüssel + Prüfsumme) und liefert den Schlüssel.</summary>
     public static bool TryParseInitKey(string? text, out byte[] key)
@@ -276,7 +279,9 @@ public static class SecurIpCrypto
         var hex = new string((text ?? "").Where(Uri.IsHexDigit).ToArray());
         if (hex.Length != 68) return false;
         var k = Convert.FromHexString(hex[..64]);
-        if (InternetChecksum.Compute(k).ToString("X4") != hex[64..].ToUpperInvariant()) return false;
+        var sum = InternetChecksum.Compute(k);
+        var given = hex[64..].ToUpperInvariant();
+        if (given != ChecksumText(sum) && given != sum.ToString("X4")) return false;
         key = k;
         return true;
     }
