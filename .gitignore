@@ -11,3 +11,4 @@ publish/
 .claude/settings.local.json
 docs/normen/
 docs/handbücher/
+sim-key*.txt

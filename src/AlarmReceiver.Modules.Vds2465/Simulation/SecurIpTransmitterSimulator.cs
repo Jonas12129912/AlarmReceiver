@@ -70,6 +70,9 @@ public sealed class SecurIpTransmitterSimulator : IAsyncDisposable
     /// <summary>Anzahl der nächsten Telegramme der AE, die nicht beantwortet werden (Übertragungsstörung).</summary>
     public int DropNext { get; set; }
 
+    /// <summary>Simuliert eine gestörte ÜE: Telegramme der AE werden nicht mehr beantwortet.</summary>
+    public bool Mute { get; set; }
+
     public int BlockLength { get; set; } = 64;
 
     public event Action<string>? Log;
@@ -163,6 +166,7 @@ public sealed class SecurIpTransmitterSimulator : IAsyncDisposable
                     Log?.Invoke("AE: Identifikator unbekannt (FFFFFFFFFFFFH)");
                     break;
                 }
+                if (Mute) continue;
                 if (DropNext > 0)
                 {
                     DropNext--;

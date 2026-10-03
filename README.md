@@ -133,6 +133,11 @@ dotnet test
 # AÜE simulieren (stehend, Primärweg):
 dotnet run --project tools/AlarmReceiver.Simulator -- 127.0.0.1 4100 123456 --standing
 # Befehle: a 1 Text | r 1 | s 5 | u 5 | f 3 | t | m (Ausfall simulieren) | q
+
+# VdS-SecurIP-ÜE: Objekt mit Protokoll SecurIP anlegen, im Reiter „SecurIP“ INIT_KEY erzeugen, dann
+dotnet run --project tools/AlarmReceiver.Simulator -- securip 127.0.0.1 4200 <Identifikator> --init "<INIT_KEY>" --keyfile sim-key.txt --standing
+# Erstinbetriebnahme, danach Neuverbindung mit dem MASTER_KEY (in sim-key.txt gespeichert, nur Testschlüssel).
+# Weitere Starts: ... securip 127.0.0.1 4200 <Identifikator> --keyfile sim-key.txt --standing
 ```
 
 Migrationen: `dotnet ef migrations add <Name> --project src/AlarmReceiver.Core --startup-project AlarmReceiver --output-dir Data/Migrations`
