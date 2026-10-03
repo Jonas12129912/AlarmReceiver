@@ -98,7 +98,7 @@ public sealed record SecurIpMessage(int Gma, int Area, int Address, byte Address
 
     public string Describe()
     {
-        string? what = AddressExtension == 0x10 ? FaultAddressName(Address)
+        string? what = AddressExtension == 0x10 ? (Address == 0 ? "ÜE" : FaultAddressName(Address))
             : AddressExtension == 0x02 ? $"Ausgang {Address}"
             : Address == 0 ? "Zentrale"
             : null;
@@ -203,6 +203,27 @@ public static class SecurIpRecords
             data.AddRange(bytes);
         }
         return new VdsRecord(SecurIpRecordType.DeviceIdentification, [.. data]);
+    }
+
+    /// <summary>
+    /// Gerätemerkmale 59H: GMA, dann Elemente aus Länge (inkl. 2 Byte Typ), Typ und ASCII-Wert. Beobachtet bei Telenot
+    /// comXline: 0001H MAC-Adresse, 0102H IMEI, 0202H SIM-Kartennummer (ICCID).
+    /// </summary>
+    public static string? ParseDeviceFeatures(ReadOnlySpan<byte> d)
+    {
+        var parts = new List<string>();
+        int i = 1;
+        while (i + 3 <= d.Length)
+        {
+            int len = d[i];
+            if (len < 2 || i + 1 + len > d.Length) break;
+            int type = (d[i + 1] << 8) | d[i + 2];
+            var value = Latin1.GetString(d.Slice(i + 3, len - 2)).Trim('\0', ' ');
+            var name = type switch { 0x0001 => "MAC", 0x0102 => "IMEI", 0x0202 => "SIM", _ => $"Merkmal {type:X4}" };
+            parts.Add($"{name} {value}");
+            i += 1 + len;
+        }
+        return parts.Count == 0 ? null : string.Join(", ", parts);
     }
 
     public static string? ParseUuid(ReadOnlySpan<byte> d) =>

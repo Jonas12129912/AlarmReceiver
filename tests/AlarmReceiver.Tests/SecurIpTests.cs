@@ -67,6 +67,25 @@ public sealed class SecurIpCodecTests
     }
 
     [Fact]
+    public void Device_features_are_parsed_like_telenot_sends_them()
+    {
+        // Aufbau wie von einer comXline beobachtet (Werte erfunden): GMA, dann je Länge, Typ (2 Byte), ASCII-Wert
+        static byte[] Element(int type, string value) =>
+            [(byte)(value.Length + 2), (byte)(type >> 8), (byte)type, .. System.Text.Encoding.ASCII.GetBytes(value)];
+        byte[] data = [0x00, .. Element(0x0001, "00-11-22-33-44-55"), .. Element(0x0102, "123456789012345"), .. Element(0x0202, "8949000000000000001")];
+
+        Assert.Equal("MAC 00-11-22-33-44-55, IMEI 123456789012345, SIM 8949000000000000001", SecurIpRecords.ParseDeviceFeatures(data));
+    }
+
+    [Fact]
+    public void Device_fault_of_the_transmitter_is_named()
+    {
+        var m = SecurIpMessage.Parse([0x00, 0x00, 0x00, 0x00, 0x10, 0x32, 0, 0, 0, 9, 0, 0, 0, 0, 0])!;
+        Assert.True(m.IsDeviceMessage);
+        Assert.StartsWith("ÜE: ", m.Describe());
+    }
+
+    [Fact]
     public void Datetime_record_roundtrips_with_offset()
     {
         var t = new DateTimeOffset(2026, 3, 29, 1, 59, 30, TimeSpan.FromHours(1));

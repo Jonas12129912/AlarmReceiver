@@ -632,7 +632,7 @@ internal sealed class SecurIpSession(
         var texts = new List<string>();
         DateTimeOffset? eventTime = null;
         bool test = false;
-        string? deviceId = null, uuid = null;
+        string? deviceId = null, uuid = null, features = null;
 
         foreach (var r in records)
         {
@@ -677,6 +677,9 @@ internal sealed class SecurIpSession(
                 case SecurIpRecordType.DeviceUuid:
                     uuid = SecurIpRecords.ParseUuid(r.Data);
                     break;
+                case SecurIpRecordType.DeviceFeatures:
+                    features = SecurIpRecords.ParseDeviceFeatures(r.Data);
+                    break;
                 case SecurIpRecordType.Request:
                     result.Replies.Add(AnswerRequest(r));
                     break;
@@ -702,9 +705,10 @@ internal sealed class SecurIpSession(
                 clockOffset = (int)Math.Round((ueTime - sent).TotalSeconds);
             _timeSyncSent = null;
         }
-        if (deviceId is not null || uuid is not null || clockOffset is not null)
+        if (deviceId is not null || uuid is not null || features is not null || clockOffset is not null)
         {
-            var info = deviceId is null ? null : uuid is null ? deviceId : $"{deviceId}, UUID {uuid}";
+            var parts = new[] { deviceId, uuid is null ? null : $"UUID {uuid}", features }.OfType<string>().ToList();
+            var info = deviceId is null && features is null ? null : string.Join(", ", parts);
             await core.ReportDeviceInfoAsync(t.SiteId, info, clockOffset, ct);
         }
 
@@ -811,6 +815,7 @@ internal sealed class SecurIpSession(
             SecurIpRecordType.Text or SecurIpRecordType.Transponder or SecurIpRecordType.Person => $"\"{SecurIpRecords.Text(r.Data)}\"",
             SecurIpRecordType.DeviceIdentification => SecurIpRecords.ParseDeviceIdentification(r.Data),
             SecurIpRecordType.DeviceUuid => SecurIpRecords.ParseUuid(r.Data),
+            SecurIpRecordType.DeviceFeatures => SecurIpRecords.ParseDeviceFeatures(r.Data),
             SecurIpRecordType.TransportService => SecurIpRecords.DescribeTransport(r.Data),
             SecurIpRecordType.EndOfConnection => "Verbindungsende",
             _ => null,
