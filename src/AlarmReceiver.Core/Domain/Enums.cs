@@ -58,6 +58,7 @@ public enum EventKind
     UnknownLine = 13,
     System = 14,
     ArmWindowViolationCleared = 15,
+    DeviceMessage = 16,
 }
 
 /// <summary>Verhalten eines Tages im Scharf/Unscharf-Zeitplan.</summary>

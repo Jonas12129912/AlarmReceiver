@@ -16,11 +16,39 @@ public static class RecordType
     public const byte TestAcknowledge = 0x41;
     public const byte DateTime = 0x50;
     public const byte Manufacturer = 0x51;
+    public const byte SupportedTypes = 0x55;
     public const byte Text = 0x54;
     public const byte IdentNumber = 0x56;
     public const byte TransportService = 0x61;
     public const byte FrameCounter = 0x73;
     public const byte EndOfConnection = 0xFF;
+
+    /// <summary>Von der Empfangsseite unterstützte Satztypen (Antwort auf Abfrage 10H/55H).</summary>
+    public static readonly byte[] SupportedByReceiver =
+        [Message, Acknowledge, MessageNoAck, Request, Error, Status, TestMessage, TestAcknowledge, DateTime, Text, SupportedTypes, IdentNumber, EndOfConnection];
+
+    /// <summary>In VdS 2465 / S1 / S2 definierte bzw. herstellerspezifisch reservierte Satztypen.</summary>
+    public static bool IsKnown(byte type) => type switch
+    {
+        0x01 or 0x02 or 0x03 or 0x04 or 0x10 or 0x11 or 0x20 or 0x24 or 0x25 or 0x26 or 0x30 or 0x35 => true,
+        0x40 or 0x41 or 0x42 or 0x44 or 0x48 => true,
+        >= 0x50 and <= 0x56 => true,
+        0x60 or 0x61 or 0x62 or 0x63 => true,
+        >= 0x70 and <= 0x74 => true,
+        >= 0x0C and <= 0x0F => true, // herstellerspezifisch
+        >= 0xA0 and <= 0xEF => true, // herstellerspezifisch
+        0xFF => true,
+        _ => false,
+    };
+}
+
+/// <summary>Fehlercodes des Satztyps 11H.</summary>
+public static class ErrorCode
+{
+    public const byte General = 0x00;
+    public const byte NotPossible = 0x02;
+    public const byte NegativeAck = 0x03;
+    public const byte UnknownRecordType = 0xFF;
 }
 
 /// <summary>Satz: RL(1) | Typ(1) | Daten(RL).</summary>
@@ -49,6 +77,24 @@ public sealed record VdsMessage(byte Type, int Device, int Area, int Address, in
     /// <summary>Zustandsmeldung Sicherungsbereich scharf/intern scharf (61/62 bzw. E1/E2).</summary>
     public bool IsArmStateCode => BaseCode is 0x61 or 0x62;
 
+    /// <summary>Adresserweiterung 10H: Störung des Geräts (S1 8.2.2).</summary>
+    public bool IsFault => AddressExtension == 0x10;
+
+    /// <summary>Niederwertiges Halbbyte der Adresserweiterung = 1: Meldeeingang.</summary>
+    public bool IsInput => !IsFault && (AddressExtension & 0x0F) == 0x01;
+
+    /// <summary>
+    /// Liniennummer: Adresse (Meldergruppe) zuzüglich Adress-Offset aus dem höherwertigen Halbbyte der
+    /// Adresserweiterung (VdS 2465 8.2.2).
+    /// </summary>
+    public int LineNumber => IsFault ? Address : ((AddressExtension >> 4) * 256) + Address;
+
+    /// <summary>
+    /// Meldung bezieht sich nicht auf eine Meldelinie: gesamte Zentrale (Adresse 0), Gerätestörung
+    /// (Adresserweiterung 10H) oder Schaltausgang.
+    /// </summary>
+    public bool IsDeviceMessage => !IsInput || Address == 0;
+
     public static VdsMessage? Parse(VdsRecord r)
     {
         if (r.Data.Length < 5) return null;
@@ -59,8 +105,26 @@ public sealed record VdsMessage(byte Type, int Device, int Area, int Address, in
     public VdsRecord ToRecord(byte type) =>
         new(type, [(byte)((Device << 4) | (Area & 0x0F)), (byte)Address, (byte)AddressSuffix, (byte)AddressExtension, MessageCode]);
 
-    public string Describe() =>
-        $"{MessageCodes.Describe(MessageCode)} (Gerät {Device}, Bereich {Area}, Adr {Address}, Zus {AddressSuffix}, Erw {AddressExtension:X2}, Art {MessageCode:X2})";
+    public string Describe()
+    {
+        var what = IsFault ? FaultAddressName(Address)
+            : (AddressExtension & 0x0F) == 0x02 ? $"Ausgang {LineNumber}"
+            : Address == 0 ? "Zentrale"
+            : null;
+        var prefix = what is null ? "" : $"{what}: ";
+        return $"{prefix}{MessageCodes.Describe(MessageCode)} (Gerät {Device}, Bereich {Area}, Adr {Address}, Zus {AddressSuffix}, Erw {AddressExtension:X2}, Art {MessageCode:X2})";
+    }
+
+    /// <summary>Adressbelegung bei Adresserweiterung 10H (S1 8.2.7).</summary>
+    private static string FaultAddressName(int address) => address switch
+    {
+        0x01 => "Unterspannung",
+        0x02 => "Akkufehler",
+        0x03 => "Netzfehler",
+        0x17 => "Fehler Übertragungs-Primärweg",
+        0x18 => "Fehler Übertragungs-Ersatzweg",
+        _ => $"Störung Adresse {address}",
+    };
 }
 
 public static class VdsRecords

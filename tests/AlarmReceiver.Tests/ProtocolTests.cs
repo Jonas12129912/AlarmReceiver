@@ -15,7 +15,7 @@ public class ProtocolTests
         Assert.Equal(0, bytes[0] << 8 | bytes[1]);
         int sl = bytes[2] << 8 | bytes[3];
         Assert.Equal(bytes.Length - 4, sl);
-        Assert.Equal(0, sl % 16);
+        Assert.Equal(13 + frame.Payload.Length, sl); // unverschlüsselt ohne Füllbytes (S2 6.2.2)
         Assert.Equal(0x11, bytes[4]); // TC beginnt unverschlüsselt direkt nach dem Kopf
 
         var decoded = S2Codec.Decode(0, bytes.AsSpan(4), null);

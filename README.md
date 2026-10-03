@@ -22,19 +22,30 @@ wird negativ quittiert und die AÜE wiederholt.
 
 ## VdS 2465-S2
 
+Umgesetzt nach VdS 2465:1999-03, Ergänzungen S1:2001-05 und S2:2006-06 (Abschnittsangaben im Code).
+
 - Empfangsports je Weg (Standard: 4100 = Primärweg, 4101 = Sekundärweg), unter „Empfang“ änderbar.
-- Unverschlüsselt (Schlüsselnummer 0) oder AES-128-CBC (Schlüsselnummer + 32-stelliger Hex-Schlüssel je Weg).
-- Ablauf: IK1 Sync-Anforderung → IK2 Sync-Antwort → IK3/IK4 Poll/Daten mit der Empfangsseite als Master; IK7 (Service-Anforderung) wird mit sofortigen Polls bedient.
-- Stehende Verbindung: Poll im eingestellten Intervall; unbeantwortete Telegramme werden wiederholt, danach bzw. nach Ablauf der Überwachungszeit gilt der Weg als ausgefallen.
-- Bedarfsgesteuerte Verbindung: Überwachung über das Testmeldungsintervall; Satz FF beendet die Verbindung.
-- Quittungen: Satz 02 → 03 (Echo), Testmeldung 40 → 41 + Uhrzeit (50). Nicht identifizierte AÜE erhalten eine Negativquittung (11/03) und eine Abfrage der Identnummer.
-- Zuordnung: verschlüsselt über die Schlüsselnummer, sonst über die Identnummer (Satz 56). **Liniennummer = Adresse** im Meldungssatz.
-  Meldungsart Bit 7 = Rücksetzung; 61/E1 bzw. 62/E2 = scharf/unscharf.
+- Unverschlüsselt (Schlüsselnummer 0, SL = 13 + L ohne Füllbytes) oder AES-128-CBC (Schlüsselnummer + 32-stelliger
+  Hex-Schlüssel je Weg, konstante Satzlänge mit zufälligen Füllbytes). Die Kodierung ist gegen die Telegrammbeispiele
+  aus S2 Abschnitt 11.3 bytegenau getestet.
+- Ablauf (S2 9.5): AE sendet SYNC-Request (IK 01) → ÜE antwortet mit SYNC-Response (IK 02) → Request/Response (IK 03)
+  bzw. Daten (IK 04), die AE ist immer Master. Unbekannte IK → IK 05, unbekannte PK → IK 06.
+- Fehlerbehandlung (S2 9.4.1): nach t2 unveränderte Wiederholung, nach n1 Wiederholungen Abbau; ungültige Zähler werden
+  verworfen, Zähler außerhalb des Bereichs oder Prüfsummenfehler führen zum Abbau. Unbekannte Schlüsselnummer wird
+  mit unverschlüsseltem Request/Response und K = FFFF beantwortet (S2 6.3.1).
+- Stehende Verbindung: Abfrage im Abstand t1 (Poll-Intervall je Weg); Ausfall nach Überschreiten der Überwachungszeit.
+- Bedarfsgesteuerte Verbindung: Überwachung über das Testmeldungsintervall; Satztyp FF wird mit FF bestätigt.
+- Quittungen: 02 → 03 (Echo), 40 → 41 (+ Uhrzeit 50), Abfrage 10/55 → unterstützte Satztypen, unbekannter Satztyp →
+  11 FF. Nicht identifizierte ÜE erhalten eine Negativquittung (11/03) und eine Abfrage der Identnummer.
+- Zuordnung: verschlüsselt über die Schlüsselnummer, sonst über die Identnummer (Satz 56).
+  **Liniennummer = Adresse (Meldergruppe)** zuzüglich Adress-Offset (höherwertiges Halbbyte der Adresserweiterung).
+  Störungen (Adresserweiterung 10H), Schaltausgänge und Meldungen der gesamten Zentrale (Adresse 0) werden als
+  Gerätemeldung gespeichert, nicht als Linie. Meldungsart Bit 7 = Rücksetzung; 61/E1 bzw. 62/E2 = scharf/unscharf.
 
-Die Bytestruktur wurde anhand öffentlich verfügbarer Implementierungen und der VdS 2465-1/-2 abgeleitet; die Originalnorm
-VdS 2465-S2 lag nicht vor. Vor dem Produktivbetrieb mit den konkreten AÜE-Typen testen (Poll-Intervall/Überwachungszeit
-je Weg einstellbar, Protokollparameter in `appsettings.json` unter `Modules:Vds2465`).
-
+**Offen:** Die Timerwerte t1, t2, t3 und n1 legt VdS 2471 Anhang A13 fest; die Richtlinie lag nicht vor. Die Werte
+sind einstellbar (Poll-Intervall/Überwachungszeit je Weg, t2/n1 in `appsettings.json` unter `Modules:Vds2465`) und
+vor dem Produktivbetrieb gegen VdS 2471 und die eingesetzten ÜE-Typen zu prüfen. Die Schlüsselvergabe über Satztyp 63H
+(sicherer Zweitweg) ist nicht umgesetzt; Schlüssel werden manuell eingetragen (S2 10.1, optionales Verfahren).
 ## Rollen
 
 - **Administrator**: gesamte Konfiguration (Objekte, Wege, Linien, Benachrichtigung, Zeitpläne, Ports, E-Mail, Benutzer)

@@ -92,7 +92,8 @@ public sealed record PathConfig(
 /// <param name="Armed">Gesetzt, wenn die Meldung explizit Scharf (true) / Unscharf (false) bedeutet.</param>
 /// <param name="Text">Vom Sender übertragener Text, sofern vorhanden.</param>
 /// <param name="Description">Protokollspezifische Beschreibung (z. B. Meldungsart).</param>
-public sealed record LineSignal(int LineNumber, bool Active, bool? Armed, string? Text, string? Description);
+/// <param name="IsDeviceMessage">Meldung betrifft das Gerät (Störung, Ausgang, gesamte Zentrale) und keine Meldelinie.</param>
+public sealed record LineSignal(int LineNumber, bool Active, bool? Armed, string? Text, string? Description, bool IsDeviceMessage = false);
 
 public sealed record IncomingMessage(
     string ModuleId,

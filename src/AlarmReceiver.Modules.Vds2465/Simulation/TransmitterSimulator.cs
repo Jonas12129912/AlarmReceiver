@@ -22,6 +22,7 @@ public sealed class TransmitterSimulator : IAsyncDisposable
     private Task? _loop;
     private uint _tc;
     private uint _peerTc;
+    private byte[] _lastSent = [];
 
     public TransmitterSimulator(string ident, ushort keyNumber = 0, byte[]? key = null)
     {
@@ -34,6 +35,12 @@ public sealed class TransmitterSimulator : IAsyncDisposable
     public bool Mute { get; set; }
 
     public bool Closed { get; private set; }
+
+    /// <summary>Anzahl der nächsten Telegramme der Empfangsseite, die nicht beantwortet werden (Übertragungsstörung).</summary>
+    public int DropNext { get; set; }
+
+    /// <summary>Konstante Satzlänge der ÜE bei verschlüsselter Übertragung.</summary>
+    public int EncryptedBlockLength { get; set; } = 160;
 
     public event Action<string>? Log;
 
@@ -83,8 +90,20 @@ public sealed class TransmitterSimulator : IAsyncDisposable
             {
                 var frame = await ReadFrameAsync(ct);
                 if (frame is null) break;
-                _peerTc = frame.Tc;
                 if (Mute) continue;
+                if (DropNext > 0)
+                {
+                    // Gestörte Übertragung simulieren: Telegramm „geht verloren“.
+                    DropNext--;
+                    continue;
+                }
+                if (frame.Rc == _tc && frame.Tc == _peerTc)
+                {
+                    // Wiederholungsanforderung (S2 9.4.2): letzte Antwort unverändert erneut senden.
+                    await _stream!.WriteAsync(_lastSent, ct);
+                    continue;
+                }
+                _peerTc = frame.Tc;
 
                 if (frame.Ik == Ik.Data && frame.Payload.Length > 0)
                 {
@@ -114,7 +133,8 @@ public sealed class TransmitterSimulator : IAsyncDisposable
     {
         var frame = new S2Frame(_keyNumber, ++_tc, unchecked(_peerTc + 1), ik, payload);
         Log?.Invoke($"-> {ik} {Convert.ToHexString(payload)}");
-        await _stream!.WriteAsync(S2Codec.Encode(frame, _key), ct);
+        _lastSent = S2Codec.Encode(frame, _key, _keyNumber == 0 ? 0 : EncryptedBlockLength);
+        await _stream!.WriteAsync(_lastSent, ct);
     }
 
     private async Task<S2Frame?> ReadFrameAsync(CancellationToken ct)

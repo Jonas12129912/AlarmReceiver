@@ -10,10 +10,17 @@ namespace AlarmReceiver.Modules.Vds2465;
 
 /// <summary>
 /// Empfangsseitige (AE) Sitzung einer VdS 2465-S2 Verbindung.
-/// Ablauf: IK1 (Sync-Anforderung, unverschlüsselt) → IK2 (Sync-Antwort der AÜE, ggf. verschlüsselt) →
-/// wechselseitig IK3 (Poll) / IK4 (Daten) mit der Empfangsseite als Master.
-/// Bei stehenden Verbindungen wird im Poll-Intervall gepollt, unbeantwortete Telegramme werden wiederholt;
-/// bleibt die Antwort aus, wird die Verbindung als ausgefallen gemeldet.
+/// <para>
+/// Ablauf (S2 9.5): AE sendet SYNC-Request (IK 01, unverschlüsselt) → ÜE antwortet mit SYNC-Response
+/// (IK 02, bei gesicherter Übertragung erstes verschlüsseltes Telegramm, Schlüsselnummer im Kopf) →
+/// danach wechselseitig Request/Response (IK 03) bzw. Daten (IK 04). Die AE ist immer Kommunikationsmaster
+/// (S2 9) und pollt bei stehenden Verbindungen im Abstand t1.
+/// </para>
+/// <para>
+/// Fehlerbehandlung (S2 9.4.1): Ablauf t2 → unverändertes Wiederholen, nach n1 Wiederholungen Abbau;
+/// RC ≠ TC+1 bzw. TC ≠ zuletzt gesendeter RC → Telegramm verwerfen; Zählerstände außerhalb des
+/// zulässigen Bereichs oder Prüfsummenfehler → Abbau (S2 6.3.5, 9.3).
+/// </para>
 /// </summary>
 internal sealed class ReceiverSession(
     TcpClient client,
@@ -25,6 +32,7 @@ internal sealed class ReceiverSession(
     Action<ReceiverSession> onIdentified)
 {
     private const string ModuleId = Vds2465Module.ModuleId;
+    private const ushort UnknownKeyNumber = 0xFFFF;
 
     private readonly Channel<S2Frame> _incoming = Channel.CreateBounded<S2Frame>(16);
     private readonly CancellationTokenSource _cts = new();
@@ -36,6 +44,7 @@ internal sealed class ReceiverSession(
     private bool _unknownReported;
     private ConnectionReportKind _closeKind = ConnectionReportKind.Closed;
     private string? _closeDetails;
+    private byte[]? _key;
 
     public Guid Id { get; } = Guid.NewGuid();
     public string Remote { get; } = client.Client.RemoteEndPoint?.ToString() ?? "?";
@@ -46,7 +55,6 @@ internal sealed class ReceiverSession(
     public TransmitterConfig? Transmitter { get; private set; }
     public PathConfig? Path { get; private set; }
     public ushort KeyNumber { get; private set; }
-    private byte[]? _key;
 
     private ConnectionMode Mode => Path?.Mode ?? ConnectionMode.OnDemand;
 
@@ -82,15 +90,20 @@ internal sealed class ReceiverSession(
             _closeDetails = ex.Message;
             logger.LogWarning("VdS {Remote}: {Message}", Remote, ex.Message);
         }
-        catch (Exception ex) when (ex is S2FrameException or ProtocolViolationException or UnknownKeyException)
+        catch (UnknownKeyException ex)
         {
             _closeDetails = ex.Message;
             logger.LogWarning("VdS {Remote}: {Message}", Remote, ex.Message);
-            await core.ReportProblemAsync(new ModuleProblem(ModuleId,
-                ex is UnknownKeyException ? EventKind.UnknownTransmitter : EventKind.ProtocolError,
-                ex.Message, Transmitter?.SiteId, Remote), CancellationToken.None);
+            await SendUnknownKeyResponseAsync();
+            await core.ReportProblemAsync(new ModuleProblem(ModuleId, EventKind.UnknownTransmitter, ex.Message, null, Remote), CancellationToken.None);
         }
-        catch (Exception ex) when (ex is IOException or SocketException or ChannelClosedException)
+        catch (Exception ex) when (ex is S2FrameException or ProtocolViolationException)
+        {
+            _closeDetails = ex.Message;
+            logger.LogWarning("VdS {Remote}: {Message}", Remote, ex.Message);
+            await core.ReportProblemAsync(new ModuleProblem(ModuleId, EventKind.ProtocolError, ex.Message, Transmitter?.SiteId, Remote), CancellationToken.None);
+        }
+        catch (Exception ex) when (ex is IOException or SocketException or ChannelClosedException or ObjectDisposedException)
         {
             _closeDetails = ex.InnerException?.Message ?? ex.Message;
             logger.LogInformation("VdS {Remote}: Verbindung beendet: {Message}", Remote, _closeDetails);
@@ -114,6 +127,8 @@ internal sealed class ReceiverSession(
         }
     }
 
+    // ------------------------------------------------------------------ Lesen
+
     private async Task ReadLoopAsync(CancellationToken ct)
     {
         try
@@ -125,7 +140,7 @@ internal sealed class ReceiverSession(
                 var (keyNumber, block) = raw.Value;
                 var frame = S2Codec.Decode(keyNumber, block, ResolveKey(keyNumber));
                 LastTrafficUtc = time.GetUtcNow().UtcDateTime;
-                logger.LogTrace("VdS {Remote} <- {Ik} TC={Tc} RC={Rc} {Payload}", Remote, frame.Ik, frame.Tc, frame.Rc, Convert.ToHexString(frame.Payload));
+                logger.LogTrace("VdS {Remote} <- {Ik} TC={Tc:X8} RC={Rc:X8} {Payload}", Remote, frame.Ik, frame.Tc, frame.Rc, Convert.ToHexString(frame.Payload));
                 await _incoming.Writer.WriteAsync(frame, ct);
             }
             _incoming.Writer.TryComplete(new IOException("Verbindung von der Gegenstelle beendet."));
@@ -158,124 +173,6 @@ internal sealed class ReceiverSession(
         return _key;
     }
 
-    private async Task ProtocolLoopAsync(CancellationToken ct)
-    {
-        // 1. Synchronisation
-        _myTc = (uint)RandomNumberGenerator.GetInt32(1, int.MaxValue);
-        await SendAsync(new S2Frame(0, _myTc, 0, Ik.SyncRequest, [0x01]), ct);
-
-        var sync = await ReceiveAsync(TimeSpan.FromSeconds(options.SyncTimeoutSeconds), ct)
-            ?? throw new SessionTimeoutException("Keine Sync-Antwort (IK2) von der AÜE.");
-        if (sync.Ik != Ik.SyncResponse)
-            throw new ProtocolViolationException($"Sync-Antwort erwartet, {sync.Ik} empfangen.");
-        CheckRc(sync);
-        _peerTc = sync.Tc;
-
-        if (Transmitter is not null)
-            await OnIdentifiedAsync(ct);
-
-        // 2. Poll/Daten-Wechsel
-        var lastData = time.GetUtcNow();
-        int burst = 0;
-        var next = NewFrame(Ik.Poll, []);
-        while (true)
-        {
-            await SendAsync(next, ct);
-            var frame = await ReceiveResponseAsync(ct);
-
-            while (true)
-            {
-                var result = await HandleAsync(frame, ct);
-                if (result.HadData) lastData = time.GetUtcNow();
-                if (result.ServiceRequest) burst = options.ServiceRequestPolls;
-
-                if (result.EndRequested)
-                {
-                    result.Replies.Add(new VdsRecord(RecordType.EndOfConnection, []));
-                    await SendAsync(NewFrame(Ik.Data, VdsRecords.Build(result.Replies)), ct);
-                    _closeDetails = "Verbindung von der AÜE beendet (nicht mehr benötigt).";
-                    return;
-                }
-
-                if (result.ReplyIk is { } replyIk)
-                {
-                    next = NewFrame(replyIk, []);
-                    break;
-                }
-                if (result.Replies.Count > 0)
-                {
-                    next = NewFrame(Ik.Data, VdsRecords.Build(result.Replies));
-                    break;
-                }
-
-                next = NewFrame(Ik.Poll, []);
-                if (result.HadData || burst > 0)
-                {
-                    if (burst > 0) burst--;
-                    break;
-                }
-
-                if (Mode == ConnectionMode.OnDemand &&
-                    time.GetUtcNow() - lastData > TimeSpan.FromSeconds(options.OnDemandIdleTimeoutSeconds))
-                {
-                    _closeDetails = "Bedarfsgesteuerte Verbindung ohne weitere Daten beendet.";
-                    return;
-                }
-
-                // Ruhephase bis zum nächsten Poll; die AÜE darf währenddessen eine Service-Anforderung (IK7) senden.
-                var spontaneous = await ReceiveAsync(IdleDelay, ct);
-                if (spontaneous is null) break;
-                frame = spontaneous;
-            }
-        }
-    }
-
-    private TimeSpan IdleDelay => Mode == ConnectionMode.Standing && Path is not null
-        ? TimeSpan.FromSeconds(Math.Max(1, Path.PollIntervalSeconds))
-        : TimeSpan.FromMilliseconds(options.OnDemandPollMilliseconds);
-
-    private S2Frame NewFrame(Ik ik, byte[] payload) => new(KeyNumber, ++_myTc, unchecked(_peerTc + 1), ik, payload);
-
-    private async Task SendAsync(S2Frame frame, CancellationToken ct)
-    {
-        _myTc = frame.Tc;
-        _lastSent = S2Codec.Encode(frame, frame.KeyNumber == 0 ? null : _key);
-        logger.LogTrace("VdS {Remote} -> {Ik} TC={Tc} RC={Rc} {Payload}", Remote, frame.Ik, frame.Tc, frame.Rc, Convert.ToHexString(frame.Payload));
-        await _stream!.WriteAsync(_lastSent, ct);
-    }
-
-    /// <summary>Wartet auf die Antwort zum zuletzt gesendeten Telegramm; wiederholt bei Ausbleiben.</summary>
-    private async Task<S2Frame> ReceiveResponseAsync(CancellationToken ct)
-    {
-        var timeout = TimeSpan.FromSeconds(options.ResponseTimeoutSeconds);
-        var standingLimit = Mode == ConnectionMode.Standing && Path is not null
-            ? TimeSpan.FromSeconds(Path.StandingTimeoutSeconds)
-            : TimeSpan.MaxValue;
-
-        for (int attempt = 0; ; attempt++)
-        {
-            var frame = await ReceiveAsync(timeout, ct);
-            if (frame is not null)
-            {
-                if (frame.Ik != Ik.ServiceRequest && frame.Tc == _peerTc)
-                {
-                    // Wiederholung eines bereits verarbeiteten Telegramms – verwerfen, weiter auf Antwort warten.
-                    attempt--;
-                    continue;
-                }
-                return frame;
-            }
-
-            var silent = time.GetUtcNow().UtcDateTime - LastTrafficUtc;
-            if (attempt >= options.Retries || silent >= standingLimit)
-                throw new SessionTimeoutException(
-                    $"Keine Antwort der AÜE seit {silent.TotalSeconds:0} s – Verbindungsüberwachung ausgelöst.");
-
-            logger.LogDebug("VdS {Remote}: keine Antwort, Wiederholung {Attempt}", Remote, attempt + 1);
-            await _stream!.WriteAsync(_lastSent, ct);
-        }
-    }
-
     private async Task<S2Frame?> ReceiveAsync(TimeSpan timeout, CancellationToken ct)
     {
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -295,11 +192,160 @@ internal sealed class ReceiverSession(
         }
     }
 
-    private void CheckRc(S2Frame frame)
+    // ------------------------------------------------------------------ Protokollablauf
+
+    private async Task ProtocolLoopAsync(CancellationToken ct)
     {
-        if (frame.Rc != unchecked(_myTc + 1))
-            throw new ProtocolViolationException($"Folgezähler ungültig: RC={frame.Rc}, erwartet {unchecked(_myTc + 1)}.");
+        // 1. Synchronisation (S2 9.5)
+        _myTc = (uint)RandomNumberGenerator.GetInt32(1, int.MaxValue);
+        await SendAsync(new S2Frame(0, _myTc, 0, Ik.SyncRequest, [0x01]), ct);
+
+        S2Frame? sync = null;
+        var syncDeadline = time.GetUtcNow() + TimeSpan.FromSeconds(options.SyncTimeoutSeconds);
+        while (sync is null)
+        {
+            var remaining = syncDeadline - time.GetUtcNow();
+            var frame = remaining > TimeSpan.Zero ? await ReceiveAsync(remaining, ct) : null;
+            if (frame is null) throw new SessionTimeoutException("Keine SYNC-Response (IK 02) von der ÜE.");
+            if (frame.Ik == Ik.SyncResponse && frame.Rc == unchecked(_myTc + 1)) sync = frame;
+            else logger.LogDebug("VdS {Remote}: Telegramm {Ik} vor SYNC-Response verworfen", Remote, frame.Ik);
+        }
+        _peerTc = sync.Tc;
+
+        if (Transmitter is not null)
+            await OnIdentifiedAsync(ct);
+
+        // 2. Request/Response bzw. Datenaustausch (S2 9.6, 9.7)
+        var lastData = time.GetUtcNow();
+        var next = NewFrame(Ik.Poll, []);
+        while (true)
+        {
+            await SendAsync(next, ct);
+            var frame = await ReceiveResponseAsync(ct);
+            var result = await HandleAsync(frame, ct);
+            if (result.HadData) lastData = time.GetUtcNow();
+
+            if (result.EndRequested)
+            {
+                // Satztyp FF: Verbindung wird nicht mehr benötigt – bestätigen, der ÜE den Abbau überlassen.
+                result.Replies.Add(new VdsRecord(RecordType.EndOfConnection, []));
+                await SendAsync(NewFrame(Ik.Data, VdsRecords.Build(result.Replies)), ct);
+                _closeDetails = "Verbindung von der ÜE nicht mehr benötigt (Satztyp FF).";
+                await ReceiveAsync(TimeSpan.FromSeconds(options.ResponseTimeoutSeconds), ct);
+                return;
+            }
+
+            if (result.ReplyIk is { } replyIk)
+            {
+                next = NewFrame(replyIk, []);
+                continue;
+            }
+            if (result.Replies.Count > 0)
+            {
+                // Quittung unmittelbar als nächstes Telegramm (Fenstergröße 1)
+                next = NewFrame(Ik.Data, VdsRecords.Build(result.Replies));
+                continue;
+            }
+
+            next = NewFrame(Ik.Poll, []);
+            if (result.HadData) continue;
+
+            if (Mode == ConnectionMode.OnDemand &&
+                time.GetUtcNow() - lastData > TimeSpan.FromSeconds(options.OnDemandIdleTimeoutSeconds))
+            {
+                _closeDetails = "Bedarfsgesteuerte Verbindung ohne weitere Daten beendet.";
+                return;
+            }
+
+            await Task.Delay(IdleDelay, time, ct);
+        }
     }
+
+    /// <summary>Abfragezyklus t1: stehend aus der Wegkonfiguration, sonst kurz (bedarfsgesteuert bzw. noch unbekannt).</summary>
+    private TimeSpan IdleDelay => Mode == ConnectionMode.Standing && Path is not null
+        ? TimeSpan.FromSeconds(Math.Max(1, Path.PollIntervalSeconds))
+        : TimeSpan.FromMilliseconds(options.OnDemandPollMilliseconds);
+
+    private S2Frame NewFrame(Ik ik, byte[] payload) => new(KeyNumber, unchecked(_myTc + 1), unchecked(_peerTc + 1), ik, payload);
+
+    private async Task SendAsync(S2Frame frame, CancellationToken ct)
+    {
+        _myTc = frame.Tc;
+        _lastSent = S2Codec.Encode(frame, frame.KeyNumber == 0 ? null : _key, options.EncryptedBlockLength);
+        logger.LogTrace("VdS {Remote} -> {Ik} TC={Tc:X8} RC={Rc:X8} {Payload}", Remote, frame.Ik, frame.Tc, frame.Rc, Convert.ToHexString(frame.Payload));
+        await _stream!.WriteAsync(_lastSent, ct);
+    }
+
+    /// <summary>S2 6.3.1: unbekannte Schlüsselnummer mit unverschlüsseltem Request/Response und K = FFFF melden.</summary>
+    private async Task SendUnknownKeyResponseAsync()
+    {
+        try
+        {
+            var frame = new S2Frame(UnknownKeyNumber, unchecked(_myTc + 1), 0, Ik.Poll, []);
+            await _stream!.WriteAsync(S2Codec.EncodeUnencryptedWithKeyNumber(frame));
+        }
+        catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException)
+        {
+            // Verbindung bereits getrennt
+        }
+    }
+
+    /// <summary>
+    /// Wartet auf die Antwort zum zuletzt gesendeten Telegramm. Ungültige Zählerstände werden verworfen,
+    /// nach Ablauf von t2 wird das Telegramm unverändert wiederholt, nach n1 Wiederholungen abgebaut.
+    /// </summary>
+    private async Task<S2Frame> ReceiveResponseAsync(CancellationToken ct)
+    {
+        var t2 = TimeSpan.FromSeconds(options.ResponseTimeoutSeconds);
+        var t3 = Mode == ConnectionMode.Standing && Path is not null
+            ? TimeSpan.FromSeconds(Path.StandingTimeoutSeconds)
+            : TimeSpan.MaxValue;
+        int repetitions = 0;
+        var deadline = time.GetUtcNow() + t2;
+
+        while (true)
+        {
+            var remaining = deadline - time.GetUtcNow();
+            var frame = remaining > TimeSpan.Zero ? await ReceiveAsync(remaining, ct) : null;
+            if (frame is not null)
+            {
+                if (IsExpected(frame)) return frame;
+                continue;
+            }
+
+            var silent = time.GetUtcNow().UtcDateTime - LastTrafficUtc;
+            if (repetitions >= options.Retries || silent >= t3)
+                throw new SessionTimeoutException(
+                    $"Keine Antwort der ÜE seit {silent.TotalSeconds:0} s ({repetitions} Wiederholungen) – Verbindungsüberwachung ausgelöst.");
+
+            repetitions++;
+            logger.LogDebug("VdS {Remote}: keine Antwort innerhalb t2, Wiederholung {Repetition}", Remote, repetitions);
+            await _stream!.WriteAsync(_lastSent, ct);
+            deadline = time.GetUtcNow() + t2;
+        }
+    }
+
+    /// <summary>Zählerprüfung nach S2 6.3.5 / 9.4.1.</summary>
+    private bool IsExpected(S2Frame frame)
+    {
+        uint rcDelta = unchecked(frame.Rc - _myTc);
+        if (rcDelta > 1)
+            throw new ProtocolViolationException(
+                $"Empfangszähler außerhalb des zulässigen Bereichs (RC={frame.Rc:X8}, gesendeter TC={_myTc:X8}).");
+        if (rcDelta == 0)
+        {
+            logger.LogDebug("VdS {Remote}: Telegramm mit RC = TC (Wiederholung) verworfen", Remote);
+            return false;
+        }
+        if (frame.Tc != unchecked(_peerTc + 1))
+        {
+            logger.LogDebug("VdS {Remote}: Telegramm mit unerwartetem TC={Tc:X8} verworfen", Remote, frame.Tc);
+            return false;
+        }
+        return true;
+    }
+
+    // ------------------------------------------------------------------ Auswertung
 
     private sealed class HandleResult
     {
@@ -307,16 +353,12 @@ internal sealed class ReceiverSession(
         public Ik? ReplyIk { get; set; }
         public bool HadData { get; set; }
         public bool EndRequested { get; set; }
-        public bool ServiceRequest { get; set; }
     }
 
     private async Task<HandleResult> HandleAsync(S2Frame frame, CancellationToken ct)
     {
-        var result = new HandleResult();
-
-        if (frame.Ik != Ik.ServiceRequest)
-            CheckRc(frame);
         _peerTc = frame.Tc;
+        var result = new HandleResult();
 
         if (frame.Pk != S2Frame.PkVds2465)
         {
@@ -327,18 +369,13 @@ internal sealed class ReceiverSession(
         switch (frame.Ik)
         {
             case Ik.Poll:
-            case Ik.SyncResponse:
-                break;
-            case Ik.ServiceRequest:
-                result.ServiceRequest = true;
-                if (frame.Payload.Length > 0) await ProcessRecordsAsync(frame, result, ct);
                 break;
             case Ik.Data:
                 await ProcessRecordsAsync(frame, result, ct);
                 break;
             case Ik.IkUnknown:
             case Ik.PkUnknown:
-                logger.LogWarning("VdS {Remote}: AÜE meldet unbekannte {Ik}", Remote, frame.Ik);
+                logger.LogWarning("VdS {Remote}: ÜE meldet {Ik}", Remote, frame.Ik);
                 break;
             default:
                 result.ReplyIk = Ik.IkUnknown;
@@ -369,8 +406,15 @@ internal sealed class ReceiverSession(
                 case RecordType.Message or RecordType.MessageNoAck or RecordType.Status:
                     if (VdsMessage.Parse(r) is { } m) messages.Add(m);
                     break;
+                case RecordType.Request:
+                    result.Replies.Add(AnswerRequest(r));
+                    break;
                 case RecordType.Error:
-                    logger.LogWarning("VdS {Remote}: Fehlersatz der AÜE {Data}", Remote, Convert.ToHexString(r.Data));
+                    logger.LogWarning("VdS {Remote}: Fehlersatz der ÜE {Data}", Remote, Convert.ToHexString(r.Data));
+                    break;
+                default:
+                    if (!RecordType.IsKnown(r.Type))
+                        result.Replies.Add(new VdsRecord(RecordType.Error, [0x00, ErrorCode.UnknownRecordType, r.Type]));
                     break;
             }
         }
@@ -378,7 +422,11 @@ internal sealed class ReceiverSession(
         if (ident is not null)
             await IdentifyAsync(ident, ct);
 
-        if (messages.Count == 0 && !test) return;
+        if (messages.Count == 0 && !test)
+        {
+            result.HadData = result.Replies.Count > 0;
+            return;
+        }
         result.HadData = true;
         var raw = Convert.ToHexString(frame.Payload);
 
@@ -388,7 +436,7 @@ internal sealed class ReceiverSession(
             {
                 _unknownReported = true;
                 await core.ReportProblemAsync(new ModuleProblem(ModuleId, EventKind.UnknownTransmitter,
-                    "Meldung von nicht identifizierter AÜE abgewiesen (keine Identnummer übertragen).", Remote: Remote, Raw: raw), ct);
+                    "Meldung von nicht identifizierter ÜE abgewiesen (keine Identnummer übertragen).", Remote: Remote, Raw: raw), ct);
             }
             result.Replies.Add(NegativeAck());
             result.Replies.Add(new VdsRecord(RecordType.Request, [0x00, RecordType.IdentNumber]));
@@ -396,11 +444,12 @@ internal sealed class ReceiverSession(
         }
 
         var signals = messages.Select(m => new LineSignal(
-            m.Address,
+            m.LineNumber,
             m.Active,
             m.IsArmStateCode ? m.Active : null,
             text,
-            m.Describe())).ToList();
+            m.Describe(),
+            m.IsDeviceMessage)).ToList();
 
         DateTimeOffset? txTime = stamp is { } s ? new DateTimeOffset(s, TimeZoneInfo.Local.GetUtcOffset(s)) : null;
 
@@ -410,7 +459,7 @@ internal sealed class ReceiverSession(
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            // Ohne gesicherte Speicherung keine Quittung – die AÜE wiederholt die Meldung.
+            // Ohne gesicherte Speicherung keine Quittung – die ÜE wiederholt die Meldung.
             logger.LogError(ex, "VdS {Remote}: Meldung konnte nicht gespeichert werden", Remote);
             result.Replies.Add(NegativeAck());
             return;
@@ -423,9 +472,20 @@ internal sealed class ReceiverSession(
             result.Replies.Add(new VdsRecord(RecordType.TestAcknowledge, []));
             result.Replies.Add(VdsRecords.EncodeDateTime(time.GetLocalNow().DateTime));
         }
+        // Sätze in aufsteigender Reihenfolge (VdS 2465 8.4)
+        result.Replies.Sort((a, b) => a.Type.CompareTo(b.Type));
     }
 
-    private static VdsRecord NegativeAck() => new(RecordType.Error, [0x00, 0x03]);
+    /// <summary>Abfrage (Satztyp 10H) der ÜE beantworten: unterstützte Satztypen, sonst „nicht erfüllbar“.</summary>
+    private static VdsRecord AnswerRequest(VdsRecord request)
+    {
+        byte requested = request.Data.Length > 0 ? request.Data[^1] : (byte)0;
+        return requested == RecordType.SupportedTypes
+            ? new VdsRecord(RecordType.SupportedTypes, [0x00, .. RecordType.SupportedByReceiver])
+            : new VdsRecord(RecordType.Error, [0x00, ErrorCode.NotPossible]);
+    }
+
+    private static VdsRecord NegativeAck() => new(RecordType.Error, [0x00, ErrorCode.NegativeAck]);
 
     private async Task IdentifyAsync(string ident, CancellationToken ct)
     {

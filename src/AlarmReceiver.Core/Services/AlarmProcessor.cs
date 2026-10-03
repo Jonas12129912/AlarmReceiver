@@ -192,6 +192,17 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
 
         foreach (var s in msg.Signals)
         {
+            if (s.IsDeviceMessage)
+            {
+                var device = Base(EventKind.DeviceMessage);
+                device.TransmittedText = Truncate(s.Text, 500);
+                device.Details = Truncate(s.Description, 1000);
+                device.IsCritical = s.Active;
+                ctx.AddEvent(device);
+                await ctx.NotifyAsync(site, device, null, s.Active);
+                continue;
+            }
+
             var line = site.Lines.FirstOrDefault(l => l.Number == s.LineNumber && l.Enabled);
             if (line is null)
             {

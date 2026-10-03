@@ -145,6 +145,73 @@ public sealed class Vds2465ModuleTests : IAsyncLifetime
         Assert.Contains(_core.Problems, p => p.Message.Contains("Verschlüsselung"));
     }
 
+    [Fact]
+    public async Task Lost_response_is_recovered_by_repetition()
+    {
+        AddTransmitter("4711", ConnectionMode.Standing, encrypted: true);
+        await using var ate = new TransmitterSimulator("4711", 100, Key);
+        await ate.ConnectAsync("127.0.0.1", _primaryPort);
+
+        ate.DropNext = 1; // nächstes Polling der AE bleibt unbeantwortet → AE wiederholt nach t2
+        var response = await ate.SendAlarmAsync(2, 0x21).WaitAsync(TimeSpan.FromSeconds(8));
+
+        Assert.Contains(response, r => r.Type == RecordType.Acknowledge);
+        Assert.Single(_core.Messages);
+        Assert.DoesNotContain(_core.Reports, r => r.Kind == ConnectionReportKind.Timeout);
+    }
+
+    [Fact]
+    public async Task Unknown_key_number_is_answered_with_FFFF()
+    {
+        using var tcp = new TcpClient();
+        await tcp.ConnectAsync(IPAddress.Loopback, _primaryPort);
+        var stream = tcp.GetStream();
+
+        var raw = await S2Codec.ReadRawAsync(stream, default);
+        var sync = S2Codec.Decode(raw!.Value.KeyNumber, raw.Value.Block, null);
+        var bogusKey = new byte[16];
+        await stream.WriteAsync(S2Codec.Encode(new S2Frame(999, 42, sync.Tc + 1, Ik.SyncResponse, [0x01]), bogusKey));
+
+        var answer = await S2Codec.ReadRawAsync(stream, default).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal((ushort)0xFFFF, answer!.Value.KeyNumber);
+        Assert.Equal(Ik.Poll, S2Codec.Decode(0, answer.Value.Block, null).Ik);
+        Assert.Contains(_core.Problems, p => p.Kind == EventKind.UnknownTransmitter);
+    }
+
+    [Fact]
+    public async Task Device_fault_is_not_mapped_to_a_line()
+    {
+        AddTransmitter("123456", ConnectionMode.OnDemand, encrypted: false);
+        await using var ate = new TransmitterSimulator("123456");
+        await ate.ConnectAsync("127.0.0.1", _primaryPort);
+
+        // Netzfehler: Adresserweiterung 10H, Adresse 03H, Meldungsart 32H (S1 8.2.7)
+        var fault = new VdsMessage(RecordType.Message, 0, 0, 0x03, 0, 0x10, 0x32).ToRecord(RecordType.Message);
+        var response = await ate.SendRecordsAsync([fault], endConnection: true).WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Contains(response, r => r.Type == RecordType.Acknowledge);
+        var signal = Assert.Single(Assert.Single(_core.Messages).Signals);
+        Assert.True(signal.IsDeviceMessage);
+        Assert.Contains("Netzfehler", signal.Description);
+    }
+
+    [Fact]
+    public async Task Unknown_record_type_and_request_for_supported_types_are_answered()
+    {
+        AddTransmitter("123456", ConnectionMode.OnDemand, encrypted: false);
+        await using var ate = new TransmitterSimulator("123456");
+        await ate.ConnectAsync("127.0.0.1", _primaryPort);
+
+        var unknown = await ate.SendRecordsAsync([new VdsRecord(0x99, [0x01])]).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Contains(unknown, r => r.Type == RecordType.Error && r.Data.SequenceEqual(new byte[] { 0x00, 0xFF, 0x99 }));
+
+        var supported = await ate.SendRecordsAsync([new VdsRecord(RecordType.Request, [0x00, RecordType.SupportedTypes])])
+            .WaitAsync(TimeSpan.FromSeconds(5));
+        var types = Assert.Single(supported, r => r.Type == RecordType.SupportedTypes);
+        Assert.Contains(RecordType.Message, types.Data);
+        Assert.Contains(RecordType.IdentNumber, types.Data);
+    }
+
     private sealed class FakeCore : IAlarmCore
     {
         public List<ReceiverEndpoint> Endpoints { get; } = [];

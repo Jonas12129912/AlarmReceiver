@@ -12,8 +12,6 @@ public enum Ik : byte
     Data = 0x04,
     IkUnknown = 0x05,
     PkUnknown = 0x06,
-    ServiceRequest = 0x07,
-    KeyExchange = 0x08,
 }
 
 /// <summary>
@@ -29,7 +27,6 @@ public sealed record S2Frame(ushort KeyNumber, uint Tc, uint Rc, Ik Ik, byte[] P
     public const byte PkVds2465 = 0x01;
     public const int HeaderSize = 4;
     public const int FixedSize = 13; // TC + Prüfsumme + RC + IK + PK + L
-    public const int MinBlockSize = 48;
     public const int MaxBlockSize = 1024;
     public const int MaxPayload = 255;
 }
@@ -40,16 +37,27 @@ public static class S2Codec
 {
     private static readonly byte[] ZeroIv = new byte[16];
 
-    public static byte[] Encode(S2Frame frame, byte[]? key)
+    /// <summary>
+    /// Kodiert ein Telegramm. Unverschlüsselt gilt SL = 13 + L ohne Füllbytes (S2 6.2.2).
+    /// Verschlüsselt wird auf ein Vielfaches von 16 aufgefüllt; mit <paramref name="blockLength"/> lässt sich
+    /// die für eine Richtung konstante Satzlänge vorgeben (S2 4.5.1), die nur bei Bedarf überschritten wird.
+    /// </summary>
+    public static byte[] Encode(S2Frame frame, byte[]? key, int blockLength = 0, bool randomPadding = true)
     {
         if (frame.Payload.Length > S2Frame.MaxPayload)
             throw new ArgumentException("Nutzdaten zu lang (max. 255 Byte).", nameof(frame));
         if (frame.KeyNumber != 0 && key is null)
             throw new ArgumentException("Schlüssel fehlt für verschlüsseltes Telegramm.", nameof(key));
+        if (blockLength % 16 != 0)
+            throw new ArgumentException("Die Satzlänge muss ein Vielfaches von 16 sein.", nameof(blockLength));
 
         int plainLen = S2Frame.FixedSize + frame.Payload.Length;
-        int blockLen = Math.Max(S2Frame.MinBlockSize, (plainLen + 15) / 16 * 16);
+        int blockLen = frame.KeyNumber == 0
+            ? plainLen
+            : Math.Max(blockLength, (plainLen + 15) / 16 * 16);
         var block = new byte[blockLen];
+        if (randomPadding && blockLen > plainLen)
+            RandomNumberGenerator.Fill(block.AsSpan(plainLen));
 
         BinaryPrimitives.WriteUInt32BigEndian(block.AsSpan(0), frame.Tc);
         BinaryPrimitives.WriteUInt32BigEndian(block.AsSpan(6), frame.Rc);
@@ -67,6 +75,17 @@ public static class S2Codec
         BinaryPrimitives.WriteUInt16BigEndian(result.AsSpan(2), (ushort)block.Length);
         block.CopyTo(result, S2Frame.HeaderSize);
         return result;
+    }
+
+    /// <summary>
+    /// Unverschlüsseltes Telegramm mit beliebiger Schlüsselnummer im Kopf – nur für die Meldung einer
+    /// unbekannten Schlüsselnummer mit K = FFFF (S2 6.3.1).
+    /// </summary>
+    public static byte[] EncodeUnencryptedWithKeyNumber(S2Frame frame)
+    {
+        var bytes = Encode(frame with { KeyNumber = 0 }, null);
+        BinaryPrimitives.WriteUInt16BigEndian(bytes, frame.KeyNumber);
+        return bytes;
     }
 
     /// <summary>Dekodiert den Block (alles nach dem 4-Byte-Kopf).</summary>

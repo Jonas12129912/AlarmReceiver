@@ -61,6 +61,7 @@ public static class NotificationPlanner
         EventKind.UnknownTransmitter => "Unbekannte AÜE",
         EventKind.ProtocolError => "Protokollfehler",
         EventKind.UnknownLine => "Nicht konfigurierte Linie",
+        EventKind.DeviceMessage => "Gerätemeldung",
         _ => "Systemmeldung",
     };
 

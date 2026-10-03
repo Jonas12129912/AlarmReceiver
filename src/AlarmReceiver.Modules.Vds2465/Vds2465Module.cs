@@ -37,6 +37,11 @@ public sealed class Vds2465Module(
     public Task StartAsync(CancellationToken ct)
     {
         State = ModuleState.Starting;
+        if (options.Value.EncryptedBlockLength is < 16 or > 272 || options.Value.EncryptedBlockLength % 16 != 0)
+        {
+            _logger.LogError("VdS 2465: EncryptedBlockLength {Value} ungültig (Vielfaches von 16, 16–272) – verwende 64", options.Value.EncryptedBlockLength);
+            options.Value.EncryptedBlockLength = 64;
+        }
         _cts = new CancellationTokenSource();
         var endpoints = core.GetEndpoints(ModuleId).Where(e => e.Enabled).ToList();
         var errors = new List<string>();

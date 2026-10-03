@@ -45,7 +45,7 @@ public sealed class EventQuery
                                                    || e.Kind == EventKind.DisarmOutsideWindow || e.Kind == EventKind.ArmWindowViolationCleared),
             EventCategory.Paths => q.Where(e => e.Kind == EventKind.PathFailure || e.Kind == EventKind.PathRestored || e.Kind == EventKind.TestMessage
                                                 || e.Kind == EventKind.ConnectionEstablished || e.Kind == EventKind.ConnectionClosed),
-            EventCategory.System => q.Where(e => e.Kind == EventKind.System || e.Kind == EventKind.ProtocolError || e.Kind == EventKind.UnknownTransmitter),
+            EventCategory.System => q.Where(e => e.Kind == EventKind.System || e.Kind == EventKind.DeviceMessage || e.Kind == EventKind.ProtocolError || e.Kind == EventKind.UnknownTransmitter),
             _ => q,
         };
 
