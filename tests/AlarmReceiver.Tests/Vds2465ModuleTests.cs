@@ -110,6 +110,28 @@ public sealed class Vds2465ModuleTests : IAsyncLifetime
         Assert.Contains(_core.Reports, r => r.Kind == ConnectionReportKind.Timeout);
     }
 
+    /// <summary>
+    /// Telenot comXline hängt bei stehender S2-Verbindung FF an jede Datensendung und sendet danach weiter.
+    /// Ein Abbau führte dazu, dass die ÜE dieselbe Meldung im Sekundentakt wiederholte.
+    /// </summary>
+    [Fact]
+    public async Task Standing_connection_ignores_ff_of_transmitter()
+    {
+        AddTransmitter("777", ConnectionMode.Standing, encrypted: false);
+        await using var ate = new TransmitterSimulator("777");
+        await ate.ConnectAsync("127.0.0.1", _primaryPort);
+
+        var first = await ate.SendAlarmAsync(1, 0x22, endConnection: true).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Contains(first, r => r.Type == RecordType.Acknowledge);
+        Assert.DoesNotContain(first, r => r.Type == RecordType.EndOfConnection);
+
+        var second = await ate.SendTestMessageAsync(endConnection: true).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Contains(second, r => r.Type == RecordType.TestAcknowledge);
+        Assert.False(ate.Closed);
+        Assert.Equal(2, _core.Messages.Count);
+        Assert.Single(_core.Reports, r => r.Kind == ConnectionReportKind.Established);
+    }
+
     [Fact]
     public async Task Secondary_port_assigns_secondary_role()
     {

@@ -252,6 +252,15 @@ internal sealed class ReceiverSession(
                 var result = await HandleAsync(frame, ct);
                 dataExchanged |= result.HadData;
 
+                if (result.EndRequested && Mode == ConnectionMode.Standing && !releaseSent)
+                {
+                    // Stehender Weg: Telenot comXline hängt auch bei stehender Verbindung Satztyp FF an ihre Daten an
+                    // und sendet danach weiter. Ein Abbau würde die ÜE die Meldung endlos wiederholen lassen –
+                    // daher nur quittieren und die Verbindung halten.
+                    result.EndRequested = false;
+                    TraceLine("··", "Satztyp FF der ÜE bei stehender Verbindung – Verbindung bleibt bestehen");
+                }
+
                 if (result.EndRequested)
                 {
                     if (releaseSent)
