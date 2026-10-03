@@ -226,6 +226,13 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
 
         foreach (var s in msg.Signals)
         {
+            if (s.IsDeviceMessage && s.DeviceCondition is { } condition
+                && site.Lines.FirstOrDefault(l => l.Number == 0 && l.Enabled) is { } line0)
+            {
+                await DeviceLineAsync(ctx, site, line0, s, condition, Base);
+                continue;
+            }
+
             if (s.IsDeviceMessage)
             {
                 if (s.StatusOnly && !s.Active) continue; // Ruhezustand im Statusabgleich nicht protokollieren
@@ -288,6 +295,37 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
                 await ctx.NotifyAsync(site, ev, line.Id, s.Active);
             }
         }
+    }
+
+    /// <summary>
+    /// Linie 0 als Sammellinie für Störungen der ÜE bzw. Zentrale: Jede Störung (Netz, Akku, Übertragungsweg …)
+    /// wird einzeln gemerkt; die Linie ist aktiv, solange mindestens eine Störung besteht. Jede Auslösung und
+    /// Rücksetzung erzeugt ein eigenes Ereignis.
+    /// </summary>
+    private static async Task DeviceLineAsync(WorkContext ctx, Site site, Line line, LineSignal s, string condition,
+        Func<EventKind, AlarmEvent> create)
+    {
+        var active = (line.ActiveConditions ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal);
+        bool changed = s.Active ? active.Add(condition) : active.Remove(condition);
+        if (s.StatusOnly && !changed) return; // Zustandsabgleich ohne Änderung
+
+        line.ActiveConditions = active.Count == 0 ? null : Truncate(string.Join(';', active.Order(StringComparer.Ordinal)), 500);
+        line.IsActive = active.Count > 0;
+        line.LastChangeUtc = ctx.NowUtc;
+        line.LastTransmittedText = Truncate(s.Text ?? s.Description, 500);
+
+        var ev = create(s.Active ? EventKind.LineActivated : EventKind.LineRestored);
+        ev.LineNumber = 0;
+        ev.LineType = line.Type;
+        ev.ConfiguredText = line.Text;
+        ev.TransmittedText = Truncate(s.Text, 500);
+        ev.Details = Truncate(!s.Active && active.Count > 0
+            ? $"{s.Description} – weiterhin {active.Count} Störung(en) aktiv"
+            : s.Description, 1000);
+        ev.MessageCode = s.MessageCode;
+        ev.IsCritical = s.Active;
+        ctx.AddEvent(ev);
+        await ctx.NotifyAsync(site, ev, line.Id, s.Active);
     }
 
     private async Task CheckArmEventAsync(WorkContext ctx, Site site, Line line, bool armed, Func<EventKind, AlarmEvent> create)

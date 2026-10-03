@@ -509,7 +509,10 @@ internal sealed class ReceiverSession(
             m.Describe(),
             m.IsDeviceMessage,
             StatusOnly: m.Type == RecordType.Status,
-            MessageCode: m.MessageCode)).ToList();
+            MessageCode: m.MessageCode,
+            DeviceCondition: m.IsDeviceMessage && (m.IsFault || m.Address == 0) && !m.IsArmStateCode
+                ? $"{m.AddressExtension:X2}:{m.Address}:{m.BaseCode:X2}"
+                : null)).ToList();
         signals.AddRange(blockStates.Select(b => new LineSignal(b.Line, b.Active, null, null, "Blockstatus", StatusOnly: true)));
 
         DateTimeOffset? txTime = stamp is { } s ? new DateTimeOffset(s, TimeZoneInfo.Local.GetUtcOffset(s)) : null;

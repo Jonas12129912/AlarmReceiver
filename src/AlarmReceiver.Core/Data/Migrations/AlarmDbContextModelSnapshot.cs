@@ -331,6 +331,10 @@ namespace AlarmReceiver.Core.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("ActiveConditions")
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
                     b.Property<bool>("ArmViolation")
                         .HasColumnType("INTEGER");
 

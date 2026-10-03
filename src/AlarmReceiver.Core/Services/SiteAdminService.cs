@@ -309,7 +309,7 @@ public sealed class SiteAdminService(
 
     public async Task<string?> SaveLinesAsync(int siteId, IReadOnlyList<Line> input, CancellationToken ct = default)
     {
-        if (input.Any(l => l.Number is < 1 or > Site.MaxLines)) return $"Liniennummern müssen zwischen 1 und {Site.MaxLines} liegen.";
+        if (input.Any(l => l.Number is < 0 or > Site.MaxLines)) return $"Liniennummern müssen zwischen 0 und {Site.MaxLines} liegen (0 = Störungen der ÜE/Zentrale).";
         var dup = input.GroupBy(l => l.Number).FirstOrDefault(g => g.Count() > 1);
         if (dup is not null) return $"Linie {dup.Key} ist mehrfach vorhanden.";
 

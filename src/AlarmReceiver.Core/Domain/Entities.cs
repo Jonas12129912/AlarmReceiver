@@ -102,7 +102,7 @@ public class Line
     public int SiteId { get; set; }
     public Site? Site { get; set; }
 
-    [Range(1, Site.MaxLines)]
+    [Range(0, Site.MaxLines)] // Linie 0: Sammellinie für Störungen der ÜE bzw. Zentrale
     public int Number { get; set; }
 
     public LineType Type { get; set; }
@@ -118,6 +118,9 @@ public class Line
     public bool IsActive { get; set; }
 
     public DateTime? LastChangeUtc { get; set; }
+
+    /// <summary>Linie 0: aktive Störungen (Schlüssel je Störung), die Linie bleibt aktiv, bis alle zurückgesetzt sind.</summary>
+    [MaxLength(500)] public string? ActiveConditions { get; set; }
 
     [MaxLength(500)]
     public string? LastTransmittedText { get; set; }

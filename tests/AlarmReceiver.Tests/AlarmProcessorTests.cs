@@ -102,6 +102,58 @@ public sealed class AlarmProcessorTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Device_faults_without_line_0_stay_device_messages()
+    {
+        await SubmitAsync(new LineSignal(0, true, null, "Störung Netz", "ÜE: Störung Netz", IsDeviceMessage: true, DeviceCondition: "10:0:32"));
+
+        await using var db = _factory.CreateDbContext();
+        Assert.Equal(1, await db.Events.CountAsync(e => e.Kind == EventKind.DeviceMessage));
+        Assert.Equal(0, await db.Events.CountAsync(e => e.LineNumber == 0));
+    }
+
+    [Fact]
+    public async Task Line_0_collects_device_faults_until_all_are_restored()
+    {
+        await using (var db = _factory.CreateDbContext())
+        {
+            db.Lines.Add(new Line { SiteId = _siteId, Number = 0, Type = LineType.Fault, Text = "Störung ÜE" });
+            await db.SaveChangesAsync();
+        }
+        await _processor.RunAsync(_ => Task.CompletedTask); // Konfiguration ist je Meldung frisch geladen
+
+        LineSignal Fault(byte code, bool active, string text) =>
+            new(0, active, null, text, "ÜE", IsDeviceMessage: true, MessageCode: (byte)(active ? code : code | 0x80), DeviceCondition: $"10:0:{code:X2}");
+
+        await SubmitAsync(Fault(0x32, true, "Störung Netz"));
+        await SubmitAsync(Fault(0x33, true, "Störung Akku"));
+        await SubmitAsync(Fault(0x32, false, "Netz okay"));
+
+        await using (var db = _factory.CreateDbContext())
+        {
+            var line0 = await db.Lines.SingleAsync(l => l.SiteId == _siteId && l.Number == 0);
+            Assert.True(line0.IsActive); // Akku noch gestört
+            Assert.Equal("10:0:33", line0.ActiveConditions);
+            var restored = await db.Events.SingleAsync(e => e.Kind == EventKind.LineRestored);
+            Assert.Equal(0, restored.LineNumber);
+            Assert.Equal("Netz okay", restored.TransmittedText);
+            Assert.Contains("weiterhin 1 Störung", restored.Details);
+            Assert.Equal(2, await db.Events.CountAsync(e => e.Kind == EventKind.LineActivated && e.LineNumber == 0));
+        }
+
+        await SubmitAsync(Fault(0x33, false, "Akku okay"));
+        await SubmitAsync(Fault(0x33, false, "Akku okay") with { StatusOnly = true }); // Statusabgleich ohne Änderung
+
+        await using (var db = _factory.CreateDbContext())
+        {
+            var line0 = await db.Lines.SingleAsync(l => l.SiteId == _siteId && l.Number == 0);
+            Assert.False(line0.IsActive);
+            Assert.Null(line0.ActiveConditions);
+            Assert.Equal(2, await db.Events.CountAsync(e => e.Kind == EventKind.LineRestored));
+            Assert.Equal(0, await db.Events.CountAsync(e => e.Kind == EventKind.DeviceMessage));
+        }
+    }
+
+    [Fact]
     public async Task Status_sync_only_records_changes()
     {
         await SubmitAsync(new LineSignal(1, true, null, null, "Blockstatus", StatusOnly: true));

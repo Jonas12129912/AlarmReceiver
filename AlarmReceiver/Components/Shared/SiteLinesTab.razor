@@ -5,7 +5,9 @@
 
 <div class="card">
     <p class="muted">Bis zu @Site.MaxLines Meldelinien. Die Liniennummer entspricht der in der VdS-Meldung übertragenen Adresse.
-        Bei Scharf/Unscharf-Linien bedeutet „ausgelöst“ scharf, „zurückgesetzt“ unscharf.</p>
+        Bei Scharf/Unscharf-Linien bedeutet „ausgelöst“ scharf, „zurückgesetzt“ unscharf.
+        <strong>Linie 0</strong> fasst Störungen der ÜE bzw. Zentrale zusammen (Netz, Akku, Übertragungsweg …): Sie bleibt
+        ausgelöst, bis alle Störungen zurückgesetzt sind. Ohne Linie 0 erscheinen diese nur als Gerätemeldung.</p>
 
     @if (CanEdit)
     {
@@ -56,7 +58,7 @@
                 @foreach (var l in _lines.OrderBy(l => l.Number))
                 {
                     <tr @key="l">
-                        <td><input type="number" min="1" max="255" @bind="l.Number" class="short" /></td>
+                        <td><input type="number" min="0" max="255" @bind="l.Number" class="short" /></td>
                         <td>
                             <select @bind="l.Type">
                                 @foreach (var t in Enum.GetValues<LineType>())
@@ -114,13 +116,23 @@
             .ToListAsync();
         rows = rows.DistinctBy(r => r.Number).ToList(); // jeweils die letzte Meldung je Linie
         var codes = Codes.Current;
-        return rows.Where(r => r.Number is >= 1 and <= Site.MaxLines).OrderBy(r => r.Number).Select(r =>
+        var result = rows.Where(r => r.Number is >= 1 and <= Site.MaxLines).OrderBy(r => r.Number).Select(r =>
         {
             var entry = r.MessageCode is { } mc ? codes.ForVds2465(mc) : null;
             return entry is null
                 ? new Suggestion(r.Number, r.ReceivedUtc, r.MessageCode is { } c ? $"(Meldungsart {c:X2}H)" : null, LineType.Alarm, $"Linie {r.Number}")
                 : new Suggestion(r.Number, r.ReceivedUtc, entry.DisplayText, EventCodeTable.SuggestLineType(entry), entry.Text);
         }).ToList();
+
+        // Gerätemeldungen (Störungen der ÜE/Zentrale) → Linie 0 vorschlagen
+        var lastDevice = await db.Events.AsNoTracking()
+            .Where(e => e.SiteId == Site.Id && e.Kind == EventKind.DeviceMessage)
+            .OrderByDescending(e => e.Id)
+            .Select(e => new { e.ReceivedUtc, e.TransmittedText, e.Details })
+            .FirstOrDefaultAsync();
+        if (lastDevice is not null)
+            result.Insert(0, new Suggestion(0, lastDevice.ReceivedUtc, lastDevice.TransmittedText ?? lastDevice.Details, LineType.Fault, "Störung ÜE/Zentrale"));
+        return result;
     }
 
     private void Adopt(Suggestion s)
