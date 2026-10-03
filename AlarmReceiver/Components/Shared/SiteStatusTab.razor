@@ -13,7 +13,7 @@
                     <tr class="@(p.Enabled ? "" : "disabled")">
                         <td><span class="lamp @(p.IsFailed ? "red" : "green")"></span></td>
                         <td>@Format.Role(p.Role)</td>
-                        <td>@Format.Mode(p.Mode)@(p.Encrypted ? $", verschlüsselt (Nr. {p.KeyNumber})" : "")</td>
+                        <td>@Format.Mode(p.Mode)@(Site.Protocol == ReceiverProtocol.VdsSecurIp ? ", VdS-SecurIP" : p.Encrypted ? $", verschlüsselt (Nr. {p.KeyNumber})" : "")</td>
                         <td>@(p.IsConnected ? $"verbunden ({p.RemoteEndPoint})" : "–")</td>
                         <td>@Format.LocalTime(p.LastActivityUtc)</td>
                         <td>@Format.LocalTime(p.LastTestMessageUtc)</td>

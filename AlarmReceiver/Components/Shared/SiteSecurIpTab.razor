@@ -1,0 +1,107 @@
+@inject SiteAdminService Admin
+
+<div class="card">
+    <h3>VdS-SecurIP</h3>
+    <p class="muted">
+        Die ÜE meldet sich mit ihrem Identifikator an. Bei der Erstinbetriebnahme verwendet sie den INIT_KEY; die
+        Empfangsstelle überträgt daraufhin einen MASTER_KEY und löscht den INIT_KEY (VdS 2465-2 9). Der INIT_KEY wird
+        nur einmal angezeigt und muss manuell an der ÜE eingegeben werden.
+    </p>
+
+    <table class="grid compact">
+        <tbody>
+            <tr><th>Identifikator</th><td class="mono">@(Site.SecurIpIdentifier is { } id ? id.ToString("X12") : "–")</td></tr>
+            <tr><th>Schlüsselstatus</th><td>@KeyState</td></tr>
+            <tr><th>Erstinbetriebnahme</th><td>@Format.LocalTime(Site.SecurIpCommissionedUtc)</td></tr>
+            <tr><th>Gerät</th><td>@(Site.DeviceInfo ?? "–")</td></tr>
+            <tr><th>Uhrzeitabweichung der ÜE</th><td>@(Site.ClockOffsetSeconds is { } o ? $"{o:+0;-0;0} s" : "–")</td></tr>
+        </tbody>
+    </table>
+
+    @if (CanEdit)
+    {
+        <h4>Identifikator ändern</h4>
+        <div class="actions">
+            <input @bind="_identifier" maxlength="17" placeholder="12 Hex-Zeichen" class="mono" />
+            <button class="btn" @onclick="SaveIdentifierAsync">Übernehmen</button>
+        </div>
+
+        <h4>INIT_KEY (Erstinbetriebnahme)</h4>
+        @if (_confirm)
+        {
+            <div class="alert error">
+                Ein neuer INIT_KEY verwirft den bisherigen MASTER_KEY. Die ÜE kann sich erst nach Eingabe des neuen INIT_KEY
+                wieder anmelden.
+            </div>
+        }
+        <div class="actions">
+            <input @bind="_initKeyInput" maxlength="80" placeholder="leer = erzeugen, sonst 68 Hex-Zeichen" class="mono" autocomplete="off" />
+            @if (_confirm || Site.ProtectedMasterKey is null)
+            {
+                <button class="btn primary" @onclick="SetInitKeyAsync">@(string.IsNullOrWhiteSpace(_initKeyInput) ? "INIT_KEY erzeugen" : "INIT_KEY übernehmen")</button>
+                @if (_confirm) { <button class="btn" @onclick="() => _confirm = false">Abbrechen</button> }
+            }
+            else
+            {
+                <button class="btn danger" @onclick="() => _confirm = true">Neue Erstinbetriebnahme …</button>
+            }
+        </div>
+    }
+
+    @if (_shownKey is not null)
+    {
+        <div class="alert ok">
+            INIT_KEY für die ÜE (wird nur jetzt angezeigt):<br />
+            <span class="mono">@Grouped(_shownKey)</span>
+        </div>
+    }
+    @if (_error is not null) { <div class="alert error">@_error</div> }
+    @if (_saved) { <div class="alert ok">Gespeichert.</div> }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Site Site { get; set; } = default!;
+    [Parameter] public bool CanEdit { get; set; }
+    [Parameter] public EventCallback OnSaved { get; set; }
+
+    private string? _identifier, _initKeyInput, _shownKey, _error;
+    private bool _confirm, _saved;
+
+    private string KeyState =>
+        Site.ProtectedMasterKey is not null ? "in Betrieb (MASTER_KEY vorhanden)"
+        : Site.ProtectedInitKey is not null ? "wartet auf Erstinbetriebnahme (INIT_KEY hinterlegt)"
+        : "kein Schlüssel – INIT_KEY erzeugen";
+
+    protected override void OnParametersSet()
+    {
+        _identifier = Site.SecurIpIdentifier?.ToString("X12");
+    }
+
+    private async Task SaveIdentifierAsync()
+    {
+        _saved = false;
+        _error = await Admin.SetSecurIpIdentifierAsync(Site.Id, _identifier ?? "");
+        if (_error is null)
+        {
+            _saved = true;
+            await OnSaved.InvokeAsync();
+        }
+    }
+
+    private async Task SetInitKeyAsync()
+    {
+        _saved = false;
+        var (key, error) = await Admin.SetSecurIpInitKeyAsync(Site.Id, _initKeyInput);
+        _error = error;
+        if (error is null)
+        {
+            _shownKey = string.IsNullOrWhiteSpace(_initKeyInput) ? key : null;
+            _initKeyInput = null;
+            _confirm = false;
+            _saved = true;
+            await OnSaved.InvokeAsync();
+        }
+    }
+
+    private static string Grouped(string s) => string.Join(" ", s.Chunk(4).Select(c => new string(c)));
+}

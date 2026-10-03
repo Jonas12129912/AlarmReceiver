@@ -142,19 +142,7 @@ public static class S2Codec
     }
 
     /// <summary>Internet-Prüfsumme (RFC 1071); das Prüfsummenfeld (Offset 4–5) zählt als 0.</summary>
-    public static ushort Checksum(ReadOnlySpan<byte> plain)
-    {
-        uint sum = 0;
-        for (int i = 0; i < plain.Length; i += 2)
-        {
-            if (i == 4) continue;
-            uint word = (uint)plain[i] << 8;
-            if (i + 1 < plain.Length) word |= plain[i + 1];
-            sum += word;
-        }
-        while (sum >> 16 != 0) sum = (sum & 0xFFFF) + (sum >> 16);
-        return (ushort)~sum;
-    }
+    public static ushort Checksum(ReadOnlySpan<byte> plain) => InternetChecksum.Compute(plain, skipOffset: 4);
 
     private static byte[] Crypt(byte[] key, byte[] data, bool encrypt)
     {

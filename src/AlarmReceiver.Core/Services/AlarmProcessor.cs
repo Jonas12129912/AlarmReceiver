@@ -22,6 +22,7 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
     private readonly TransmitterDirectory _directory;
     private readonly LiveUpdates _live;
     private readonly TimeProvider _time;
+    private readonly ISecretProtector _protector;
     private readonly ILogger<AlarmProcessor> _logger;
     private readonly Dictionary<(int SiteId, PathRole Role), Guid> _activeConnections = [];
     private readonly Dictionary<string, DateTime> _problemThrottle = [];
@@ -29,8 +30,9 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
     private sealed record WorkItem(Func<WorkContext, Task> Work, TaskCompletionSource Done);
 
     public AlarmProcessor(IDbContextFactory<AlarmDbContext> dbFactory, TransmitterDirectory directory, LiveUpdates live,
-        TimeProvider time, ILogger<AlarmProcessor> logger)
+        TimeProvider time, ISecretProtector protector, ILogger<AlarmProcessor> logger)
     {
+        _protector = protector;
         _dbFactory = dbFactory;
         _directory = directory;
         _live = live;
@@ -119,6 +121,35 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
 
     public (TransmitterConfig Transmitter, PathConfig Path)? FindByKeyNumber(int keyNumber, PathRole preferredRole) =>
         _directory.FindByKeyNumber(keyNumber, preferredRole);
+
+    public TransmitterConfig? FindBySecurIpIdentifier(long identifier) => _directory.FindBySecurIpIdentifier(identifier);
+
+    public async Task StoreSecurIpMasterKeyAsync(int siteId, byte[] masterKey, CancellationToken ct)
+    {
+        await RunAsync(async ctx =>
+        {
+            var site = await ctx.Db.Sites.FirstOrDefaultAsync(s => s.Id == siteId, ctx.Ct)
+                ?? throw new InvalidOperationException($"Objekt {siteId} existiert nicht.");
+            site.ProtectedMasterKey = _protector.Protect(Convert.ToHexString(masterKey));
+            site.ProtectedInitKey = null;
+            site.SecurIpCommissionedUtc = ctx.NowUtc;
+            ctx.AddEvent(new AlarmEvent
+            {
+                Kind = EventKind.System, SiteId = site.Id, SiteName = site.Name,
+                Details = "VdS-SecurIP: Erstinbetriebnahme abgeschlossen, MASTER_KEY gespeichert, INIT_KEY gelöscht.",
+            });
+        }, ct);
+        await _directory.ReloadAsync(ct);
+    }
+
+    public Task ReportDeviceInfoAsync(int siteId, string? deviceInfo, int? clockOffsetSeconds, CancellationToken ct) =>
+        RunAsync(async ctx =>
+        {
+            var site = await ctx.Db.Sites.FirstOrDefaultAsync(s => s.Id == siteId, ctx.Ct);
+            if (site is null) return;
+            if (deviceInfo is not null) site.DeviceInfo = Truncate(deviceInfo, 500);
+            if (clockOffsetSeconds is not null) site.ClockOffsetSeconds = clockOffsetSeconds;
+        }, ct);
 
     public Task SubmitAsync(IncomingMessage message, CancellationToken ct) => RunAsync(ctx => HandleMessageAsync(ctx, message), ct);
 

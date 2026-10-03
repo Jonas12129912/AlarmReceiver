@@ -509,8 +509,15 @@ namespace AlarmReceiver.Core.Data.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("TEXT");
 
+                    b.Property<int?>("ClockOffsetSeconds")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("Country")
                         .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("DeviceInfo")
+                        .HasMaxLength(500)
                         .HasColumnType("TEXT");
 
                     b.Property<bool>("Enabled")
@@ -525,7 +532,6 @@ namespace AlarmReceiver.Core.Data.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<string>("IdentNumber")
-                        .IsRequired()
                         .HasMaxLength(32)
                         .HasColumnType("TEXT");
 
@@ -542,6 +548,23 @@ namespace AlarmReceiver.Core.Data.Migrations
                         .HasMaxLength(10)
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("ProtectedInitKey")
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ProtectedMasterKey")
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Protocol")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("SecurIpCommissionedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("SecurIpIdentifier")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("SiteNumber")
                         .HasMaxLength(50)
                         .HasColumnType("TEXT");
@@ -553,6 +576,9 @@ namespace AlarmReceiver.Core.Data.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("IdentNumber")
+                        .IsUnique();
+
+                    b.HasIndex("SecurIpIdentifier")
                         .IsUnique();
 
                     b.ToTable("Sites");

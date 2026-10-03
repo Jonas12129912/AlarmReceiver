@@ -9,6 +9,16 @@ public enum LineType
     ArmState = 3,
 }
 
+/// <summary>Übertragungsprotokoll einer AÜE.</summary>
+public enum ReceiverProtocol
+{
+    /// <summary>VdS 2465 mit Ergänzung S2 (TCP/IP), Satztypen nach VdS 2465 / 2465-1.</summary>
+    Vds2465S2 = 0,
+
+    /// <summary>VdS-SecurIP: VdS 2465-2 (Übertragungsprozedur) mit Satztypen nach VdS 2465-3.</summary>
+    VdsSecurIp = 1,
+}
+
 /// <summary>Rolle eines Übertragungswegs.</summary>
 public enum PathRole
 {

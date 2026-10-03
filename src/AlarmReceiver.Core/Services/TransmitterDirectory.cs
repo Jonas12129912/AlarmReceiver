@@ -12,11 +12,12 @@ public sealed class TransmitterDirectory
     private readonly IDbContextFactory<AlarmDbContext> _dbFactory;
     private readonly ISecretProtector _protector;
     private readonly ILogger<TransmitterDirectory> _logger;
-    private volatile Snapshot _snapshot = new([], [], []);
+    private volatile Snapshot _snapshot = new([], [], [], []);
 
     private sealed record Snapshot(
         Dictionary<string, TransmitterConfig> ByIdent,
         Dictionary<int, List<(TransmitterConfig, PathConfig)>> ByKey,
+        Dictionary<long, TransmitterConfig> BySecurIp,
         List<ReceiverEndpoint> Endpoints);
 
     public TransmitterDirectory(IDbContextFactory<AlarmDbContext> dbFactory, ISecretProtector protector,
@@ -37,10 +38,24 @@ public sealed class TransmitterDirectory
 
         var byIdent = new Dictionary<string, TransmitterConfig>(StringComparer.Ordinal);
         var byKey = new Dictionary<int, List<(TransmitterConfig, PathConfig)>>();
+        var bySecurIp = new Dictionary<long, TransmitterConfig>();
         foreach (var site in sites)
         {
+            if (site.Protocol == ReceiverProtocol.VdsSecurIp)
+            {
+                if (site.SecurIpIdentifier is not { } identifier) continue;
+                var ipPaths = site.Paths.Select(p => new PathConfig(
+                    p.Role, p.Mode, p.Enabled, true, null, null, p.PollIntervalSeconds, p.StandingTimeoutSeconds)).ToList();
+                var credentials = new SecurIpCredentials(identifier,
+                    UnprotectSecret(site, site.ProtectedInitKey, 32), UnprotectSecret(site, site.ProtectedMasterKey, 32));
+                bySecurIp[identifier] = new TransmitterConfig(site.Id, site.Name, "", site.Enabled, ipPaths,
+                    ReceiverProtocol.VdsSecurIp, credentials);
+                continue;
+            }
+
+            if (string.IsNullOrEmpty(site.IdentNumber)) continue;
             var paths = site.Paths.Select(p => new PathConfig(
-                p.Role, p.Mode, p.Enabled, p.Encrypted, p.KeyNumber, UnprotectKey(site, p),
+                p.Role, p.Mode, p.Enabled, p.Encrypted, p.KeyNumber, UnprotectSecret(site, p.ProtectedKey, 16),
                 p.PollIntervalSeconds, p.StandingTimeoutSeconds)).ToList();
             var t = new TransmitterConfig(site.Id, site.Name, site.IdentNumber, site.Enabled, paths);
             byIdent[site.IdentNumber] = t;
@@ -50,7 +65,7 @@ public sealed class TransmitterDirectory
                 list.Add((t, p));
             }
         }
-        _snapshot = new Snapshot(byIdent, byKey, endpoints);
+        _snapshot = new Snapshot(byIdent, byKey, bySecurIp, endpoints);
         _logger.LogInformation("Konfiguration geladen: {Sites} Objekte, {Endpoints} Empfangsports", sites.Count, endpoints.Count);
     }
 
@@ -60,22 +75,27 @@ public sealed class TransmitterDirectory
         catch (Exception ex) { _logger.LogError(ex, "Konfiguration konnte nicht neu geladen werden"); }
     }
 
-    private byte[]? UnprotectKey(Site site, TransmissionPath p)
+    /// <summary>Entschlüsselt einen geschützt gespeicherten Schlüssel (Hex) der erwarteten Länge.</summary>
+    private byte[]? UnprotectSecret(Site site, string? protectedValue, int length)
     {
-        if (string.IsNullOrEmpty(p.ProtectedKey)) return null;
+        if (string.IsNullOrEmpty(protectedValue)) return null;
         try
         {
-            return AesKey.TryParse(_protector.Unprotect(p.ProtectedKey), out var key) ? key : null;
+            var key = Convert.FromHexString(_protector.Unprotect(protectedValue));
+            return key.Length == length ? key : null;
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "AES-Schlüssel für {Site}/{Role} kann nicht entschlüsselt werden", site.Name, p.Role);
+            _logger.LogError(ex, "Schlüssel für Objekt {Site} kann nicht entschlüsselt werden", site.Name);
             return null;
         }
     }
 
     public IReadOnlyList<ReceiverEndpoint> GetEndpoints(string moduleId) =>
         _snapshot.Endpoints.Where(e => string.Equals(e.ModuleId, moduleId, StringComparison.OrdinalIgnoreCase)).ToList();
+
+    public TransmitterConfig? FindBySecurIpIdentifier(long identifier) =>
+        _snapshot.BySecurIp.GetValueOrDefault(identifier);
 
     public TransmitterConfig? FindByIdent(string identNumber) =>
         _snapshot.ByIdent.GetValueOrDefault(identNumber.Trim());

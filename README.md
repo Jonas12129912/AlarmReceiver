@@ -8,7 +8,7 @@ Modularer Empfangsdienst für Meldungen von Alarmübertragungseinrichtungen (AÜ
 | Projekt | Inhalt |
 |---|---|
 | `src/AlarmReceiver.Core` | Kerndienst: Datenmodell, Meldungsverarbeitung (`AlarmProcessor`), Wegeüberwachung (`PathSupervisor`), Zeitfensterüberwachung (`ArmWindowMonitor`), Feiertage, E-Mail-Versand, Modulverwaltung (`ModuleManager`), Modulschnittstelle (`Modules/Contracts.cs`) |
-| `src/AlarmReceiver.Modules.Vds2465` | Empfangsmodul VdS 2465-S2 (TCP/IP), inkl. AÜE-Simulator (`Simulation/`) |
+| `src/AlarmReceiver.Modules.Vds2465` | Empfangsmodule VdS 2465-S2 (TCP/IP) und VdS-SecurIP (`SecurIp/`), inkl. ÜE-Simulatoren (`Simulation/`) |
 | `AlarmReceiver` | Host: Windows-Dienst, Weboberfläche, Anmeldung/Rollen |
 | `tests/AlarmReceiver.Tests` | Unit- und Integrationstests (Protokoll, Zeitpläne, Überwachung, Ende-zu-Ende) |
 | `tools/AlarmReceiver.Simulator` | Konsolen-AÜE zum Testen |
@@ -66,11 +66,37 @@ je Gerät mit Testmeldungen zu prüfen.
 Schlüssel werden ausschließlich manuell vergeben (Schlüsselnummer + AES-Schlüssel je Weg); die Schlüsselvergabe über
 Satztyp 63H setzt einen sicheren Zweitweg voraus, der nicht mehr verfügbar ist.
 
+## VdS-SecurIP
+
+Umgesetzt nach VdS 2465-2 (Protokoll) und VdS 2465-3 (Satztypen). Das Protokoll wird **je Objekt** in den Stammdaten
+gewählt; SecurIP-Objekte werden über ihren 6-Byte-Identifikator zugeordnet (Reiter „SecurIP“), eine Identnummer ist
+optional. Empfangsports Standard: 4200 = Primärweg, 4201 = Sekundärweg.
+
+- Verbindungsaufbau: Sync Request (IK 01H, unverschlüsselt, mit Prä-IV) → Sync Response (IK 02H) → zufällige
+  Verzögerung 2–4 s → SESSION_KEY_SEND/CONFIRM (IK 08H) → Uhrzeitsynchronisation (Satz 50H, Antwort 50H/57H/58H/61H)
+  → Polling mit Mitteilung der Überwachungszeit (IK 03H) → Meldungserlaubnis.
+- Verschlüsselung immer AES-CBC, über alle Telegramme einer Verbindung verkettet; IV = AES(Prä-IV) mit MASTER_KEY bzw.
+  INIT_KEY. Konstante Telegrammlänge der AE (`BlockLength`), mindestens 8 zufällige Füllbytes.
+- Erstinbetriebnahme: INIT_KEY im Reiter „SecurIP“ erzeugen (wird einmalig angezeigt, manuell an der ÜE eingeben) oder
+  von der ÜE übernehmen (64 Hex-Zeichen + 4 Zeichen RFC 1071-Prüfsumme). Bei der ersten Anmeldung überträgt die AE einen
+  zufälligen MASTER_KEY, speichert ihn geschützt und löscht den INIT_KEY.
+- SESSION_KEY-Wechsel spätestens nach 7 Tagen bzw. 65 536 Telegrammpaaren, Uhrzeitsynchronisation alle 24 h.
+- Meldungen (02H) werden sofort mit 03H quittiert (00H positiv, 03H negativ wenn nicht gespeichert); danach 3–10
+  zusätzliche Pollingzyklen. Service Request (IK 07H) der ÜE wird beantwortet, gekreuzte Service Requests verworfen.
+- Testmeldung = 02H mit GMA 0, Adresse 0, Adresserweiterung 10H, Meldungsart 02H. Status 20H und Blockstatus 26H
+  gleichen Linienzustände ab. Bedarfsgesteuerte Verbindungen werden mit Satztyp FF beendet (AE frühestens nach
+  10 Pollingzyklen).
+- Unbekannter Identifikator: verzögerter unverschlüsselter Sync Request mit Identifikator FFFFFFFFFFFFH, dann Abbau.
+- Offene Punkte für die Inbetriebnahme mit realen Geräten: Bytereihenfolge der Schlüssel (angenommen: übertragene
+  Reihenfolge = AES-Schlüsselbytes) und INIT_KEY-Darstellung am Gerät prüfen. Der ÜE-Simulator
+  (`Simulation/SecurIpTransmitterSimulator`) nutzt dieselbe Implementierung und ersetzt diesen Test nicht.
+
 ## Einsatzzweck
 
 AlarmReceiver dient als **Zweitinformationsquelle**. Die primäre Aufschaltung erfolgt weiterhin auf eine nach
 DIN EN 50518 zertifizierte, VdS-anerkannte Alarmempfangsstelle. Für Neuanlagen nach VdS 2311:2025-06 ist dort
 VdS-SecurIP (VdS 2465 Teile 2–5) vorgeschrieben.
+
 ## Rollen
 
 - **Administrator**: gesamte Konfiguration (Objekte, Wege, Linien, Benachrichtigung, Zeitpläne, Ports, E-Mail, Benutzer)

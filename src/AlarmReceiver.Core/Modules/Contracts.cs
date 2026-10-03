@@ -69,9 +69,31 @@ public interface IAlarmCore
 
     /// <summary>Meldet Protokollfehler, unbekannte Sender usw.</summary>
     Task ReportProblemAsync(ModuleProblem problem, CancellationToken ct);
+
+    /// <summary>Sucht eine SecurIP-ÜE anhand ihres Identifikators (VdS 2465-2 5.3.4).</summary>
+    TransmitterConfig? FindBySecurIpIdentifier(long identifier);
+
+    /// <summary>
+    /// Speichert den bei der Erstinbetriebnahme ausgehandelten MASTER_KEY dauerhaft und löscht den INIT_KEY
+    /// (VdS 2465-2 9.1). Die Rückgabe erfolgt erst nach dauerhafter Speicherung.
+    /// </summary>
+    Task StoreSecurIpMasterKeyAsync(int siteId, byte[] masterKey, CancellationToken ct);
+
+    /// <summary>Übermittelt Geräteidentifikation und ermittelte Zeitabweichung einer ÜE.</summary>
+    Task ReportDeviceInfoAsync(int siteId, string? deviceInfo, int? clockOffsetSeconds, CancellationToken ct);
 }
 
-public sealed record TransmitterConfig(int SiteId, string SiteName, string IdentNumber, bool Enabled, IReadOnlyList<PathConfig> Paths)
+/// <summary>Schlüsselmaterial einer SecurIP-ÜE. Genau einer der Schlüssel ist gesetzt.</summary>
+public sealed record SecurIpCredentials(long Identifier, byte[]? InitKey, byte[]? MasterKey);
+
+public sealed record TransmitterConfig(
+    int SiteId,
+    string SiteName,
+    string IdentNumber,
+    bool Enabled,
+    IReadOnlyList<PathConfig> Paths,
+    ReceiverProtocol Protocol = ReceiverProtocol.Vds2465S2,
+    SecurIpCredentials? SecurIp = null)
 {
     public PathConfig? Path(PathRole role) => Paths.FirstOrDefault(p => p.Role == role);
 }

@@ -29,7 +29,7 @@ internal sealed class ReceiverSession(
     Vds2465Options options,
     ILogger logger,
     TimeProvider time,
-    Action<ReceiverSession> onIdentified)
+    Action<ITcpReceiverSession> onIdentified) : ITcpReceiverSession
 {
     private const string ModuleId = Vds2465Module.ModuleId;
     private const ushort UnknownKeyNumber = 0xFFFF;

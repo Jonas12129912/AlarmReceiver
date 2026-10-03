@@ -34,8 +34,15 @@
                                 <option value="@ConnectionMode.OnDemand">bedarfsgesteuerte Verbindung</option>
                             </select>
                         </label>
-                        <label class="check"><input type="checkbox" @bind="p.Encrypted" /> verschlüsselt (AES-128)</label>
-                        @if (p.Encrypted)
+                        @if (Site.Protocol == ReceiverProtocol.VdsSecurIp)
+                        {
+                            <span class="muted">VdS-SecurIP: immer verschlüsselt, Schlüssel siehe Reiter „SecurIP“.</span>
+                        }
+                        else
+                        {
+                            <label class="check"><input type="checkbox" @bind="p.Encrypted" /> verschlüsselt (AES-128)</label>
+                        }
+                        @if (p.Encrypted && Site.Protocol == ReceiverProtocol.Vds2465S2)
                         {
                             <label>Schlüsselnummer <input type="number" min="1" max="65534" @bind="p.KeyNumber" /></label>
                             <label>AES-Schlüssel (32 Hex-Zeichen)

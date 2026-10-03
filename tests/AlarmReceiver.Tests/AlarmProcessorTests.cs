@@ -65,7 +65,7 @@ public sealed class AlarmProcessorTests : IAsyncLifetime
 
         var signal = new ConfigurationSignal();
         var directory = new TransmitterDirectory(_factory, new PlainProtector(), signal, NullLogger<TransmitterDirectory>.Instance);
-        _processor = new AlarmProcessor(_factory, directory, new LiveUpdates(), _time, NullLogger<AlarmProcessor>.Instance);
+        _processor = new AlarmProcessor(_factory, directory, new LiveUpdates(), _time, new PlainProtector(), NullLogger<AlarmProcessor>.Instance);
         await _processor.StartAsync(default);
     }
 

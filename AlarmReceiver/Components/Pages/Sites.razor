@@ -17,7 +17,7 @@
 <div class="tablewrap">
 <table class="grid">
     <thead>
-        <tr><th></th><th>Name</th><th>Objektnr.</th><th>Identnr.</th><th>Adresse</th><th>Wege</th><th>Linien</th><th>Zeitfenster</th></tr>
+        <tr><th></th><th>Name</th><th>Objektnr.</th><th>Protokoll / Kennung</th><th>Adresse</th><th>Wege</th><th>Linien</th><th>Zeitfenster</th></tr>
     </thead>
     <tbody>
         @foreach (var s in Filtered)
@@ -27,9 +27,9 @@
                 <td><span class="lamp @(critical ? "red" : "green")"></span></td>
                 <td><a href="/sites/@s.Id">@s.Name</a></td>
                 <td>@s.SiteNumber</td>
-                <td>@s.IdentNumber</td>
+                <td>@(s.Protocol == ReceiverProtocol.VdsSecurIp ? $"SecurIP {s.SecurIpIdentifier:X12}" : $"S2 {s.IdentNumber}")</td>
                 <td>@s.AddressLine</td>
-                <td>@string.Join(", ", s.Paths.Where(p => p.Enabled).OrderBy(p => p.Role).Select(p => $"{Format.Role(p.Role)}: {Format.Mode(p.Mode)}{(p.Encrypted ? " 🔒" : "")}"))</td>
+                <td>@string.Join(", ", s.Paths.Where(p => p.Enabled).OrderBy(p => p.Role).Select(p => $"{Format.Role(p.Role)}: {Format.Mode(p.Mode)}{(p.Encrypted || s.Protocol == ReceiverProtocol.VdsSecurIp ? " 🔒" : "")}"))</td>
                 <td class="num">@s.Lines.Count</td>
                 <td>@(s.ArmMonitoringEnabled ? "überwacht" : "–")</td>
             </tr>
@@ -44,7 +44,7 @@
 
     private IEnumerable<Site> Filtered => string.IsNullOrWhiteSpace(_filter)
         ? _sites
-        : _sites.Where(s => new[] { s.Name, s.SiteNumber, s.City, s.IdentNumber, s.Street }
+        : _sites.Where(s => new[] { s.Name, s.SiteNumber, s.City, s.IdentNumber, s.Street, s.SecurIpIdentifier?.ToString("X12") }
             .Any(v => v?.Contains(_filter.Trim(), StringComparison.OrdinalIgnoreCase) == true));
 
     protected override async Task OnInitializedAsync()

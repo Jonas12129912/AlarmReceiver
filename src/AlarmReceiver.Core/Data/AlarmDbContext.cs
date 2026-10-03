@@ -28,6 +28,7 @@ public class AlarmDbContext(DbContextOptions<AlarmDbContext> options) : DbContex
         b.Entity<Site>(e =>
         {
             e.HasIndex(x => x.IdentNumber).IsUnique();
+            e.HasIndex(x => x.SecurIpIdentifier).IsUnique();
             e.HasMany(x => x.Contacts).WithOne(x => x.Site).HasForeignKey(x => x.SiteId).OnDelete(DeleteBehavior.Cascade);
             e.HasMany(x => x.Lines).WithOne(x => x.Site).HasForeignKey(x => x.SiteId).OnDelete(DeleteBehavior.Cascade);
             e.HasMany(x => x.Paths).WithOne(x => x.Site).HasForeignKey(x => x.SiteId).OnDelete(DeleteBehavior.Cascade);

@@ -36,15 +36,17 @@ public sealed class SiteAdminService(
 
     public async Task<(int Id, string? Error)> SaveMasterDataAsync(Site input, CancellationToken ct = default)
     {
-        input.IdentNumber = input.IdentNumber.Trim();
+        input.IdentNumber = string.IsNullOrWhiteSpace(input.IdentNumber) ? null : input.IdentNumber.Trim();
         if (string.IsNullOrWhiteSpace(input.Name)) return (0, "Bitte einen Namen angeben.");
-        if (input.IdentNumber.Length is 0 or > 12 || !input.IdentNumber.All(char.IsAsciiDigit))
+        if (input.Protocol == ReceiverProtocol.Vds2465S2 && input.IdentNumber is null)
+            return (0, "Für VdS 2465-S2 ist die Identnummer der AÜE erforderlich.");
+        if (input.IdentNumber is { } ident && (ident.Length > 12 || !ident.All(char.IsAsciiDigit)))
             return (0, "Die Identnummer muss aus 1–12 Ziffern bestehen.");
         if (input.ArmMonitoringToleranceMinutes is < 0 or > 240)
             return (0, "Die Toleranz muss zwischen 0 und 240 Minuten liegen.");
 
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        if (await db.Sites.AnyAsync(s => s.IdentNumber == input.IdentNumber && s.Id != input.Id, ct))
+        if (input.IdentNumber is not null && await db.Sites.AnyAsync(s => s.IdentNumber == input.IdentNumber && s.Id != input.Id, ct))
             return (0, $"Die Identnummer {input.IdentNumber} ist bereits einem anderen Objekt zugeordnet.");
 
         Site site;
@@ -65,6 +67,9 @@ public sealed class SiteAdminService(
         site.Name = input.Name.Trim();
         site.SiteNumber = input.SiteNumber?.Trim();
         site.IdentNumber = input.IdentNumber;
+        site.Protocol = input.Protocol;
+        if (site.Protocol == ReceiverProtocol.VdsSecurIp && site.SecurIpIdentifier is null)
+            site.SecurIpIdentifier = await NewSecurIpIdentifierAsync(db, ct);
         site.Street = input.Street;
         site.HouseNumber = input.HouseNumber;
         site.PostalCode = input.PostalCode;
@@ -78,6 +83,97 @@ public sealed class SiteAdminService(
         await db.SaveChangesAsync(ct);
         signal.NotifyTransmittersChanged();
         return (site.Id, null);
+    }
+
+    /// <summary>Größter gültiger Identifikator; FFFFFFFFFFFFH kennzeichnet „unbekannt“ (VdS 2465-2 8.5.1).</summary>
+    public const long MaxSecurIpIdentifier = 0xFFFFFFFFFFFE;
+
+    private static async Task<long> NewSecurIpIdentifierAsync(AlarmDbContext db, CancellationToken ct)
+    {
+        while (true)
+        {
+            var bytes = System.Security.Cryptography.RandomNumberGenerator.GetBytes(8);
+            long id = BitConverter.ToInt64(bytes) & 0xFFFFFFFFFFFF;
+            if (id is 0 or > MaxSecurIpIdentifier) continue;
+            if (!await db.Sites.AnyAsync(s => s.SecurIpIdentifier == id, ct)) return id;
+        }
+    }
+
+    /// <summary>Setzt den VdS-SecurIP-Identifikator (12 Hex-Zeichen). Ein neuer Identifikator erfordert die Anpassung der ÜE.</summary>
+    public async Task<string?> SetSecurIpIdentifierAsync(int siteId, string text, CancellationToken ct = default)
+    {
+        var hex = text.Trim().Replace(" ", "").Replace("-", "").Replace(":", "");
+        if (hex.Length is 0 or > 12 || !hex.All(Uri.IsHexDigit))
+            return "Der Identifikator besteht aus bis zu 12 Hex-Zeichen (6 Byte).";
+        long id = Convert.ToInt64(hex, 16);
+        if (id is 0 or > MaxSecurIpIdentifier) return "Die Identifikatoren 000000000000 und FFFFFFFFFFFF sind nicht zulässig.";
+
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        if (await db.Sites.AnyAsync(s => s.SecurIpIdentifier == id && s.Id != siteId, ct))
+            return $"Der Identifikator {id:X12} ist bereits einem anderen Objekt zugeordnet.";
+        var site = await db.Sites.FirstOrDefaultAsync(s => s.Id == siteId, ct) ?? throw new InvalidOperationException("Objekt nicht gefunden.");
+        site.SecurIpIdentifier = id;
+        await db.SaveChangesAsync(ct);
+        signal.NotifyTransmittersChanged();
+        return null;
+    }
+
+    /// <summary>
+    /// Hinterlegt einen neuen INIT_KEY für die (erneute) Erstinbetriebnahme (VdS 2465-2 9.3). Der bisherige MASTER_KEY
+    /// wird verworfen; die ÜE muss sich anschließend mit dem INIT_KEY anmelden.
+    /// </summary>
+    /// <param name="initKeyText">Vom Bediener eingegebener INIT_KEY (64 Hex-Zeichen + 4 Zeichen Prüfsumme) oder null zum Erzeugen.</param>
+    /// <returns>Darstellung des INIT_KEY zur Eingabe an der ÜE (nur einmalig sichtbar) bzw. Fehlermeldung.</returns>
+    public async Task<(string? InitKey, string? Error)> SetSecurIpInitKeyAsync(int siteId, string? initKeyText, CancellationToken ct = default)
+    {
+        byte[] key;
+        if (string.IsNullOrWhiteSpace(initKeyText))
+        {
+            key = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
+        }
+        else if (!TryParseInitKey(initKeyText, out key))
+        {
+            return (null, "Der INIT_KEY muss aus 64 Hex-Zeichen und 4 Hex-Zeichen Prüfsumme bestehen; die Prüfsumme stimmt nicht.");
+        }
+
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var site = await db.Sites.FirstOrDefaultAsync(s => s.Id == siteId, ct) ?? throw new InvalidOperationException("Objekt nicht gefunden.");
+        if (site.Protocol != ReceiverProtocol.VdsSecurIp) return (null, "Das Objekt nutzt nicht VdS-SecurIP.");
+        site.SecurIpIdentifier ??= await NewSecurIpIdentifierAsync(db, ct);
+        site.ProtectedInitKey = protector.Protect(Convert.ToHexString(key));
+        site.ProtectedMasterKey = null;
+        site.SecurIpCommissionedUtc = null;
+        db.Events.Add(new AlarmEvent
+        {
+            Kind = EventKind.System, SiteId = site.Id, SiteName = site.Name, ReceivedUtc = time.GetUtcNow().UtcDateTime,
+            Details = "VdS-SecurIP: neuer INIT_KEY hinterlegt, MASTER_KEY verworfen – Erstinbetriebnahme der ÜE erforderlich.",
+        });
+        await db.SaveChangesAsync(ct);
+        signal.NotifyTransmittersChanged();
+        return (FormatInitKey(key), null);
+    }
+
+    /// <summary>INIT_KEY-Darstellung: Schlüssel als Hex, gefolgt von der RFC 1071-Prüfsumme (VdS 2465-2 9.3).</summary>
+    public static string FormatInitKey(byte[] key) => Convert.ToHexString(key) + InternetChecksum(key).ToString("X4");
+
+    public static bool TryParseInitKey(string? text, out byte[] key)
+    {
+        key = [];
+        var hex = new string((text ?? "").Where(Uri.IsHexDigit).ToArray());
+        if (hex.Length != 68) return false;
+        var k = Convert.FromHexString(hex[..64]);
+        if (InternetChecksum(k).ToString("X4") != hex[64..].ToUpperInvariant()) return false;
+        key = k;
+        return true;
+    }
+
+    private static ushort InternetChecksum(ReadOnlySpan<byte> data)
+    {
+        uint sum = 0;
+        for (int i = 0; i < data.Length; i += 2)
+            sum += (uint)(data[i] << 8 | (i + 1 < data.Length ? data[i + 1] : 0));
+        while (sum >> 16 != 0) sum = (sum & 0xFFFF) + (sum >> 16);
+        return (ushort)~sum;
     }
 
     public async Task DeleteAsync(int id, CancellationToken ct = default)
@@ -130,9 +226,12 @@ public sealed class SiteAdminService(
 
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var existing = await db.Paths.Where(p => p.SiteId == siteId).ToListAsync(ct);
+        // VdS-SecurIP ist immer verschlüsselt; die Schlüssel werden objektbezogen verwaltet.
+        bool securIp = await db.Sites.AnyAsync(s => s.Id == siteId && s.Protocol == ReceiverProtocol.VdsSecurIp, ct);
 
         foreach (var src in input)
         {
+            if (securIp) src.Encrypted = false;
             var label = src.Role == PathRole.Primary ? "Primärweg" : "Sekundärweg";
             if (src.TestIntervalSeconds < 10) return $"{label}: Testintervall zu klein.";
             if (src.TestIntervalPrimaryFailedSeconds is < 10) return $"{label}: Testintervall bei Primärausfall zu klein.";

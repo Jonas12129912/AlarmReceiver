@@ -1,0 +1,731 @@
+using System.Buffers.Binary;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Threading.Channels;
+using AlarmReceiver.Core.Domain;
+using AlarmReceiver.Core.Modules;
+using AlarmReceiver.Modules.Vds2465.Protocol;
+using Microsoft.Extensions.Logging;
+
+namespace AlarmReceiver.Modules.Vds2465.SecurIp;
+
+/// <summary>
+/// Empfangsseitige (AE) Sitzung nach VdS 2465-2 (VdS-SecurIP) mit Satztypen nach VdS 2465-3.
+/// <para>
+/// Ablauf (VdS 2465-2 8.1): Sync Request (IK 01H, unverschlüsselt, mit Prä-IV) → Sync Response (IK 02H, mit
+/// MASTER_KEY bzw. bei Erstinbetriebnahme INIT_KEY) → bei Erstinbetriebnahme MASTER_KEY_SEND/CONFIRM und Abbau,
+/// sonst SESSION_KEY_SEND/CONFIRM → Uhrzeitsynchronisation (IK 04H mit Satz 50H) → Polling mit Mitteilung der
+/// Überwachungszeit → Meldungserlaubnis. Die Verschlüsselung ist über alle Telegramme einer Verbindung verkettet
+/// (CBC, VdS 2465-2 7): Jedes Telegramm wird mit dem letzten Chiffreblock des zuletzt empfangenen Telegramms
+/// verschlüsselt und mit dem letzten Chiffreblock des zuletzt gesendeten Telegramms entschlüsselt.
+/// </para>
+/// </summary>
+internal sealed class SecurIpSession(
+    TcpClient client,
+    ReceiverEndpoint endpoint,
+    IAlarmCore core,
+    SecurIpOptions options,
+    ILogger logger,
+    TimeProvider time,
+    Action<ITcpReceiverSession> onIdentified) : ITcpReceiverSession
+{
+    private const string ModuleId = SecurIpModule.ModuleId;
+
+    private readonly Channel<SecurIpRaw> _incoming = Channel.CreateBounded<SecurIpRaw>(16);
+    private readonly CancellationTokenSource _cts = new();
+    private NetworkStream? _stream;
+
+    private uint _myTc;
+    private uint _peerTc;
+    private long _identifier;
+    private byte[]? _key;
+    private byte[]? _previousKey;
+    private byte[] _ivSend = new byte[16];
+    private byte[] _ivReceive = new byte[16];
+    private byte[]? _prevIvReceive;
+    private byte[] _lastSent = [];
+
+    private DateTime _sessionKeySince;
+    private int _telegramPairs;
+    private DateTime _lastTimeSync;
+    private DateTimeOffset? _timeSyncSent;
+    private bool _permitted;
+    private bool _reportedEstablished;
+    private ConnectionReportKind _closeKind = ConnectionReportKind.Closed;
+    private string? _closeDetails;
+
+    public Guid Id { get; } = Guid.NewGuid();
+    public string Remote { get; } = client.Client.RemoteEndPoint?.ToString() ?? "?";
+    public string Local { get; } = client.Client.LocalEndPoint?.ToString() ?? "?";
+    public DateTime ConnectedUtc { get; } = time.GetUtcNow().UtcDateTime;
+    public DateTime LastTrafficUtc { get; private set; } = time.GetUtcNow().UtcDateTime;
+    public PathRole Role => endpoint.Role;
+    public TransmitterConfig? Transmitter { get; private set; }
+    public PathConfig? Path { get; private set; }
+
+    private ConnectionMode Mode => Path?.Mode ?? ConnectionMode.OnDemand;
+
+    public ModuleConnection Snapshot() =>
+        new(Id, Remote, Local, Role, Transmitter?.SiteId, Transmitter?.SiteName, true, ConnectedUtc, LastTrafficUtc);
+
+    public void Abort(string reason)
+    {
+        _closeDetails = reason;
+        _cts.Cancel();
+    }
+
+    // ------------------------------------------------------------------ Lebenszyklus
+
+    public async Task RunAsync(CancellationToken stoppingToken)
+    {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, _cts.Token);
+        var ct = linked.Token;
+        client.NoDelay = true;
+        _stream = client.GetStream();
+        var reader = Task.Run(() => ReadLoopAsync(ct), CancellationToken.None);
+
+        try
+        {
+            await ProtocolAsync(ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            _closeDetails ??= stoppingToken.IsCancellationRequested ? "Dienst wird beendet" : "Verbindung abgebrochen";
+        }
+        catch (SessionTimeoutException ex)
+        {
+            _closeKind = ConnectionReportKind.Timeout;
+            _closeDetails = ex.Message;
+            logger.LogWarning("SecurIP {Remote}: {Message}", Remote, ex.Message);
+        }
+        catch (Exception ex) when (ex is S2FrameException or ProtocolViolationException)
+        {
+            _closeDetails = ex.Message;
+            logger.LogWarning("SecurIP {Remote}: {Message}", Remote, ex.Message);
+            await core.ReportProblemAsync(new ModuleProblem(ModuleId, EventKind.ProtocolError, ex.Message, Transmitter?.SiteId, Remote), CancellationToken.None);
+        }
+        catch (Exception ex) when (ex is IOException or SocketException or ChannelClosedException or ObjectDisposedException)
+        {
+            _closeDetails = ex.InnerException?.Message ?? ex.Message;
+            logger.LogInformation("SecurIP {Remote}: Verbindung beendet: {Message}", Remote, _closeDetails);
+        }
+        catch (Exception ex)
+        {
+            _closeDetails = ex.Message;
+            logger.LogError(ex, "SecurIP {Remote}: unerwarteter Fehler", Remote);
+        }
+        finally
+        {
+            await _cts.CancelAsync();
+            client.Dispose();
+            try { await reader; } catch { /* Lesefehler sind bereits behandelt */ }
+
+            if (_reportedEstablished && Transmitter is not null)
+            {
+                await core.ReportConnectionAsync(new ConnectionReport(ModuleId, Id, Transmitter.SiteId, Role, Mode,
+                    _closeKind, Remote, LastTrafficUtc, _closeDetails), CancellationToken.None);
+            }
+        }
+    }
+
+    private async Task ReadLoopAsync(CancellationToken ct)
+    {
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                var raw = await SecurIpCodec.ReadRawAsync(_stream!, ct);
+                if (raw is null) break;
+                LastTrafficUtc = time.GetUtcNow().UtcDateTime;
+                await _incoming.Writer.WriteAsync(raw, ct);
+            }
+            _incoming.Writer.TryComplete(new IOException("Verbindung von der Gegenstelle beendet."));
+        }
+        catch (Exception ex)
+        {
+            _incoming.Writer.TryComplete(ex);
+        }
+    }
+
+    // ------------------------------------------------------------------ Anmeldeverfahren
+
+    private async Task ProtocolAsync(CancellationToken ct)
+    {
+        // 1. Sync Request mit Prä-IV (unverschlüsselt, Identifikator 0)
+        _myTc = RandomCounter();
+        var preIv = SecurIpCrypto.CreatePreIv(time.GetUtcNow().UtcDateTime);
+        await SendUnencryptedAsync(0, SecurIpIk.SyncRequest, preIv, ct);
+
+        var raw = await ReceiveRawAsync(TimeSpan.FromSeconds(options.SyncTimeoutSeconds), ct)
+            ?? throw new SessionTimeoutException("Keine Sync Response (IK 02H) von der ÜE.");
+
+        // 2. Identifikator auswerten
+        var t = core.FindBySecurIpIdentifier(raw.Identifier);
+        if (t?.SecurIp is not { } credentials || (credentials.MasterKey is null && credentials.InitKey is null))
+        {
+            await RejectUnknownIdentifierAsync(raw.Identifier, ct);
+            return;
+        }
+
+        bool commissioning = credentials.MasterKey is null;
+        var baseKey = credentials.MasterKey ?? credentials.InitKey!;
+        var iv = SecurIpCrypto.DeriveIv(baseKey, preIv);
+        _key = baseKey;
+        _ivReceive = iv;
+        var sync = SecurIpCodec.Decode(raw, baseKey, iv);
+        if (sync.Ik != SecurIpIk.SyncResponse)
+            throw new ProtocolViolationException($"Sync Response erwartet, IK {sync.Ik:X2}H empfangen.");
+        if (sync.Pk != SecurIpFrame.PkVds24652)
+            throw new ProtocolViolationException($"Protokollkennung {sync.Pk:X2}H wird nicht unterstützt (nur 03H).");
+        if (sync.Rc != unchecked(_myTc + 1))
+            throw new ProtocolViolationException("Empfangszähler der Sync Response ungültig.");
+
+        // Die Sync Response verändert die IV-Verkettung nicht (VdS 2465-2 7, Tabelle).
+        _peerTc = sync.Tc;
+        _ivSend = iv;
+        _identifier = raw.Identifier;
+        Transmitter = t;
+        Path = t.Path(Role);
+        int sessionKeyLength = sync.Payload.Length > 0 && sync.Payload[0] == EncryptionType.Aes256 ? 32 : 16;
+
+        if (!t.Enabled)
+            throw new ProtocolViolationException($"Objekt {t.SiteName} ist deaktiviert – Verbindung abgewiesen.");
+        if (!commissioning && (Path is null || !Path.Enabled))
+            throw new ProtocolViolationException($"Objekt {t.SiteName}: Übertragungsweg {Role} ist nicht konfiguriert oder deaktiviert.");
+
+        // 3. Verzögerung gegen das Durchprobieren von Identifikatoren (VdS 2465-2 8.2)
+        await DelayAfterSyncAsync(ct);
+
+        if (commissioning)
+        {
+            await CommissionAsync(t, ct);
+            return;
+        }
+
+        // 4. SESSION_KEY aushandeln (VdS 2465-2 8.1)
+        await ChangeSessionKeyAsync(sessionKeyLength, ct);
+
+        // 5. Uhrzeitsynchronisation, Geräteidentifikation (VdS 2465-2 6.9, VdS 2465-3 4.2.1)
+        await SendTimeSyncAsync(ct);
+        var timeResponse = await ReceiveResponseAsync(ct);
+        var initial = await HandleAsync(timeResponse, ct);
+
+        // 6. Mitteilung der Überwachungszeit → Meldungserlaubnis
+        var next = initial.Replies.Count > 0 ? (SecurIpIk.Data, VdsRecords.Build(initial.Replies)) : (SecurIpIk.Poll, PollPayload());
+        await SendAsync(next.Item1, next.Item2, ct);
+        var frame = await ReceiveResponseAsync(ct);
+
+        _permitted = true;
+        onIdentified(this);
+        _reportedEstablished = true;
+        await core.ReportConnectionAsync(new ConnectionReport(ModuleId, Id, t.SiteId, Role, Mode,
+            ConnectionReportKind.Established, Remote, LastTrafficUtc,
+            $"VdS-SecurIP, SESSION_KEY AES-{sessionKeyLength * 8}"), ct);
+
+        await MainLoopAsync(frame, sessionKeyLength, ct);
+    }
+
+    /// <summary>Unbekannter Identifikator: verzögert unverschlüsselten Sync Request mit FFFFFFFFFFFFH senden und trennen (8.5.1).</summary>
+    private async Task RejectUnknownIdentifierAsync(long identifier, CancellationToken ct)
+    {
+        await DelayAfterSyncAsync(ct);
+        await SendUnencryptedAsync(SecurIpFrame.UnknownIdentifier, SecurIpIk.SyncRequest, new byte[16], ct);
+        _closeDetails = $"Unbekannter Identifikator {identifier:X12}.";
+        await core.ReportProblemAsync(new ModuleProblem(ModuleId, EventKind.UnknownTransmitter,
+            $"VdS-SecurIP: unbekannter Identifikator {identifier:X12} bzw. keine Schlüssel hinterlegt.", Remote: Remote), ct);
+    }
+
+    /// <summary>Erstinbetriebnahme: MASTER_KEY erzeugen, mit INIT_KEY übertragen, Bestätigung abwarten (8.1, 9.1).</summary>
+    private async Task CommissionAsync(TransmitterConfig t, CancellationToken ct)
+    {
+        var masterKey = SecurIpCrypto.GenerateKey(32, t.SecurIp!.InitKey);
+        await SendAsync(SecurIpIk.KeyChange, SecurIpCrypto.BuildKeyChange(KeyChangeCode.MasterKeySend, masterKey), ct);
+
+        _previousKey = _key;
+        _key = masterKey; // die Bestätigung wird bereits mit dem MASTER_KEY verschlüsselt
+        var confirm = await ReceiveResponseAsync(ct);
+        var (_, code, _) = confirm.Ik == SecurIpIk.KeyChange
+            ? SecurIpCrypto.ParseKeyChange(confirm.Payload)
+            : throw new ProtocolViolationException($"MASTER_KEY_CONFIRM erwartet, IK {confirm.Ik:X2}H empfangen.");
+        if (code != KeyChangeCode.MasterKeyConfirm)
+            throw new ProtocolViolationException($"MASTER_KEY_CONFIRM erwartet, Kennung {code:X2}H empfangen.");
+
+        await core.StoreSecurIpMasterKeyAsync(t.SiteId, masterKey, ct);
+        logger.LogInformation("SecurIP {Remote}: Erstinbetriebnahme für {Site} abgeschlossen", Remote, t.SiteName);
+
+        await SendAsync(SecurIpIk.Poll, PollPayload(), ct);
+        _closeDetails = "Erstinbetriebnahme abgeschlossen – die ÜE verbindet sich neu mit dem MASTER_KEY.";
+        try
+        {
+            await ReceiveRawAsync(TimeSpan.FromSeconds(options.ResponseTimeoutSeconds), ct);
+        }
+        catch (Exception ex) when (ex is IOException or ChannelClosedException)
+        {
+            // Abbau durch die ÜE erwartet
+        }
+    }
+
+    /// <summary>SESSION_KEY senden und Bestätigung (bereits mit dem neuen Schlüssel) abwarten.</summary>
+    private async Task ChangeSessionKeyAsync(int length, CancellationToken ct)
+    {
+        var sessionKey = SecurIpCrypto.GenerateKey(length, _key);
+        await SendAsync(SecurIpIk.KeyChange, SecurIpCrypto.BuildKeyChange(KeyChangeCode.SessionKeySend, sessionKey), ct);
+        _previousKey = _key; // bis zur Bestätigung beibehalten (VdS 2465-2 8.1)
+        _key = sessionKey;
+        var confirm = await ReceiveResponseAsync(ct);
+        if (confirm.Ik != SecurIpIk.KeyChange || SecurIpCrypto.ParseKeyChange(confirm.Payload).Code != KeyChangeCode.SessionKeyConfirm)
+            throw new ProtocolViolationException("SESSION_KEY_CONFIRM erwartet.");
+        _previousKey = null;
+        _sessionKeySince = time.GetUtcNow().UtcDateTime;
+        _telegramPairs = 0;
+    }
+
+    // ------------------------------------------------------------------ Betrieb
+
+    private async Task MainLoopAsync(SecurIpFrame frame, int sessionKeyLength, CancellationToken ct)
+    {
+        int extraPolls = 0;
+        int idlePolls = 0;
+        bool releaseSent = false;
+        bool spontaneous = false;
+
+        while (true)
+        {
+            var result = await HandleAsync(frame, ct);
+            if (result.HadData || result.ServiceRequest)
+            {
+                // Zufällige Anzahl zusätzlicher Pollingzyklen, damit Meldungen nicht erkennbar sind (8.7)
+                extraPolls = Math.Max(extraPolls, RandomNumberGenerator.GetInt32(options.ExtraPollsMin, options.ExtraPollsMax + 1));
+                idlePolls = 0;
+            }
+
+            if (result.EndRequested)
+            {
+                if (!releaseSent)
+                {
+                    result.Replies.Add(new VdsRecord(SecurIpRecordType.EndOfConnection, []));
+                    await SendAsync(SecurIpIk.Data, VdsRecords.Build(Sorted(result.Replies)), ct);
+                }
+                _closeDetails = "Bedarfsgesteuerte Verbindung beendet (Satztyp FFH).";
+                await WaitForCloseAsync(ct);
+                return;
+            }
+
+            (byte Ik, byte[] Payload) next;
+            bool immediate = spontaneous || result.BlockStatusPending || extraPolls > 0 || result.Replies.Count > 0 || result.ReplyIk is not null;
+            spontaneous = false;
+
+            if (result.ReplyIk is { } replyIk)
+            {
+                next = (replyIk, []);
+            }
+            else if (result.Replies.Count > 0)
+            {
+                next = (SecurIpIk.Data, VdsRecords.Build(Sorted(result.Replies)));
+            }
+            else
+            {
+                if (extraPolls > 0) extraPolls--;
+                if (!immediate)
+                {
+                    idlePolls++;
+                    if (Mode == ConnectionMode.OnDemand && !releaseSent && idlePolls >= options.OnDemandReleaseAfterPolls)
+                    {
+                        // Bedarfsgesteuert: Freigabe frühestens nach zehn Pollingzyklen (VdS 2465-3 4.2.27)
+                        await SendAsync(SecurIpIk.Data, VdsRecords.Build([new VdsRecord(SecurIpRecordType.EndOfConnection, [])]), ct);
+                        releaseSent = true;
+                        frame = await ReceiveResponseAsync(ct);
+                        continue;
+                    }
+
+                    // Ruhephase: die ÜE darf einen Service Request (IK 07H) senden.
+                    var raw = await ReceiveRawAsync(IdleDelay, ct);
+                    if (raw is not null)
+                    {
+                        frame = Accept(raw) ?? throw new ProtocolViolationException("Telegramm in der Ruhephase nicht entschlüsselbar.");
+                        spontaneous = true;
+                        continue;
+                    }
+                }
+
+                if (SessionKeyDue())
+                {
+                    await RenewSessionKeyAsync(sessionKeyLength, ct);
+                    frame = await ReceiveResponseAsync(ct);
+                    continue;
+                }
+                if (TimeSyncDue())
+                {
+                    await SendTimeSyncAsync(ct);
+                    frame = await ReceiveResponseAsync(ct);
+                    continue;
+                }
+                next = (SecurIpIk.Poll, PollPayload());
+            }
+
+            await SendAsync(next.Ik, next.Payload, ct);
+            frame = await ReceiveResponseAsync(ct);
+        }
+    }
+
+    private TimeSpan IdleDelay => Mode == ConnectionMode.Standing && Path is not null
+        ? TimeSpan.FromSeconds(Math.Max(1, Path.PollIntervalSeconds))
+        : TimeSpan.FromMilliseconds(options.OnDemandPollMilliseconds);
+
+    /// <summary>Überwachungszeit für die ÜE (IK 03H, 6.3): muss über dem Abfragezyklus liegen.</summary>
+    private byte[] PollPayload()
+    {
+        int seconds = Mode == ConnectionMode.Standing && Path is not null
+            ? Math.Max(Path.StandingTimeoutSeconds, Path.PollIntervalSeconds + 2)
+            : 60;
+        var payload = new byte[2];
+        BinaryPrimitives.WriteUInt16BigEndian(payload, (ushort)Math.Min(seconds, ushort.MaxValue));
+        return payload;
+    }
+
+    private bool SessionKeyDue() =>
+        _telegramPairs >= options.SessionKeyMaxTelegramPairs ||
+        time.GetUtcNow().UtcDateTime - _sessionKeySince >= TimeSpan.FromHours(options.SessionKeyLifetimeHours);
+
+    private bool TimeSyncDue() =>
+        time.GetUtcNow().UtcDateTime - _lastTimeSync >= TimeSpan.FromHours(options.TimeSyncIntervalHours);
+
+    /// <summary>Zyklischer Wechsel des SESSION_KEY, initiiert von der AE (8.1, 9.6).</summary>
+    private async Task RenewSessionKeyAsync(int length, CancellationToken ct)
+    {
+        var sessionKey = SecurIpCrypto.GenerateKey(length, _key);
+        await SendAsync(SecurIpIk.KeyChange, SecurIpCrypto.BuildKeyChange(KeyChangeCode.SessionKeySend, sessionKey), ct);
+        _previousKey = _key;
+        _key = sessionKey;
+        _sessionKeySince = time.GetUtcNow().UtcDateTime;
+        _telegramPairs = 0;
+        logger.LogDebug("SecurIP {Remote}: SESSION_KEY gewechselt", Remote);
+    }
+
+    private async Task SendTimeSyncAsync(CancellationToken ct)
+    {
+        var now = time.GetLocalNow();
+        _timeSyncSent = now;
+        _lastTimeSync = now.UtcDateTime;
+        await SendAsync(SecurIpIk.Data, VdsRecords.Build([SecurIpRecords.EncodeDateTime(now)]), ct);
+    }
+
+    private async Task WaitForCloseAsync(CancellationToken ct)
+    {
+        try
+        {
+            await ReceiveRawAsync(TimeSpan.FromSeconds(options.ResponseTimeoutSeconds), ct);
+        }
+        catch (Exception ex) when (ex is IOException or ChannelClosedException)
+        {
+            // Abbau durch die ÜE
+        }
+    }
+
+    // ------------------------------------------------------------------ Senden / Empfangen
+
+    private async Task SendUnencryptedAsync(long identifier, byte ik, byte[] payload, CancellationToken ct)
+    {
+        var frame = new SecurIpFrame(EncryptionType.None, identifier, _myTc, 0, ik, payload);
+        var (bytes, _) = SecurIpCodec.Encode(frame, null, null);
+        _lastSent = bytes;
+        await _stream!.WriteAsync(bytes, ct);
+    }
+
+    private async Task SendAsync(byte ik, byte[] payload, CancellationToken ct)
+    {
+        _myTc = unchecked(_myTc + 1);
+        var frame = new SecurIpFrame(EncryptionType.For(_key), _identifier, _myTc, unchecked(_peerTc + 1), ik, payload);
+        var (bytes, last) = SecurIpCodec.Encode(frame, _key, _ivSend, options.BlockLength);
+        _prevIvReceive = _ivReceive;
+        _ivReceive = last;
+        _lastSent = bytes;
+        logger.LogTrace("SecurIP {Remote} -> IK {Ik:X2} TC={Tc:X8} {Payload}", Remote, ik, frame.Tc, Convert.ToHexString(payload));
+        await _stream!.WriteAsync(bytes, ct);
+    }
+
+    private async Task<SecurIpRaw?> ReceiveRawAsync(TimeSpan timeout, CancellationToken ct)
+    {
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(timeout);
+        try
+        {
+            return await _incoming.Reader.ReadAsync(timeoutCts.Token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return null;
+        }
+        catch (ChannelClosedException ex) when (ex.InnerException is not null)
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(ex.InnerException);
+            throw;
+        }
+    }
+
+    /// <summary>Wartet auf die Antwort; unbeantwortete Telegramme werden unverändert wiederholt.</summary>
+    private async Task<SecurIpFrame> ReceiveResponseAsync(CancellationToken ct)
+    {
+        var timeout = TimeSpan.FromSeconds(options.ResponseTimeoutSeconds);
+        for (int repetition = 0; ; repetition++)
+        {
+            var raw = await ReceiveRawAsync(timeout, ct);
+            if (raw is not null)
+            {
+                if (Accept(raw) is not { } frame)
+                {
+                    repetition--;
+                    continue;
+                }
+                _telegramPairs++;
+                return frame;
+            }
+
+            if (repetition >= options.Retries)
+                throw new SessionTimeoutException($"Keine Antwort der ÜE ({repetition} Wiederholungen) – Verbindungsüberwachung ausgelöst.");
+            logger.LogDebug("SecurIP {Remote}: keine Antwort, Wiederholung {Repetition}", Remote, repetition + 1);
+            await _stream!.WriteAsync(_lastSent, ct);
+        }
+    }
+
+    /// <summary>Entschlüsselt ein Telegramm, prüft Identifikator und Zähler und schreibt die IV-Verkettung fort.</summary>
+    private bool TryDecodeOverlappingServiceRequest(SecurIpRaw raw)
+    {
+        try
+        {
+            return SecurIpCodec.Decode(raw, _key, _prevIvReceive).Ik == SecurIpIk.ServiceRequest;
+        }
+        catch (S2FrameException)
+        {
+            return false;
+        }
+    }
+
+    private SecurIpFrame? Accept(SecurIpRaw raw)
+    {
+        if (raw.Identifier != _identifier)
+            throw new ProtocolViolationException($"Identifikator wechselt innerhalb der Verbindung ({raw.Identifier:X12}).");
+
+        SecurIpFrame frame;
+        try
+        {
+            frame = SecurIpCodec.Decode(raw, _key, _ivReceive);
+            _previousKey = null;
+        }
+        catch (S2FrameException) when (_previousKey is not null)
+        {
+            // Schlüsselwechsel noch nicht bestätigt: Telegramm noch mit dem bisherigen Schlüssel (8.1)
+            frame = SecurIpCodec.Decode(raw, _previousKey, _ivReceive);
+            (_key, _previousKey) = (_previousKey, null);
+        }
+        catch (S2FrameException) when (_prevIvReceive is not null && TryDecodeOverlappingServiceRequest(raw))
+        {
+            // Service Request der ÜE hat sich mit unserem Telegramm gekreuzt – wird verworfen, die Antwort folgt.
+            return null;
+        }
+
+        if (frame.Ik == SecurIpIk.ServiceRequest)
+        {
+            // Service Request wiederholt TC und RC des letzten Telegramms (5.3.6)
+            if (frame.Tc != _peerTc || frame.Rc != unchecked(_myTc + 1))
+                throw new ProtocolViolationException("Zählerstände des Service Request passen nicht zum letzten Telegramm.");
+        }
+        else
+        {
+            // Hinweis: VdS 2465-2 8.5.1 nennt „TC_RX == RC_TX → Abbau“; gemeint ist die Abweichung vom erwarteten Wert.
+            if (frame.Tc != unchecked(_peerTc + 1))
+                throw new ProtocolViolationException($"Sendezähler ungültig (TC={frame.Tc:X8}, erwartet {unchecked(_peerTc + 1):X8}).");
+            if (frame.Rc != unchecked(_myTc + 1))
+                throw new ProtocolViolationException($"Empfangszähler ungültig (RC={frame.Rc:X8}, erwartet {unchecked(_myTc + 1):X8}).");
+            _peerTc = frame.Tc;
+        }
+
+        _ivSend = raw.LastCipherBlock;
+        logger.LogTrace("SecurIP {Remote} <- IK {Ik:X2} TC={Tc:X8} {Payload}", Remote, frame.Ik, frame.Tc, Convert.ToHexString(frame.Payload));
+        return frame;
+    }
+
+    // ------------------------------------------------------------------ Auswertung
+
+    private sealed class HandleResult
+    {
+        public List<VdsRecord> Replies { get; } = [];
+        public byte? ReplyIk { get; set; }
+        public bool HadData { get; set; }
+        public bool ServiceRequest { get; set; }
+        public bool EndRequested { get; set; }
+        public bool BlockStatusPending { get; set; }
+    }
+
+    private async Task<HandleResult> HandleAsync(SecurIpFrame frame, CancellationToken ct)
+    {
+        var result = new HandleResult();
+        if (frame.Pk != SecurIpFrame.PkVds24652)
+        {
+            result.ReplyIk = SecurIpIk.PkUnknown;
+            return result;
+        }
+
+        switch (frame.Ik)
+        {
+            case SecurIpIk.Poll:
+                break;
+            case SecurIpIk.ServiceRequest:
+                result.ServiceRequest = true;
+                break;
+            case SecurIpIk.Data:
+                await ProcessRecordsAsync(frame, result, ct);
+                break;
+            case SecurIpIk.KeyChange:
+                var (_, code, _) = SecurIpCrypto.ParseKeyChange(frame.Payload);
+                if (code != KeyChangeCode.SessionKeyConfirm)
+                    logger.LogWarning("SecurIP {Remote}: unerwartete Schlüsselwechsel-Kennung {Code:X2}H", Remote, code);
+                break;
+            case SecurIpIk.IkUnknown:
+            case SecurIpIk.PkUnknown:
+                logger.LogWarning("SecurIP {Remote}: ÜE meldet IK {Ik:X2}H (unbekannt)", Remote, frame.Ik);
+                break;
+            default:
+                result.ReplyIk = SecurIpIk.IkUnknown;
+                break;
+        }
+        return result;
+    }
+
+    private async Task ProcessRecordsAsync(SecurIpFrame frame, HandleResult result, CancellationToken ct)
+    {
+        var records = VdsRecords.Parse(frame.Payload);
+        var t = Transmitter!;
+        var signals = new List<LineSignal>();
+        var messagesToAck = new List<byte[]>();
+        var texts = new List<string>();
+        DateTimeOffset? eventTime = null;
+        bool test = false;
+        string? deviceId = null, uuid = null;
+
+        foreach (var r in records)
+        {
+            switch (r.Type)
+            {
+                case SecurIpRecordType.Message:
+                    if (SecurIpMessage.Parse(r.Data) is { } m)
+                    {
+                        messagesToAck.Add(r.Data);
+                        if (m.IsTestMessage) test = true;
+                        else signals.Add(ToSignal(m, statusOnly: false));
+                    }
+                    break;
+                case SecurIpRecordType.Status:
+                    if (SecurIpRecords.ParseStatus(r.Data) is { } s) signals.Add(ToSignal(s, statusOnly: true));
+                    break;
+                case SecurIpRecordType.BlockStatus:
+                    var (last, elements) = SecurIpRecords.ParseBlockStatus(r.Data);
+                    signals.AddRange(elements.Select(e => ToSignal(e, statusOnly: true)));
+                    result.BlockStatusPending = !last;
+                    break;
+                case SecurIpRecordType.MeasuredValue:
+                    if (SecurIpMessage.Parse(r.Data) is { } v)
+                        signals.Add(new LineSignal(v.Address, false, null, null,
+                            $"Messwert {Convert.ToHexString(r.Data.AsSpan(Math.Min(15, r.Data.Length)))}: {v.Describe()}", IsDeviceMessage: true));
+                    break;
+                case SecurIpRecordType.Text:
+                    texts.Add(SecurIpRecords.Text(r.Data));
+                    break;
+                case SecurIpRecordType.Transponder:
+                    texts.Add("Transponder " + SecurIpRecords.Text(r.Data));
+                    break;
+                case SecurIpRecordType.Person:
+                    texts.Add("Person " + SecurIpRecords.Text(r.Data));
+                    break;
+                case SecurIpRecordType.DateTime:
+                    eventTime = SecurIpRecords.ParseDateTime(r.Data);
+                    break;
+                case SecurIpRecordType.DeviceIdentification:
+                    deviceId = SecurIpRecords.ParseDeviceIdentification(r.Data);
+                    break;
+                case SecurIpRecordType.DeviceUuid:
+                    uuid = SecurIpRecords.ParseUuid(r.Data);
+                    break;
+                case SecurIpRecordType.Request:
+                    result.Replies.Add(AnswerRequest(r));
+                    break;
+                case SecurIpRecordType.Error:
+                    logger.LogWarning("SecurIP {Remote}: Fehlersatz der ÜE {Data}", Remote, Convert.ToHexString(r.Data));
+                    break;
+                case SecurIpRecordType.EndOfConnection:
+                    result.EndRequested = true;
+                    break;
+                default:
+                    if (!SecurIpRecordType.IsKnown(r.Type))
+                        result.Replies.Add(SecurIpRecords.Error(0xFF, r.Type));
+                    break;
+            }
+        }
+
+        // Antwort auf die Uhrzeitsynchronisation (6.9): Abweichung nur bei Laufzeit ≤ 2 s auswerten
+        int? clockOffset = null;
+        if (_timeSyncSent is { } sent && eventTime is { } ueTime && messagesToAck.Count == 0 && signals.Count == 0)
+        {
+            var roundTrip = time.GetLocalNow() - sent;
+            if (roundTrip <= TimeSpan.FromSeconds(2))
+                clockOffset = (int)Math.Round((ueTime - sent).TotalSeconds);
+            _timeSyncSent = null;
+        }
+        if (deviceId is not null || uuid is not null || clockOffset is not null)
+        {
+            var info = deviceId is null ? null : uuid is null ? deviceId : $"{deviceId}, UUID {uuid}";
+            await core.ReportDeviceInfoAsync(t.SiteId, info, clockOffset, ct);
+        }
+
+        if (signals.Count == 0 && !test)
+        {
+            result.HadData = result.Replies.Count > 0;
+            return;
+        }
+        result.HadData = true;
+        if (!_permitted)
+            logger.LogWarning("SecurIP {Remote}: Meldung vor Meldungserlaubnis empfangen", Remote);
+
+        var text = texts.Count > 0 ? string.Join("; ", texts) : null;
+        signals = signals.Select(s => s.IsDeviceMessage || s.StatusOnly ? s : s with { Text = text }).ToList();
+        var raw = Convert.ToHexString(frame.Payload);
+
+        byte ackCode = AckCode.Positive;
+        try
+        {
+            await core.SubmitAsync(new IncomingMessage(ModuleId, t.SiteId, Role, Remote, eventTime, test, signals, raw), ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Negative Quittung: die ÜE versucht den Zweitweg bzw. eine andere AE (8.7)
+            logger.LogError(ex, "SecurIP {Remote}: Meldung konnte nicht gespeichert werden", Remote);
+            ackCode = AckCode.Negative;
+        }
+
+        foreach (var data in messagesToAck)
+            result.Replies.Add(SecurIpMessage.Acknowledge(data, ackCode));
+    }
+
+    private static LineSignal ToSignal(SecurIpMessage m, bool statusOnly) =>
+        new(m.Address, m.Active, m.IsArmStateCode ? m.Active : null, null, m.Describe(), m.IsDeviceMessage, statusOnly);
+
+    private static VdsRecord AnswerRequest(VdsRecord request)
+    {
+        byte requested = request.Data.Length > 0 ? request.Data[^1] : (byte)0;
+        return requested == SecurIpRecordType.SupportedTypes
+            ? new VdsRecord(SecurIpRecordType.SupportedTypes, [0x00, .. SecurIpRecordType.SupportedByReceiver])
+            : SecurIpRecords.Error(0x00);
+    }
+
+    /// <summary>Sätze in aufsteigender Reihenfolge, gleiche Satztypen nur einmal (VdS 2465-3 4.1).</summary>
+    private static IEnumerable<VdsRecord> Sorted(IEnumerable<VdsRecord> records) => records.OrderBy(r => r.Type);
+
+    private async Task DelayAfterSyncAsync(CancellationToken ct)
+    {
+        int min = Math.Max(0, options.SyncDelayMinMilliseconds);
+        int max = Math.Max(min, options.SyncDelayMaxMilliseconds);
+        await Task.Delay(TimeSpan.FromMilliseconds(RandomNumberGenerator.GetInt32(min, max + 1)), time, ct);
+    }
+
+    private static uint RandomCounter() => (uint)RandomNumberGenerator.GetInt32(1, int.MaxValue);
+}

@@ -36,6 +36,18 @@ public static class DatabaseInitializer
                 new ReceiverEndpoint { ModuleId = "vds2465", Name = "VdS 2465 Sekundärweg", BindAddress = "0.0.0.0", Port = 4101, Role = PathRole.Secondary });
         }
 
+        // Einmalig Standardports für VdS-SecurIP anlegen (auch bei bestehenden Installationen).
+        if (!await db.Settings.AnyAsync(s => s.Key == "seed.securip-endpoints", ct))
+        {
+            db.Settings.Add(new AppSetting { Key = "seed.securip-endpoints", Value = "1" });
+            if (!await db.Endpoints.AnyAsync(e => e.ModuleId == "vds-securip", ct))
+            {
+                db.Endpoints.AddRange(
+                    new ReceiverEndpoint { ModuleId = "vds-securip", Name = "VdS-SecurIP Primärweg", BindAddress = "0.0.0.0", Port = 4200, Role = PathRole.Primary },
+                    new ReceiverEndpoint { ModuleId = "vds-securip", Name = "VdS-SecurIP Sekundärweg", BindAddress = "0.0.0.0", Port = 4201, Role = PathRole.Secondary });
+            }
+        }
+
         if (!await db.Dashboards.AnyAsync(ct))
             db.Dashboards.Add(new Dashboard { Name = "Übersicht", ShowEventLog = true });
 

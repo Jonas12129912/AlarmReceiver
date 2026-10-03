@@ -17,9 +17,34 @@ public class Site
     [MaxLength(50)]
     public string? SiteNumber { get; set; }
 
-    /// <summary>Identifikationsnummer der AÜE (VdS 2465 Identnummer), eindeutig.</summary>
-    [Required, MaxLength(32)]
-    public string IdentNumber { get; set; } = "";
+    /// <summary>Übertragungsprotokoll der AÜE.</summary>
+    public ReceiverProtocol Protocol { get; set; } = ReceiverProtocol.Vds2465S2;
+
+    /// <summary>Identifikationsnummer der AÜE (VdS 2465 Satztyp 56H), eindeutig – nur VdS 2465-S2.</summary>
+    [MaxLength(32)]
+    public string? IdentNumber { get; set; }
+
+    // --- VdS-SecurIP (VdS 2465-2) ---
+
+    /// <summary>Identifikator der ÜE (6 Byte, von der AE vergeben), eindeutig – nur SecurIP.</summary>
+    public long? SecurIpIdentifier { get; set; }
+
+    /// <summary>INIT_KEY für die Erstinbetriebnahme (geschützt), wird nach Übernahme des MASTER_KEY gelöscht.</summary>
+    [MaxLength(1000)]
+    public string? ProtectedInitKey { get; set; }
+
+    /// <summary>MASTER_KEY der Beziehung ÜE–AE (geschützt).</summary>
+    [MaxLength(1000)]
+    public string? ProtectedMasterKey { get; set; }
+
+    public DateTime? SecurIpCommissionedUtc { get; set; }
+
+    /// <summary>Zuletzt gemeldete Geräteidentifikation (Satztyp 57H/58H).</summary>
+    [MaxLength(500)]
+    public string? DeviceInfo { get; set; }
+
+    /// <summary>Zuletzt ermittelte Zeitabweichung der ÜE in Sekunden (ÜE − AE).</summary>
+    public int? ClockOffsetSeconds { get; set; }
 
     [MaxLength(200)] public string? Street { get; set; }
     [MaxLength(20)] public string? HouseNumber { get; set; }

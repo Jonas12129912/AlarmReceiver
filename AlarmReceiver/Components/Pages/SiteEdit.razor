@@ -27,7 +27,7 @@ else if (_site is not null)
     else
     {
         <div class="tabs">
-            @foreach (var (key, label) in Tabs)
+            @foreach (var (key, label) in Tabs.Where(t => t.Item1 != "securip" || _site.Protocol == ReceiverProtocol.VdsSecurIp))
             {
                 <button class="tab @(_tab == key ? "active" : "")" @onclick="() => _tab = key">@label</button>
             }
@@ -46,6 +46,9 @@ else if (_site is not null)
                 break;
             case "paths":
                 <SitePathsTab Site="_site" CanEdit="_isAdmin" OnSaved="ReloadAsync" />
+                break;
+            case "securip":
+                <SiteSecurIpTab Site="_site" CanEdit="_isAdmin" OnSaved="ReloadAsync" />
                 break;
             case "lines":
                 <SiteLinesTab Site="_site" CanEdit="_isAdmin" OnSaved="ReloadAsync" />
@@ -69,7 +72,7 @@ else if (_site is not null)
 
     private static readonly (string, string)[] Tabs =
     [
-        ("status", "Status"), ("master", "Stammdaten"), ("contacts", "Ansprechpartner"), ("paths", "Übertragungswege"),
+        ("status", "Status"), ("master", "Stammdaten"), ("contacts", "Ansprechpartner"), ("paths", "Übertragungswege"), ("securip", "SecurIP"),
         ("lines", "Meldelinien"), ("notify", "Benachrichtigung"), ("schedule", "Zeitfenster"), ("calendar", "Kalender"),
     ];
 

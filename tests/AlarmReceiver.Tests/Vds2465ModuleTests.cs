@@ -260,31 +260,4 @@ public sealed class Vds2465ModuleTests : IAsyncLifetime
         Assert.True(signals.Single(s => s.LineNumber == 8).Active);
         Assert.False(signals.Single(s => s.LineNumber == 15).Active);
     }
-
-    private sealed class FakeCore : IAlarmCore
-    {
-        public List<ReceiverEndpoint> Endpoints { get; } = [];
-        public List<TransmitterConfig> Transmitters { get; } = [];
-        public ConcurrentQueue<IncomingMessage> Messages { get; } = new();
-        public ConcurrentQueue<ConnectionReport> Reports { get; } = new();
-        public ConcurrentQueue<ModuleProblem> Problems { get; } = new();
-
-        public IReadOnlyList<ReceiverEndpoint> GetEndpoints(string moduleId) => Endpoints;
-
-        public TransmitterConfig? FindByIdent(string identNumber) => Transmitters.FirstOrDefault(t => t.IdentNumber == identNumber);
-
-        public (TransmitterConfig Transmitter, PathConfig Path)? FindByKeyNumber(int keyNumber, PathRole preferredRole)
-        {
-            foreach (var t in Transmitters)
-            foreach (var p in t.Paths)
-                if (p.KeyNumber == keyNumber) return (t, p);
-            return null;
-        }
-
-        public Task SubmitAsync(IncomingMessage message, CancellationToken ct) { Messages.Enqueue(message); return Task.CompletedTask; }
-
-        public Task ReportConnectionAsync(ConnectionReport report, CancellationToken ct) { Reports.Enqueue(report); return Task.CompletedTask; }
-
-        public Task ReportProblemAsync(ModuleProblem problem, CancellationToken ct) { Problems.Enqueue(problem); return Task.CompletedTask; }
-    }
 }

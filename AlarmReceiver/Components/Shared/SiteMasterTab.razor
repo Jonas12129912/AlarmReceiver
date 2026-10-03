@@ -6,7 +6,15 @@
         <div class="formgrid">
             <label>Name * <input @bind="_m.Name" maxlength="200" /></label>
             <label>Objektnummer <input @bind="_m.SiteNumber" maxlength="50" /></label>
-            <label>Identnummer der AÜE * <input @bind="_m.IdentNumber" maxlength="12" inputmode="numeric" placeholder="bis 12 Ziffern" /></label>
+            <label>Übertragungsprotokoll *
+                <select @bind="_m.Protocol">
+                    <option value="@ReceiverProtocol.Vds2465S2">VdS 2465-S2 (TCP/IP)</option>
+                    <option value="@ReceiverProtocol.VdsSecurIp">VdS-SecurIP (VdS 2465-2/-3)</option>
+                </select>
+            </label>
+            <label>Identnummer der AÜE @(_m.Protocol == ReceiverProtocol.Vds2465S2 ? "*" : "(optional)")
+                <input @bind="_m.IdentNumber" maxlength="12" inputmode="numeric" placeholder="bis 12 Ziffern" />
+            </label>
             <label class="check"><input type="checkbox" @bind="_m.Enabled" /> Objekt aktiv</label>
 
             <label>Straße <input @bind="_m.Street" maxlength="200" /></label>
@@ -68,7 +76,7 @@
     {
         _m = new Site
         {
-            Id = Site.Id, Name = Site.Name, SiteNumber = Site.SiteNumber, IdentNumber = Site.IdentNumber,
+            Id = Site.Id, Name = Site.Name, SiteNumber = Site.SiteNumber, IdentNumber = Site.IdentNumber, Protocol = Site.Protocol,
             Street = Site.Street, HouseNumber = Site.HouseNumber, PostalCode = Site.PostalCode, City = Site.City,
             Country = Site.Country, Notes = Site.Notes, Enabled = Site.Enabled, HolidayRegion = Site.HolidayRegion,
             ArmMonitoringEnabled = Site.ArmMonitoringEnabled, ArmMonitoringToleranceMinutes = Site.ArmMonitoringToleranceMinutes,
