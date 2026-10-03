@@ -83,6 +83,14 @@ app.MapPost("/account/logout", async (HttpContext ctx, IAntiforgery antiforgery)
 });
 
 app.MapGet("/api/events.csv", EventExport.ExportCsvAsync).RequireAuthorization();
+app.MapGet("/api/traces/{name}", (string name, TelegramTrace trace) =>
+{
+    // nur Dateien des Mitschnittverzeichnisses, keine Pfadangaben
+    var file = trace.Files().FirstOrDefault(f => f.Name == name);
+    return file is null
+        ? Results.NotFound()
+        : Results.Stream(new FileStream(file.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite), "text/plain; charset=utf-8", file.Name);
+}).RequireAuthorization(p => p.RequireRole(Roles.Administrator));
 
 app.MapStaticAssets();
 app.MapRazorComponents<App>().AddInteractiveServerRenderMode();

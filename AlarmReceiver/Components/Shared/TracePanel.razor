@@ -1,0 +1,69 @@
+@inject TelegramTrace Trace
+
+<div class="card">
+    <div class="headline"><h3>Diagnose-Mitschnitt</h3></div>
+    <p class="muted">
+        Schreibt jedes Telegramm aller Empfangsmodule im Klartext (nach dem Entschlüsseln) mit Auswertung der Sätze in
+        eine Datei im Datenverzeichnis – für die Inbetriebnahme mit realen Geräten. Bei VdS-SecurIP ist ein
+        Netzwerkmitschnitt (Wireshark) wegen der verketteten Verschlüsselung nicht auswertbar. Schlüssel werden nicht
+        aufgezeichnet. Der Mitschnitt schaltet sich nach Ablauf und bei einem Neustart des Dienstes ab.
+    </p>
+    <div class="actions">
+        @if (Trace.IsEnabled)
+        {
+            <span class="badge">aktiv bis @Format.LocalTime(Trace.EnabledUntilUtc)</span>
+            <button class="btn" @onclick="() => { Trace.Disable(); }">Ausschalten</button>
+        }
+        else
+        {
+            <span>Einschalten für</span>
+            <button class="btn" @onclick="() => Trace.Enable(TimeSpan.FromHours(1))">1 h</button>
+            <button class="btn" @onclick="() => Trace.Enable(TimeSpan.FromHours(8))">8 h</button>
+            <button class="btn" @onclick="() => Trace.Enable(TimeSpan.FromHours(24))">24 h</button>
+        }
+        <button class="btn" @onclick="Refresh">Aktualisieren</button>
+    </div>
+
+    @if (_files.Count > 0)
+    {
+        <p>
+            Dateien:
+            @foreach (var f in _files)
+            {
+                <a href="/api/traces/@f.Name" download>@f.Name</a> <span class="muted">(@(f.Length / 1024) KB)</span>
+                @(" ")
+            }
+            @if (_confirmDelete)
+            {
+                <button class="btn small danger" @onclick="Delete">Alle löschen</button>
+                <button class="btn small" @onclick="() => _confirmDelete = false">Abbrechen</button>
+            }
+            else
+            {
+                <button class="btn small" @onclick="() => _confirmDelete = true">Löschen …</button>
+            }
+        </p>
+        <pre class="trace">@string.Join("\n", _tail)</pre>
+    }
+</div>
+
+@code {
+    private IReadOnlyList<FileInfo> _files = [];
+    private IReadOnlyList<string> _tail = [];
+    private bool _confirmDelete;
+
+    protected override void OnInitialized() => Refresh();
+
+    private void Refresh()
+    {
+        _files = Trace.Files();
+        _tail = Trace.Tail(200);
+    }
+
+    private void Delete()
+    {
+        Trace.DeleteFiles();
+        _confirmDelete = false;
+        Refresh();
+    }
+}

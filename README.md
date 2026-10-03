@@ -91,6 +91,14 @@ optional. Empfangsports Standard: 4200 = Primärweg, 4201 = Sekundärweg.
   Reihenfolge = AES-Schlüsselbytes) und INIT_KEY-Darstellung am Gerät prüfen. Der ÜE-Simulator
   (`Simulation/SecurIpTransmitterSimulator`) nutzt dieselbe Implementierung und ersetzt diesen Test nicht.
 
+## Diagnose-Mitschnitt
+
+Unter „Empfang“ lässt sich ein zeitlich begrenzter Mitschnitt aller Telegramme einschalten (`traces/` im
+Datenverzeichnis, Download und Anzeige der letzten Zeilen auf derselben Seite). Er enthält die Telegramme im Klartext
+nach dem Entschlüsseln mit Auswertung der Sätze, aber keine Schlüssel. Schlägt die Entschlüsselung fehl, prüft der
+Empfänger naheliegende Abweichungen (Schlüssel in umgekehrter Bytereihenfolge, andere IV-Bildung) und nennt das
+Ergebnis in der Fehlermeldung. Testplan für reale Geräte: `docs/tests/telenot-comxline.md`.
+
 ## Eventcodetabelle (VdS 2465-5)
 
 Optional. Unter „Eventcodes“ (Administrator) wird die vom VdS-Verlag veröffentlichte Datei

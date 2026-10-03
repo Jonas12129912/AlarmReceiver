@@ -14,7 +14,7 @@
     <div class="card">
         <div class="headline">
             <h3><span class="lamp @(m.State == AlarmReceiver.Core.Modules.ModuleState.Running ? "green" : "red")"></span> @m.DisplayName</h3>
-            <span class="muted">@m.State</span>
+            <span class="muted">@(m.State switch { AlarmReceiver.Core.Modules.ModuleState.Running => "in Betrieb", AlarmReceiver.Core.Modules.ModuleState.Starting => "startet", AlarmReceiver.Core.Modules.ModuleState.Faulted => "gestört", _ => "angehalten" })</span>
         </div>
         <p>@m.StatusText</p>
 
@@ -68,6 +68,8 @@
         </table>
     </div>
 }
+
+<TracePanel />
 
 @code {
     private List<ReceiverEndpoint> _endpoints = [];

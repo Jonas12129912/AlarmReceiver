@@ -315,8 +315,12 @@ public sealed class SecurIpTransmitterSimulator : IAsyncDisposable
         await _stream!.WriteAsync(bytes, ct);
     }
 
+    private bool _disposed;
+
     public async ValueTask DisposeAsync()
     {
+        if (_disposed) return;
+        _disposed = true;
         await _cts.CancelAsync();
         _client.Dispose();
         if (_loop is not null)

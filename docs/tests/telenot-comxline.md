@@ -1,0 +1,78 @@
+# Praxistest Telenot comXline 1516/2516
+
+Ziel: AlarmReceiver als **Zweitinformationsquelle** mit realer comXline prüfen – zuerst die ÜE allein, danach an einer
+EMA, weil sich die Meldungsbelegung dabei unterscheiden kann. Die Seitenangaben beziehen sich auf die Technische
+Beschreibung DE-6100092 (03). Die Parametrierung erfolgt mit **compasX**; das Handbuch beschreibt die SecurIP-Felder
+(Identifikator, INIT_KEY, AES-256) nicht – dafür die compasX-Hilfe heranziehen.
+
+## Vorbereitung
+
+- [ ] AlarmReceiver starten, Ports 4100/4101 (S2) und 4200/4201 (SecurIP) in der Windows-Firewall freigeben.
+- [ ] „Empfang“ → **Diagnose-Mitschnitt** für 8 h einschalten. Er zeigt jedes Telegramm entschlüsselt mit Auswertung
+      (Wireshark hilft bei SecurIP nicht, weil die Verschlüsselung über die Telegramme verkettet ist).
+- [ ] Optional „Eventcodes“: Tabelle VdS 2465-5 einlesen (Klartexte der Meldungsarten).
+- [ ] comXline: Firmware und compasX-Version notieren, Ereignisspeicher auslesen/markieren (S. 79, 83).
+- [ ] Die primäre Aufschaltung zur Leitstelle nicht verändern – freien Teilnehmer bzw. Testgerät verwenden.
+- [ ] Hinweis Handbuch: SecurIP-Teilnehmer nur **stehend** (S. 21 f.), S2-Teilnehmer („ÜZ …“) stehend oder
+      bedarfsgesteuert.
+
+## A – comXline allein (eigene Meldelinien)
+
+### A1 SecurIP – Erstinbetriebnahme (klärt die offenen Punkte)
+
+| # | Schritt | Erwartung | Ergebnis |
+|---|---|---|---|
+| A1.1 | In compasX Teilnehmer „VdS SecurIP (Ethernet-IP)“ anlegen. Format von **Identifikator** und **INIT_KEY** notieren (Länge, Hex/Dezimal, Gruppierung, Prüfziffer, wer erzeugt ihn?) | – | |
+| A1.2 | Objekt in AlarmReceiver mit Protokoll SecurIP anlegen, Identifikator wie in compasX eintragen. INIT_KEY erzeugen und in compasX eingeben **oder** den von compasX erzeugten im Reiter „SecurIP“ eintragen | Prüfsumme wird akzeptiert | |
+| A1.3 | ÜE verbinden lassen | Reiter „SecurIP“: „in Betrieb“, Datum der Erstinbetriebnahme; Meldungen: „Erstinbetriebnahme abgeschlossen“ | |
+| A1.4 | Danach Verbindung mit MASTER_KEY | „Verbindung aufgebaut … SESSION_KEY AES-128/256“, Gerät und Uhrzeitabweichung sichtbar | |
+| A1.5 | ÜE neu starten | Neuanmeldung ohne INIT_KEY | |
+
+Fehlerbilder:
+- „Unbekannter Identifikator XXXXXXXXXXXX“: Der Mitschnitt zeigt den empfangenen Identifikator in Hex. Mit der Eingabe
+  in compasX vergleichen (Hex oder Dezimal? Laut Handbuch „max. 12 Stellen“, S. 16).
+- „Sync Response nicht entschlüsselbar“: Die Meldung enthält eine **Diagnose** – passt der Schlüssel in umgekehrter
+  Bytereihenfolge oder mit anderer IV-Bildung, steht das dort. Mitschnitt aufheben.
+
+### A2 SecurIP – Meldungen
+
+| # | Schritt | Erwartung | Adresse / Erw / Art laut Mitschnitt |
+|---|---|---|---|
+| A2.1 | ML1–8 je öffnen und schließen (real oder im compasX Online-Mode) | Auslösung/Rücksetzung je Linie, Quittung positiv | |
+| A2.2 | Testmeldung (kurzes Routineintervall) | „Testmeldung“, Weg-Testzeit aktualisiert | |
+| A2.3 | SVST bzw. NOK (Netz/Akku) | Gerätemeldung oder Linie | |
+| A2.4 | Deckelkontakt (Sabotagelinie) | Sabotage | |
+| A2.5 | Scharf/Unscharf über Meldelinie (Schaltschloss) | Scharf/Unscharf-Linie, Zeitfensterprüfung | |
+| A2.6 | Ethernet an der ÜE ziehen | Wegausfall nach Überwachungszeit, nach Stecken Wiederherstellung | |
+| A2.7 | AlarmReceiver beenden | ÜE: Zyklen (ca. 30 s, S. 28), dann „Teilnehmer nicht erreicht“ (STOE) | |
+
+### A3 VdS 2465-S2 (Teilnehmer „ÜZ (Ethernet-IP-…)“)
+
+| # | Schritt | Erwartung | Ergebnis |
+|---|---|---|---|
+| A3.1 | Unverschlüsselt, bedarfsgesteuert: Identnummer eintragen, Alarm auslösen | Meldung, Abbau mit FF | |
+| A3.2 | Mit Schlüsselnummer + 32 Hex-Zeichen (S. 49), stehend | Verbindung „verschlüsselt (Schlüssel n)“. Bei Prüfsummenfehler zeigt die Meldung, ob die umgekehrte Bytereihenfolge passt – **eindeutigster Test der Schlüsselreihenfolge** | |
+| A3.3 | A2.1–A2.6 wiederholen | wie SecurIP | |
+| A3.4 | Bedeutung der Varianten „-1/-2/-effeff/-NC“ ermitteln | – | |
+
+## B – comXline an einer EMA
+
+Die Belegung bestimmt hier die EMZ: Bei Anbindung über **com2BUS** werden die Anwahlfolgen in der EMZ-Parametrierung
+zugeordnet (S. 32, 67), mit Klartext (Satz 54H). Bei Parallelanbindung über S1/ST19 gilt die Belegung der ÜE (S. 61).
+
+| # | Schritt | Erwartung | Adresse / Bereich / Erw / Art |
+|---|---|---|---|
+| B1 | Parallel über S1: Einbruch, Überfall, Sabotage, Störung, Scharf/Unscharf | wie A2, keine Klartexte | |
+| B2 | com2BUS (complex/hiplex): dieselben Ereignisse | Adressen/Bereiche aus der EMZ, Klartext Melder-/Transpondername | |
+| B3 | Mehrere Bereiche scharf/unscharf | Zuordnung Bereich → Linie dokumentieren | |
+| B4 | Sammelmeldungen, Rücksetzung, Revision | Verhalten notieren | |
+| B5 | com2BUS trennen | Störungsmeldung der ÜE | |
+| B6 | Status/Blockstatus (20H/26H) nach Wiederanlauf | Linienzustände werden abgeglichen | |
+
+B jeweils mit SecurIP (vorhandener MASTER_KEY) und S2 durchführen. Abweichungen gegenüber A in der Spalte festhalten –
+daraus ergibt sich, ob die Linienkonfiguration je Anbindungsart unterschiedlich angelegt werden muss.
+
+## Rückmeldung
+
+Für die Auswertung: Mitschnittdatei(en) unter „Empfang“ herunterladen (enthalten keine Schlüssel, aber
+Meldungsinhalte), dazu Fotos/Screenshots der compasX-Masken für Identifikator und INIT_KEY.

@@ -14,7 +14,8 @@ public sealed class SecurIpModule(
     IAlarmCore core,
     IOptions<SecurIpOptions> options,
     ILoggerFactory loggerFactory,
-    TimeProvider time)
+    TimeProvider time,
+    AlarmReceiver.Core.Services.TelegramTrace? trace = null)
     : TcpReceiverModule(core, loggerFactory.CreateLogger<SecurIpModule>(), options.Value.MaxConnections)
 {
     public const string ModuleId = "vds-securip";
@@ -40,5 +41,5 @@ public sealed class SecurIpModule(
     }
 
     protected override ITcpReceiverSession CreateSession(TcpClient client, ReceiverEndpoint endpoint, Action<ITcpReceiverSession> onIdentified) =>
-        new SecurIpSession(client, endpoint, Core, options.Value, _sessionLogger, time, onIdentified);
+        new SecurIpSession(client, endpoint, Core, options.Value, _sessionLogger, time, onIdentified, trace);
 }

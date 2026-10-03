@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Threading.Channels;
 using AlarmReceiver.Core.Domain;
 using AlarmReceiver.Core.Modules;
+using AlarmReceiver.Core.Services;
 using AlarmReceiver.Modules.Vds2465.Protocol;
 using Microsoft.Extensions.Logging;
 
@@ -27,7 +28,8 @@ internal sealed class SecurIpSession(
     SecurIpOptions options,
     ILogger logger,
     TimeProvider time,
-    Action<ITcpReceiverSession> onIdentified) : ITcpReceiverSession
+    Action<ITcpReceiverSession> onIdentified,
+    TelegramTrace? trace = null) : ITcpReceiverSession
 {
     private const string ModuleId = SecurIpModule.ModuleId;
 
@@ -53,6 +55,7 @@ internal sealed class SecurIpSession(
     private bool _reportedEstablished;
     private ConnectionReportKind _closeKind = ConnectionReportKind.Closed;
     private string? _closeDetails;
+    private bool _faulted;
 
     public Guid Id { get; } = Guid.NewGuid();
     public string Remote { get; } = client.Client.RemoteEndPoint?.ToString() ?? "?";
@@ -83,6 +86,7 @@ internal sealed class SecurIpSession(
         client.NoDelay = true;
         _stream = client.GetStream();
         var reader = Task.Run(() => ReadLoopAsync(ct), CancellationToken.None);
+        TraceLine("··", $"Verbindung angenommen auf {Local} ({(Role == PathRole.Primary ? "Primärweg" : "Sekundärweg")})");
 
         try
         {
@@ -94,12 +98,14 @@ internal sealed class SecurIpSession(
         }
         catch (SessionTimeoutException ex)
         {
+            _faulted = true;
             _closeKind = ConnectionReportKind.Timeout;
             _closeDetails = ex.Message;
             logger.LogWarning("SecurIP {Remote}: {Message}", Remote, ex.Message);
         }
         catch (Exception ex) when (ex is S2FrameException or ProtocolViolationException)
         {
+            _faulted = true;
             _closeDetails = ex.Message;
             logger.LogWarning("SecurIP {Remote}: {Message}", Remote, ex.Message);
             await core.ReportProblemAsync(new ModuleProblem(ModuleId, EventKind.ProtocolError, ex.Message, Transmitter?.SiteId, Remote), CancellationToken.None);
@@ -112,10 +118,12 @@ internal sealed class SecurIpSession(
         catch (Exception ex)
         {
             _closeDetails = ex.Message;
+            _faulted = true;
             logger.LogError(ex, "SecurIP {Remote}: unerwarteter Fehler", Remote);
         }
         finally
         {
+            TraceLine(_faulted ? "!!" : "··", $"Verbindung beendet: {_closeDetails ?? "durch die ÜE"}");
             await _cts.CancelAsync();
             client.Dispose();
             try { await reader; } catch { /* Lesefehler sind bereits behandelt */ }
@@ -172,7 +180,21 @@ internal sealed class SecurIpSession(
         var iv = SecurIpCrypto.DeriveIv(baseKey, preIv);
         _key = baseKey;
         _ivReceive = iv;
-        var sync = SecurIpCodec.Decode(raw, baseKey, iv);
+        _identifier = raw.Identifier;
+        Transmitter = t; // für Fehlermeldungen und Mitschnitt; Meldungserlaubnis erst nach vollständiger Anmeldung
+        SecurIpFrame sync;
+        try
+        {
+            sync = SecurIpCodec.Decode(raw, baseKey, iv);
+        }
+        catch (S2FrameException ex)
+        {
+            var hint = DiagnoseSyncResponse(raw, baseKey, preIv);
+            TraceLine("!!", $"Sync Response nicht entschlüsselbar ({(commissioning ? "INIT_KEY" : "MASTER_KEY")}): {ex.Message} {hint}");
+            throw new S2FrameException(
+                $"Sync Response von {t.SiteName} nicht entschlüsselbar – {(commissioning ? "INIT_KEY" : "MASTER_KEY")} stimmt nicht mit der ÜE überein. {hint}".Trim());
+        }
+        TraceLine("<-", Describe(sync, raw.EncryptionType));
         if (sync.Ik != SecurIpIk.SyncResponse)
             throw new ProtocolViolationException($"Sync Response erwartet, IK {sync.Ik:X2}H empfangen.");
         if (sync.Pk != SecurIpFrame.PkVds24652)
@@ -183,8 +205,6 @@ internal sealed class SecurIpSession(
         // Die Sync Response verändert die IV-Verkettung nicht (VdS 2465-2 7, Tabelle).
         _peerTc = sync.Tc;
         _ivSend = iv;
-        _identifier = raw.Identifier;
-        Transmitter = t;
         Path = t.Path(Role);
         int sessionKeyLength = sync.Payload.Length > 0 && sync.Payload[0] == EncryptionType.Aes256 ? 32 : 16;
 
@@ -231,6 +251,8 @@ internal sealed class SecurIpSession(
         await DelayAfterSyncAsync(ct);
         await SendUnencryptedAsync(SecurIpFrame.UnknownIdentifier, SecurIpIk.SyncRequest, new byte[16], ct);
         _closeDetails = $"Unbekannter Identifikator {identifier:X12}.";
+        _faulted = true;
+        TraceLine("!!", $"Unbekannter Identifikator {identifier:X12} – mit FFFFFFFFFFFFH abgewiesen (Identifikator im Objekt prüfen)");
         await core.ReportProblemAsync(new ModuleProblem(ModuleId, EventKind.UnknownTransmitter,
             $"VdS-SecurIP: unbekannter Identifikator {identifier:X12} bzw. keine Schlüssel hinterlegt.", Remote: Remote), ct);
     }
@@ -429,6 +451,7 @@ internal sealed class SecurIpSession(
         var frame = new SecurIpFrame(EncryptionType.None, identifier, _myTc, 0, ik, payload);
         var (bytes, _) = SecurIpCodec.Encode(frame, null, null);
         _lastSent = bytes;
+        TraceLine("->", Describe(frame, EncryptionType.None));
         await _stream!.WriteAsync(bytes, ct);
     }
 
@@ -440,7 +463,8 @@ internal sealed class SecurIpSession(
         _prevIvReceive = _ivReceive;
         _ivReceive = last;
         _lastSent = bytes;
-        logger.LogTrace("SecurIP {Remote} -> IK {Ik:X2} TC={Tc:X8} {Payload}", Remote, ik, frame.Tc, Convert.ToHexString(payload));
+        logger.LogTrace("SecurIP {Remote} -> IK {Ik:X2} TC={Tc:X8}", Remote, ik, frame.Tc);
+        TraceLine("->", Describe(frame, frame.EncryptionType));
         await _stream!.WriteAsync(bytes, ct);
     }
 
@@ -484,11 +508,11 @@ internal sealed class SecurIpSession(
             if (repetition >= options.Retries)
                 throw new SessionTimeoutException($"Keine Antwort der ÜE ({repetition} Wiederholungen) – Verbindungsüberwachung ausgelöst.");
             logger.LogDebug("SecurIP {Remote}: keine Antwort, Wiederholung {Repetition}", Remote, repetition + 1);
+            TraceLine("->", $"keine Antwort nach {timeout.TotalSeconds:0} s – Wiederholung {repetition + 1} (unverändert)");
             await _stream!.WriteAsync(_lastSent, ct);
         }
     }
 
-    /// <summary>Entschlüsselt ein Telegramm, prüft Identifikator und Zähler und schreibt die IV-Verkettung fort.</summary>
     private bool TryDecodeOverlappingServiceRequest(SecurIpRaw raw)
     {
         try
@@ -501,6 +525,7 @@ internal sealed class SecurIpSession(
         }
     }
 
+    /// <summary>Entschlüsselt ein Telegramm, prüft Identifikator und Zähler und schreibt die IV-Verkettung fort.</summary>
     private SecurIpFrame? Accept(SecurIpRaw raw)
     {
         if (raw.Identifier != _identifier)
@@ -521,6 +546,7 @@ internal sealed class SecurIpSession(
         catch (S2FrameException) when (_prevIvReceive is not null && TryDecodeOverlappingServiceRequest(raw))
         {
             // Service Request der ÜE hat sich mit unserem Telegramm gekreuzt – wird verworfen, die Antwort folgt.
+            TraceLine("<-", "IK 07H Service Request (gekreuzt mit unserem Telegramm, verworfen)");
             return null;
         }
 
@@ -541,7 +567,8 @@ internal sealed class SecurIpSession(
         }
 
         _ivSend = raw.LastCipherBlock;
-        logger.LogTrace("SecurIP {Remote} <- IK {Ik:X2} TC={Tc:X8} {Payload}", Remote, frame.Ik, frame.Tc, Convert.ToHexString(frame.Payload));
+        logger.LogTrace("SecurIP {Remote} <- IK {Ik:X2} TC={Tc:X8}", Remote, frame.Ik, frame.Tc);
+        TraceLine("<-", Describe(frame, raw.EncryptionType));
         return frame;
     }
 
@@ -728,4 +755,110 @@ internal sealed class SecurIpSession(
     }
 
     private static uint RandomCounter() => (uint)RandomNumberGenerator.GetInt32(1, int.MaxValue);
+
+    // ------------------------------------------------------------------ Diagnose
+
+    private void TraceLine(string direction, string text)
+    {
+        if (trace is not { IsEnabled: true }) return;
+        var site = Transmitter?.SiteName ?? (_identifier != 0 ? $"ID {_identifier:X12}" : null);
+        trace.Write(ModuleId, Id, Remote, site, direction, text);
+    }
+
+    /// <summary>Klartextdarstellung eines Telegramms für den Mitschnitt; Schlüssel (IK 08H) werden nie ausgegeben.</summary>
+    internal static string Describe(SecurIpFrame f, byte encryptionType)
+    {
+        var enc = encryptionType switch { EncryptionType.None => "unverschl.", EncryptionType.Aes128 => "AES-128", _ => "AES-256" };
+        var head = $"IK {f.Ik:X2}H {IkName(f.Ik)} [{enc}] TC={f.Tc:X8} RC={f.Rc:X8} PK={f.Pk:X2} L={f.Payload.Length}";
+        string body;
+        if (f.Ik == SecurIpIk.KeyChange && f.Payload.Length >= 3)
+        {
+            var (bits, code, key) = SecurIpCrypto.ParseKeyChange(f.Payload);
+            body = $"Kennung {code:X2}H, {bits} Bit{(key.Length > 0 ? ", Schlüssel ***" : "")}";
+        }
+        else if (f.Ik == SecurIpIk.Data)
+        {
+            try
+            {
+                body = string.Join(" ", VdsRecords.Parse(f.Payload).Select(DescribeRecord));
+            }
+            catch (Exception ex) when (ex is S2FrameException or ArgumentException or IndexOutOfRangeException)
+            {
+                body = "Sätze nicht lesbar: " + Convert.ToHexString(f.Payload);
+            }
+        }
+        else
+        {
+            body = f.Payload.Length == 0 ? "" : Convert.ToHexString(f.Payload);
+        }
+        return body.Length == 0 ? head : $"{head} | {body}";
+    }
+
+    private static string DescribeRecord(VdsRecord r)
+    {
+        var hex = Convert.ToHexString(r.Data);
+        var text = r.Type switch
+        {
+            SecurIpRecordType.Message or SecurIpRecordType.MeasuredValue => SecurIpMessage.Parse(r.Data)?.Describe(),
+            SecurIpRecordType.Acknowledge when r.Data.Length > 0 => r.Data[0] == AckCode.Positive ? "Quittung positiv" : $"Quittung negativ {r.Data[0]:X2}H",
+            SecurIpRecordType.Status => SecurIpRecords.ParseStatus(r.Data)?.Describe(),
+            SecurIpRecordType.BlockStatus => DescribeBlockStatus(r.Data),
+            SecurIpRecordType.DateTime => SecurIpRecords.ParseDateTime(r.Data)?.ToString("dd.MM.yyyy HH:mm:ss zzz"),
+            SecurIpRecordType.Text or SecurIpRecordType.Transponder or SecurIpRecordType.Person => $"\"{SecurIpRecords.Text(r.Data)}\"",
+            SecurIpRecordType.DeviceIdentification => SecurIpRecords.ParseDeviceIdentification(r.Data),
+            SecurIpRecordType.DeviceUuid => SecurIpRecords.ParseUuid(r.Data),
+            SecurIpRecordType.TransportService => SecurIpRecords.DescribeTransport(r.Data),
+            SecurIpRecordType.EndOfConnection => "Verbindungsende",
+            _ => null,
+        };
+        return text is null ? $"[{r.Type:X2}H {hex}]" : $"[{r.Type:X2}H {hex} = {text}]";
+    }
+
+    private static string DescribeBlockStatus(byte[] data)
+    {
+        var (last, elements) = SecurIpRecords.ParseBlockStatus(data);
+        return $"{elements.Count} Elemente{(last ? ", letzter Block" : ", weitere folgen")}";
+    }
+
+    private static string IkName(byte ik) => ik switch
+    {
+        SecurIpIk.SyncRequest => "Sync Request",
+        SecurIpIk.SyncResponse => "Sync Response",
+        SecurIpIk.Poll => "Poll",
+        SecurIpIk.Data => "Daten",
+        SecurIpIk.IkUnknown => "IK unbekannt",
+        SecurIpIk.PkUnknown => "PK unbekannt",
+        SecurIpIk.ServiceRequest => "Service Request",
+        SecurIpIk.KeyChange => "Schlüsselwechsel",
+        _ => "?",
+    };
+
+    /// <summary>
+    /// Prüft bei einer nicht entschlüsselbaren Sync Response naheliegende Abweichungen (Bytereihenfolge des Schlüssels,
+    /// IV-Bildung), damit eine abweichende Implementierung der ÜE bei der Inbetriebnahme erkannt wird.
+    /// </summary>
+    internal static string DiagnoseSyncResponse(SecurIpRaw raw, byte[] key, byte[] preIv)
+    {
+        var reversed = key.Reverse().ToArray();
+        var variants = new (string Name, byte[] Key, byte[] Iv)[]
+        {
+            ("Schlüssel in umgekehrter Bytereihenfolge", reversed, SecurIpCrypto.DeriveIv(reversed, preIv)),
+            ("IV = Prä-IV (ohne AES)", key, preIv),
+            ("IV = 0", key, new byte[16]),
+            ("Schlüssel umgekehrt und IV = Prä-IV", reversed, preIv),
+        };
+        foreach (var (name, k, iv) in variants)
+        {
+            try
+            {
+                if (SecurIpCodec.Decode(raw, k, iv).Ik == SecurIpIk.SyncResponse)
+                    return $"Diagnose: Entschlüsselung gelingt mit Variante „{name}“ – bitte an die Entwicklung melden.";
+            }
+            catch (S2FrameException)
+            {
+                // nächste Variante
+            }
+        }
+        return "Diagnose: auch mit umgekehrter Bytereihenfolge und anderen IV-Varianten nicht entschlüsselbar – vermutlich anderer Schlüssel.";
+    }
 }

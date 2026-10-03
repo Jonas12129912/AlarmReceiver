@@ -16,7 +16,8 @@ public sealed class Vds2465Module(
     IAlarmCore core,
     IOptions<Vds2465Options> options,
     ILoggerFactory loggerFactory,
-    TimeProvider time)
+    TimeProvider time,
+    AlarmReceiver.Core.Services.TelegramTrace? trace = null)
     : TcpReceiverModule(core, loggerFactory.CreateLogger<Vds2465Module>(), options.Value.MaxConnections)
 {
     public const string ModuleId = "vds2465";
@@ -37,7 +38,7 @@ public sealed class Vds2465Module(
     }
 
     protected override ITcpReceiverSession CreateSession(TcpClient client, ReceiverEndpoint endpoint, Action<ITcpReceiverSession> onIdentified) =>
-        new ReceiverSession(client, endpoint, Core, options.Value, _sessionLogger, time, onIdentified);
+        new ReceiverSession(client, endpoint, Core, options.Value, _sessionLogger, time, onIdentified, trace);
 }
 
 public static class Vds2465ServiceCollectionExtensions

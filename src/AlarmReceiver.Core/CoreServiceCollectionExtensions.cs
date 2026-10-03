@@ -21,6 +21,8 @@ public static class CoreServiceCollectionExtensions
         services.AddSingleton<SiteAdminService>();
         services.AddSingleton(new EventCodeOptions { DataDirectory = dataDirectory });
         services.AddSingleton<EventCodeCatalog>();
+        services.AddSingleton(new TelegramTraceOptions { Directory = Path.Combine(dataDirectory, "traces") });
+        services.AddSingleton<TelegramTrace>();
 
         services.AddSingleton<AlarmProcessor>();
         services.AddSingleton<IAlarmCore>(sp => sp.GetRequiredService<AlarmProcessor>());

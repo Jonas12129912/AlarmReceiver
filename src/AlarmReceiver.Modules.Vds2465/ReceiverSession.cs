@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Threading.Channels;
 using AlarmReceiver.Core.Domain;
 using AlarmReceiver.Core.Modules;
+using AlarmReceiver.Core.Services;
 using AlarmReceiver.Modules.Vds2465.Protocol;
 using Microsoft.Extensions.Logging;
 
@@ -29,7 +30,8 @@ internal sealed class ReceiverSession(
     Vds2465Options options,
     ILogger logger,
     TimeProvider time,
-    Action<ITcpReceiverSession> onIdentified) : ITcpReceiverSession
+    Action<ITcpReceiverSession> onIdentified,
+    TelegramTrace? trace = null) : ITcpReceiverSession
 {
     private const string ModuleId = Vds2465Module.ModuleId;
     private const ushort UnknownKeyNumber = 0xFFFF;
@@ -44,6 +46,7 @@ internal sealed class ReceiverSession(
     private bool _unknownReported;
     private ConnectionReportKind _closeKind = ConnectionReportKind.Closed;
     private string? _closeDetails;
+    private bool _faulted;
     private byte[]? _key;
 
     public Guid Id { get; } = Guid.NewGuid();
@@ -75,6 +78,7 @@ internal sealed class ReceiverSession(
         client.NoDelay = true;
         _stream = client.GetStream();
         var reader = Task.Run(() => ReadLoopAsync(ct), CancellationToken.None);
+        TraceLine("··", $"Verbindung angenommen auf {Local} ({(Role == PathRole.Primary ? "Primärweg" : "Sekundärweg")})");
 
         try
         {
@@ -86,12 +90,14 @@ internal sealed class ReceiverSession(
         }
         catch (SessionTimeoutException ex)
         {
+            _faulted = true;
             _closeKind = ConnectionReportKind.Timeout;
             _closeDetails = ex.Message;
             logger.LogWarning("VdS {Remote}: {Message}", Remote, ex.Message);
         }
         catch (UnknownKeyException ex)
         {
+            _faulted = true;
             _closeDetails = ex.Message;
             logger.LogWarning("VdS {Remote}: {Message}", Remote, ex.Message);
             await SendUnknownKeyResponseAsync();
@@ -99,6 +105,7 @@ internal sealed class ReceiverSession(
         }
         catch (Exception ex) when (ex is S2FrameException or ProtocolViolationException)
         {
+            _faulted = true;
             _closeDetails = ex.Message;
             logger.LogWarning("VdS {Remote}: {Message}", Remote, ex.Message);
             await core.ReportProblemAsync(new ModuleProblem(ModuleId, EventKind.ProtocolError, ex.Message, Transmitter?.SiteId, Remote), CancellationToken.None);
@@ -111,10 +118,12 @@ internal sealed class ReceiverSession(
         catch (Exception ex)
         {
             _closeDetails = ex.Message;
+            _faulted = true;
             logger.LogError(ex, "VdS {Remote}: unerwarteter Fehler", Remote);
         }
         finally
         {
+            TraceLine(_faulted ? "!!" : "··", $"Verbindung beendet: {_closeDetails ?? "durch die ÜE"}");
             await _cts.CancelAsync();
             client.Dispose();
             try { await reader; } catch { /* Lesefehler sind bereits behandelt */ }
@@ -138,9 +147,21 @@ internal sealed class ReceiverSession(
                 var raw = await S2Codec.ReadRawAsync(_stream!, ct);
                 if (raw is null) break;
                 var (keyNumber, block) = raw.Value;
-                var frame = S2Codec.Decode(keyNumber, block, ResolveKey(keyNumber));
                 LastTrafficUtc = time.GetUtcNow().UtcDateTime;
-                logger.LogTrace("VdS {Remote} <- {Ik} TC={Tc:X8} RC={Rc:X8} {Payload}", Remote, frame.Ik, frame.Tc, frame.Rc, Convert.ToHexString(frame.Payload));
+                var key = ResolveKey(keyNumber);
+                S2Frame frame;
+                try
+                {
+                    frame = S2Codec.Decode(keyNumber, block, key);
+                }
+                catch (S2FrameException ex) when (key is not null)
+                {
+                    var hint = DiagnoseKey(keyNumber, block, key);
+                    TraceLine("!!", $"Schlüssel {keyNumber}: {ex.Message} {hint} Block {Convert.ToHexString(block)}");
+                    throw new S2FrameException($"{ex.Message} {hint}".Trim());
+                }
+                logger.LogTrace("VdS {Remote} <- {Ik} TC={Tc:X8} RC={Rc:X8}", Remote, frame.Ik, frame.Tc, frame.Rc);
+                TraceLine("<-", Describe(frame));
                 await _incoming.Writer.WriteAsync(frame, ct);
             }
             _incoming.Writer.TryComplete(new IOException("Verbindung von der Gegenstelle beendet."));
@@ -299,7 +320,8 @@ internal sealed class ReceiverSession(
     {
         _myTc = frame.Tc;
         _lastSent = S2Codec.Encode(frame, frame.KeyNumber == 0 ? null : _key, options.EncryptedBlockLength);
-        logger.LogTrace("VdS {Remote} -> {Ik} TC={Tc:X8} RC={Rc:X8} {Payload}", Remote, frame.Ik, frame.Tc, frame.Rc, Convert.ToHexString(frame.Payload));
+        logger.LogTrace("VdS {Remote} -> {Ik} TC={Tc:X8} RC={Rc:X8}", Remote, frame.Ik, frame.Tc, frame.Rc);
+        TraceLine("->", Describe(frame));
         await _stream!.WriteAsync(_lastSent, ct);
     }
 
@@ -309,6 +331,7 @@ internal sealed class ReceiverSession(
         try
         {
             var frame = new S2Frame(UnknownKeyNumber, unchecked(_myTc + 1), 0, Ik.Poll, []);
+            TraceLine("->", "unbekannte Schlüsselnummer – " + Describe(frame) + " (unverschlüsselt, K = FFFF)");
             await _stream!.WriteAsync(S2Codec.EncodeUnencryptedWithKeyNumber(frame));
         }
         catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException)
@@ -350,6 +373,7 @@ internal sealed class ReceiverSession(
 
             repetitions++;
             logger.LogDebug("VdS {Remote}: keine Antwort innerhalb t2, Wiederholung {Repetition}", Remote, repetitions);
+            TraceLine("->", $"keine Antwort innerhalb t2 = {t2.TotalSeconds:0} s – Wiederholung {repetitions} (unverändert)");
             await _stream!.WriteAsync(_lastSent, ct);
             deadline = time.GetUtcNow() + t2;
         }
@@ -566,6 +590,58 @@ internal sealed class ReceiverSession(
         await core.ReportConnectionAsync(new ConnectionReport(ModuleId, Id, t.SiteId, Role, Path.Mode,
             ConnectionReportKind.Established, Remote, LastTrafficUtc,
             KeyNumber != 0 ? $"verschlüsselt (Schlüssel {KeyNumber})" : "unverschlüsselt"), ct);
+    }
+
+    // ------------------------------------------------------------------ Diagnose
+
+    private void TraceLine(string direction, string text)
+    {
+        if (trace is not { IsEnabled: true }) return;
+        var site = Transmitter?.SiteName ?? (KeyNumber != 0 ? $"Schlüssel {KeyNumber}" : null);
+        trace.Write(ModuleId, Id, Remote, site, direction, text);
+    }
+
+    internal static string Describe(S2Frame f)
+    {
+        var head = $"{f.Ik} [{(f.KeyNumber == 0 ? "unverschl." : $"Schlüssel {f.KeyNumber}")}] TC={f.Tc:X8} RC={f.Rc:X8} PK={f.Pk:X2} L={f.Payload.Length}";
+        if (f.Payload.Length == 0) return head;
+        try
+        {
+            var records = VdsRecords.Parse(f.Payload).Select(r =>
+            {
+                var text = r.Type switch
+                {
+                    RecordType.Message or RecordType.Acknowledge or RecordType.MessageNoAck or RecordType.Status => VdsMessage.Parse(r)?.Describe(),
+                    RecordType.DateTime => VdsRecords.DecodeDateTime(r.Data)?.ToString("dd.MM.yyyy HH:mm:ss"),
+                    RecordType.Text => $"\"{VdsRecords.DecodeText(r.Data)}\"",
+                    RecordType.IdentNumber => "Identnummer " + VdsRecords.DecodeIdent(r.Data),
+                    RecordType.TestMessage => "Testmeldung",
+                    RecordType.TestAcknowledge => "Quittung Testmeldung",
+                    RecordType.EndOfConnection => "Verbindungsende",
+                    _ => null,
+                };
+                return text is null ? $"[{r.Type:X2}H {Convert.ToHexString(r.Data)}]" : $"[{r.Type:X2}H {Convert.ToHexString(r.Data)} = {text}]";
+            });
+            return $"{head} | {string.Join(" ", records)}";
+        }
+        catch (Exception ex) when (ex is S2FrameException or ArgumentException or IndexOutOfRangeException)
+        {
+            return $"{head} | Sätze nicht lesbar: {Convert.ToHexString(f.Payload)}";
+        }
+    }
+
+    /// <summary>Prüft bei Prüfsummenfehlern, ob der Schlüssel in umgekehrter Bytereihenfolge passt.</summary>
+    internal static string DiagnoseKey(ushort keyNumber, byte[] block, byte[] key)
+    {
+        try
+        {
+            S2Codec.Decode(keyNumber, block, key.Reverse().ToArray());
+            return "Diagnose: Entschlüsselung gelingt mit dem Schlüssel in umgekehrter Bytereihenfolge – bitte an die Entwicklung melden.";
+        }
+        catch (S2FrameException)
+        {
+            return "Diagnose: auch mit umgekehrter Bytereihenfolge nicht entschlüsselbar – vermutlich anderer Schlüssel.";
+        }
     }
 }
 
