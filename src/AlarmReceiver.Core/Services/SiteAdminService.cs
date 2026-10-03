@@ -135,6 +135,8 @@ public sealed class SiteAdminService(
         {
             return (null, "Der INIT_KEY muss aus 64 Hex-Zeichen und 4 Hex-Zeichen Prüfsumme bestehen; die Prüfsumme stimmt nicht.");
         }
+        if (key.All(b => b == 0xFF) || key.All(b => b == 0x00))
+            return (null, "Dieser INIT_KEY ist ungültig (FF…FF bedeutet in compasX „gelöscht“).");
 
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var site = await db.Sites.FirstOrDefaultAsync(s => s.Id == siteId, ct) ?? throw new InvalidOperationException("Objekt nicht gefunden.");
@@ -153,6 +155,25 @@ public sealed class SiteAdminService(
         return (FormatInitKey(key), null);
     }
 
+    /// <summary>
+    /// Prüfsumme (RFC 1071, 4 Hex-Zeichen) des hinterlegten INIT_KEY – zum Abgleich mit der Anzeige an der ÜE bzw. in
+    /// der Parametriersoftware, ohne den Schlüssel erneut anzuzeigen. Null, wenn kein INIT_KEY hinterlegt ist.
+    /// </summary>
+    public async Task<string?> GetSecurIpInitKeyChecksumAsync(int siteId, CancellationToken ct = default)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var value = await db.Sites.Where(s => s.Id == siteId).Select(s => s.ProtectedInitKey).FirstOrDefaultAsync(ct);
+        if (string.IsNullOrEmpty(value)) return null;
+        try
+        {
+            return InternetChecksum(Convert.FromHexString(protector.Unprotect(value))).ToString("X4");
+        }
+        catch (Exception ex) when (ex is FormatException or System.Security.Cryptography.CryptographicException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>INIT_KEY-Darstellung: Schlüssel als Hex, gefolgt von der RFC 1071-Prüfsumme (VdS 2465-2 9.3).</summary>
     public static string FormatInitKey(byte[] key) => Convert.ToHexString(key) + InternetChecksum(key).ToString("X4");
 
@@ -167,7 +188,7 @@ public sealed class SiteAdminService(
         return true;
     }
 
-    private static ushort InternetChecksum(ReadOnlySpan<byte> data)
+    public static ushort InternetChecksum(ReadOnlySpan<byte> data)
     {
         uint sum = 0;
         for (int i = 0; i < data.Length; i += 2)

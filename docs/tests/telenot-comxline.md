@@ -16,6 +16,24 @@ Beschreibung DE-6100092 (03). Die Parametrierung erfolgt mit **compasX**; das Ha
 - [ ] Hinweis Handbuch: SecurIP-Teilnehmer nur **stehend** (S. 21 f.), S2-Teilnehmer („ÜZ …“) stehend oder
       bedarfsgesteuert.
 
+### Einstellungen in compasX (laut compasX-Hilfe)
+
+- SecurIP: Teilnehmer „VdS SecurIP (Ethernet-IP)“, **PK03H** („gemäß VdS“). PK04H (BSI, Schlüssel aus der ÜE mit
+  Modul CXK-1) unterstützt AlarmReceiver nicht.
+- Ident.-Nr. wird **hexadezimal** eingegeben und auf 12 Stellen mit Nullen aufgefüllt – im Objekt denselben Wert
+  eintragen (Reiter „SecurIP“ → Identifikator ändern). Erst- und Zweitweg nutzen dieselbe Ident.-Nr.
+- INIT_KEY: in AlarmReceiver erzeugen, die 64 Hex-Zeichen als „AES-Schlüssel“ eintragen, **Prüfsumme in compasX mit
+  der Anzeige in AlarmReceiver vergleichen** (Feld „Schlüssel prüfen“ zeigt die Prüfsumme eines eingegebenen
+  Schlüssels). Weichen die Prüfsummen bei korrekt eingegebenem Schlüssel ab, beide Werte notieren – dann rechnet
+  compasX mit einem anderen Verfahren.
+- „Erstinbetriebnahme: Schlüssel verwenden = Ja“, Parametrierung senden.
+- Port: frei wählbar, AlarmReceiver-Standard 4200 (Primärweg) / 4201 (Sekundärweg).
+- Ab FW 31.xx sendet die ÜE feste 272-Byte-Blöcke – wird vom Empfänger verarbeitet.
+- S2: Variante **„ÜZ (Ethernet-IP-1)“** verwenden. Bei „-2“ steht in der Adresserweiterung 02H (Befehl); AlarmReceiver
+  wertet das nach Norm als Schaltausgang und speichert Gerätemeldungen statt Linienmeldungen.
+- Testmeldung: „Übertragung als Testmeldung (Satztyp 0x40)“. Als 02H-Meldung mit eigener Adresse käme sie als
+  normale Linienmeldung an und zählt nicht als Testmeldung.
+
 ## A – comXline allein (eigene Meldelinien)
 
 ### A1 SecurIP – Erstinbetriebnahme (klärt die offenen Punkte)

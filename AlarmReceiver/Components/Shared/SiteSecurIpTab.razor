@@ -12,6 +12,10 @@
         <tbody>
             <tr><th>Identifikator</th><td class="mono">@(Site.SecurIpIdentifier is { } id ? id.ToString("X12") : "–")</td></tr>
             <tr><th>Schlüsselstatus</th><td>@KeyState</td></tr>
+            @if (_initChecksum is not null)
+            {
+                <tr><th>Prüfsumme INIT_KEY</th><td class="mono">@_initChecksum <span class="muted">(RFC 1071 über die 32 Schlüsselbytes – zum Abgleich mit der Anzeige nach der Eingabe an der ÜE)</span></td></tr>
+            }
             <tr><th>Erstinbetriebnahme</th><td>@Format.LocalTime(Site.SecurIpCommissionedUtc)</td></tr>
             <tr><th>Gerät</th><td>@(Site.DeviceInfo ?? "–")</td></tr>
             <tr><th>Uhrzeitabweichung der ÜE</th><td>@(Site.ClockOffsetSeconds is { } o ? $"{o:+0;-0;0} s" : "–")</td></tr>
@@ -46,13 +50,24 @@
                 <button class="btn danger" @onclick="() => _confirm = true">Neue Erstinbetriebnahme …</button>
             }
         </div>
+
+        <h4>Schlüssel prüfen</h4>
+        <div class="actions">
+            <input @bind="_checkInput" @bind:event="oninput" maxlength="90" placeholder="Schlüssel wie an der ÜE eingegeben (64 Hex-Zeichen)" class="mono key" autocomplete="off" />
+            @if (CheckResult is { } r)
+            {
+                <span class="mono">@r</span>
+            }
+        </div>
     }
 
     @if (_shownKey is not null)
     {
         <div class="alert ok">
             INIT_KEY für die ÜE (wird nur jetzt angezeigt):<br />
-            <span class="mono">@Grouped(_shownKey)</span>
+            <span class="mono">@Grouped(_shownKey[..64])</span><br />
+            Prüfsumme: <strong class="mono">@_shownKey[64..]</strong>
+            <span class="muted">– nach der Eingabe an der ÜE vergleichen; bei Abweichung wurde der Schlüssel falsch eingegeben.</span>
         </div>
     }
     @if (_error is not null) { <div class="alert error">@_error</div> }
@@ -72,9 +87,12 @@
         : Site.ProtectedInitKey is not null ? "wartet auf Erstinbetriebnahme (INIT_KEY hinterlegt)"
         : "kein Schlüssel – INIT_KEY erzeugen";
 
-    protected override void OnParametersSet()
+    private string? _initChecksum;
+
+    protected override async Task OnParametersSetAsync()
     {
         _identifier = Site.SecurIpIdentifier?.ToString("X12");
+        _initChecksum = Site.ProtectedInitKey is null ? null : await Admin.GetSecurIpInitKeyChecksumAsync(Site.Id);
     }
 
     private async Task SaveIdentifierAsync()
@@ -100,6 +118,23 @@
             _confirm = false;
             _saved = true;
             await OnSaved.InvokeAsync();
+        }
+    }
+
+    private string? _checkInput;
+
+    /// <summary>Prüfsumme eines eingegebenen Schlüssels – Abgleich ohne Speicherung (Eingabe wird nicht übernommen).</summary>
+    private string? CheckResult
+    {
+        get
+        {
+            var hex = new string((_checkInput ?? "").Where(Uri.IsHexDigit).ToArray());
+            if (hex.Length == 0) return null;
+            if (hex.Length is not (64 or 68)) return $"{hex.Length} von 64 Hex-Zeichen";
+            var sum = SiteAdminService.InternetChecksum(Convert.FromHexString(hex[..64])).ToString("X4");
+            var match = _initChecksum is null ? "" : sum == _initChecksum ? " – stimmt mit dem hinterlegten INIT_KEY überein" : " – weicht vom hinterlegten INIT_KEY ab";
+            var given = hex.Length == 68 ? (hex[64..].ToUpperInvariant() == sum ? ", angegebene Prüfsumme korrekt" : $", angegebene Prüfsumme {hex[64..].ToUpperInvariant()} falsch") : "";
+            return $"Prüfsumme {sum}{given}{match}";
         }
     }
 
