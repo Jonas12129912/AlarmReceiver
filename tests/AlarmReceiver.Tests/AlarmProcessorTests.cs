@@ -102,6 +102,30 @@ public sealed class AlarmProcessorTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Status_sync_only_records_changes()
+    {
+        await SubmitAsync(new LineSignal(1, true, null, null, "Blockstatus", StatusOnly: true));
+        await SubmitAsync(new LineSignal(1, true, null, null, "Blockstatus", StatusOnly: true));
+        await SubmitAsync(new LineSignal(77, true, null, null, "Blockstatus", StatusOnly: true));
+        await SubmitAsync(new LineSignal(0, false, null, null, "Netzfehler", IsDeviceMessage: true, StatusOnly: true));
+
+        await using var db = _factory.CreateDbContext();
+        Assert.Single(await db.Events.Where(e => e.Kind == EventKind.LineActivated).ToListAsync());
+        Assert.Empty(await db.Events.Where(e => e.Kind == EventKind.UnknownLine || e.Kind == EventKind.DeviceMessage).ToListAsync());
+    }
+
+    [Fact]
+    public async Task Device_fault_creates_critical_event_and_notifies_system_contacts()
+    {
+        await SubmitAsync(new LineSignal(3, true, null, null, "Netzfehler: Störung Netz", IsDeviceMessage: true));
+
+        await using var db = _factory.CreateDbContext();
+        var ev = await db.Events.SingleAsync(e => e.Kind == EventKind.DeviceMessage);
+        Assert.True(ev.IsCritical);
+        Assert.Equal(1, await db.Outbox.CountAsync());
+    }
+
+    [Fact]
     public async Task Unconfigured_line_is_recorded_as_unknown()
     {
         await SubmitAsync(new LineSignal(99, true, null, null, "Einbruch"));

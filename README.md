@@ -42,10 +42,35 @@ Umgesetzt nach VdS 2465:1999-03, Ergänzungen S1:2001-05 und S2:2006-06 (Abschni
   Störungen (Adresserweiterung 10H), Schaltausgänge und Meldungen der gesamten Zentrale (Adresse 0) werden als
   Gerätemeldung gespeichert, nicht als Linie. Meldungsart Bit 7 = Rücksetzung; 61/E1 bzw. 62/E2 = scharf/unscharf.
 
-**Offen:** Die Timerwerte t1, t2, t3 und n1 legt VdS 2471 Anhang A13 fest; die Richtlinie lag nicht vor. Die Werte
-sind einstellbar (Poll-Intervall/Überwachungszeit je Weg, t2/n1 in `appsettings.json` unter `Modules:Vds2465`) und
-vor dem Produktivbetrieb gegen VdS 2471 und die eingesetzten ÜE-Typen zu prüfen. Die Schlüsselvergabe über Satztyp 63H
-(sicherer Zweitweg) ist nicht umgesetzt; Schlüssel werden manuell eingetragen (S2 10.1, optionales Verfahren).
+**Zeiten und Überwachung** (VdS 2471 A.13.7, VdS 2311:2025-06 Tab. 6-16/6-17, DIN EN 50136-1):
+
+| Wert | Vorgabe | Umsetzung |
+|---|---|---|
+| Abfragezyklus t1 | ≤ 8 s | Poll-Intervall je Weg, max. 8 s, Standard 8 s |
+| Antwortüberwachung t2 | < t1 | `ResponseTimeoutSeconds`, automatisch < t1 |
+| Funktionsüberwachung t3 | 20 s | Überwachungszeit je Weg, Standard 20 s (max. 180 s = SP4) |
+| Wiederholungen n1 | 3 | `Retries` |
+| Routinemeldung stehend / bedarfsgesteuert | 25 h / 5 h | Testintervall je Weg |
+| DP4 Zweitweg bei Ausfall des Erstwegs | 90 s | „Überwachung bei Ausfall des Primärwegs“ |
+| Verfügbarkeit | ≥ 97 % | Auswertung 7/30 Tage je Weg im Objektstatus |
+
+Jede quittierte Meldung gilt als Lebenszeichen (VdS 2471 4.3). Abweichungen von den Vorgaben werden in der
+Wege-Konfiguration als Hinweis angezeigt, aber nicht gesperrt.
+
+Geräteverhalten (Herstellerunterlagen TAS, Honeywell, Telenot): Die AE gibt das Abfrageintervall vor; eigene Anfragen der
+ÜE zwischen zwei Abfragezyklen werden sofort beantwortet; bedarfsgesteuerte Verbindungen gibt die AE nach der
+Übertragung mit Satztyp FF frei. Blockstatus (24H/26H) und Status (20H) gleichen Linienzustände ab und erzeugen nur bei
+Änderungen ein Ereignis. Die Belegung der Meldungssätze (Adresse, Meldungsart) ist herstellerseitig parametrierbar und
+je Gerät mit Testmeldungen zu prüfen.
+
+Schlüssel werden ausschließlich manuell vergeben (Schlüsselnummer + AES-Schlüssel je Weg); die Schlüsselvergabe über
+Satztyp 63H setzt einen sicheren Zweitweg voraus, der nicht mehr verfügbar ist.
+
+## Einsatzzweck
+
+AlarmReceiver dient als **Zweitinformationsquelle**. Die primäre Aufschaltung erfolgt weiterhin auf eine nach
+DIN EN 50518 zertifizierte, VdS-anerkannte Alarmempfangsstelle. Für Neuanlagen nach VdS 2311:2025-06 ist dort
+VdS-SecurIP (VdS 2465 Teile 2–5) vorgeschrieben.
 ## Rollen
 
 - **Administrator**: gesamte Konfiguration (Objekte, Wege, Linien, Benachrichtigung, Zeitpläne, Ports, E-Mail, Benutzer)

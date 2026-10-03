@@ -45,11 +45,11 @@ public sealed class Vds2465ModuleTests : IAsyncLifetime
         return port;
     }
 
-    private void AddTransmitter(string ident, ConnectionMode primary, bool encrypted, ConnectionMode? secondary = null)
+    private void AddTransmitter(string ident, ConnectionMode primary, bool encrypted, ConnectionMode? secondary = null, int pollSeconds = 1)
     {
         var paths = new List<PathConfig>
         {
-            new(PathRole.Primary, primary, true, encrypted, encrypted ? 100 : null, encrypted ? Key : null, 1, 3),
+            new(PathRole.Primary, primary, true, encrypted, encrypted ? 100 : null, encrypted ? Key : null, pollSeconds, Math.Max(3, pollSeconds * 3)),
         };
         if (secondary is { } s) paths.Add(new PathConfig(PathRole.Secondary, s, true, false, null, null, 1, 3));
         _core.Transmitters.Add(new TransmitterConfig(1, "Testobjekt", ident, true, paths));
@@ -198,7 +198,7 @@ public sealed class Vds2465ModuleTests : IAsyncLifetime
     [Fact]
     public async Task Unknown_record_type_and_request_for_supported_types_are_answered()
     {
-        AddTransmitter("123456", ConnectionMode.OnDemand, encrypted: false);
+        AddTransmitter("123456", ConnectionMode.Standing, encrypted: false);
         await using var ate = new TransmitterSimulator("123456");
         await ate.ConnectAsync("127.0.0.1", _primaryPort);
 
@@ -210,6 +210,55 @@ public sealed class Vds2465ModuleTests : IAsyncLifetime
         var types = Assert.Single(supported, r => r.Type == RecordType.SupportedTypes);
         Assert.Contains(RecordType.Message, types.Data);
         Assert.Contains(RecordType.IdentNumber, types.Data);
+    }
+
+    [Fact]
+    public async Task On_demand_connection_is_released_by_receiver_with_FF()
+    {
+        AddTransmitter("123456", ConnectionMode.OnDemand, encrypted: false);
+        await using var ate = new TransmitterSimulator("123456");
+        await ate.ConnectAsync("127.0.0.1", _primaryPort);
+
+        await ate.SendTestMessageAsync().WaitAsync(TimeSpan.FromSeconds(5));
+
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (!ate.Closed && DateTime.UtcNow < deadline) await Task.Delay(50);
+        Assert.True(ate.Closed, "Die AE muss die bedarfsgesteuerte Verbindung mit Satztyp FF freigeben.");
+    }
+
+    [Fact]
+    public async Task Spontaneous_request_of_transmitter_is_answered_before_next_poll()
+    {
+        AddTransmitter("4711", ConnectionMode.Standing, encrypted: true, pollSeconds: 8);
+        await using var ate = new TransmitterSimulator("4711", 100, Key);
+        await ate.ConnectAsync("127.0.0.1", _primaryPort);
+        await Task.Delay(500); // erstes Polling ist beantwortet, AE wartet t1 = 8 s
+
+        var alarm = new VdsMessage(RecordType.Message, 1, 1, 9, 0, 0x01, 0x22).ToRecord(RecordType.Message);
+        var started = DateTime.UtcNow;
+        var response = await ate.SendSpontaneousAsync([alarm]).WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Contains(response, r => r.Type == RecordType.Acknowledge && r.Data[1] == 9);
+        Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(3));
+    }
+
+    [Fact]
+    public async Task Block_status_is_reported_as_state_sync()
+    {
+        AddTransmitter("123456", ConnectionMode.OnDemand, encrypted: false);
+        await using var ate = new TransmitterSimulator("123456");
+        await ate.ConnectAsync("127.0.0.1", _primaryPort);
+
+        // Blockstatus ab Adresse 8: Bit 0 = 0 → Linie 8 ausgelöst, übrige Ruhe
+        var block = new VdsRecord(BlockStatus.Block, [0x00, 0x08, 0x00, 0x01, 0xFE]);
+        await ate.SendRecordsAsync([block, new VdsRecord(RecordType.TestMessage, [])], endConnection: true)
+            .WaitAsync(TimeSpan.FromSeconds(5));
+
+        var signals = Assert.Single(_core.Messages).Signals;
+        Assert.Equal(8, signals.Count);
+        Assert.All(signals, s => Assert.True(s.StatusOnly));
+        Assert.True(signals.Single(s => s.LineNumber == 8).Active);
+        Assert.False(signals.Single(s => s.LineNumber == 15).Active);
     }
 
     private sealed class FakeCore : IAlarmCore

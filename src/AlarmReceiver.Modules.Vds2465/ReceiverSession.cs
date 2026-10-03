@@ -216,48 +216,75 @@ internal sealed class ReceiverSession(
             await OnIdentifiedAsync(ct);
 
         // 2. Request/Response bzw. Datenaustausch (S2 9.6, 9.7)
-        var lastData = time.GetUtcNow();
+        var connectedAt = time.GetUtcNow();
+        bool dataExchanged = false;
+        bool releaseSent = false;
         var next = NewFrame(Ik.Poll, []);
         while (true)
         {
             await SendAsync(next, ct);
             var frame = await ReceiveResponseAsync(ct);
-            var result = await HandleAsync(frame, ct);
-            if (result.HadData) lastData = time.GetUtcNow();
+            bool spontaneousFrame = false;
 
-            if (result.EndRequested)
+            while (true)
             {
-                // Satztyp FF: Verbindung wird nicht mehr benötigt – bestätigen, der ÜE den Abbau überlassen.
-                result.Replies.Add(new VdsRecord(RecordType.EndOfConnection, []));
-                await SendAsync(NewFrame(Ik.Data, VdsRecords.Build(result.Replies)), ct);
-                _closeDetails = "Verbindung von der ÜE nicht mehr benötigt (Satztyp FF).";
-                await ReceiveAsync(TimeSpan.FromSeconds(options.ResponseTimeoutSeconds), ct);
-                return;
-            }
+                var result = await HandleAsync(frame, ct);
+                dataExchanged |= result.HadData;
 
-            if (result.ReplyIk is { } replyIk)
-            {
-                next = NewFrame(replyIk, []);
-                continue;
-            }
-            if (result.Replies.Count > 0)
-            {
-                // Quittung unmittelbar als nächstes Telegramm (Fenstergröße 1)
-                next = NewFrame(Ik.Data, VdsRecords.Build(result.Replies));
-                continue;
-            }
+                if (result.EndRequested)
+                {
+                    if (releaseSent)
+                    {
+                        // ÜE bestätigt unsere Trennfreigabe – Abbau erfolgt durch die ÜE.
+                        _closeDetails = "Bedarfsgesteuerte Verbindung beendet (Satztyp FF bestätigt).";
+                        await ReceiveAsync(TimeSpan.FromSeconds(options.ResponseTimeoutSeconds), ct);
+                        return;
+                    }
 
-            next = NewFrame(Ik.Poll, []);
-            if (result.HadData) continue;
+                    // ÜE benötigt die Verbindung nicht mehr – mit FF bestätigen, Abbau durch die ÜE (VdS 2465 8.2.32).
+                    result.Replies.Add(new VdsRecord(RecordType.EndOfConnection, []));
+                    await SendAsync(NewFrame(Ik.Data, VdsRecords.Build(result.Replies)), ct);
+                    _closeDetails = "Verbindung von der ÜE nicht mehr benötigt (Satztyp FF).";
+                    await ReceiveAsync(TimeSpan.FromSeconds(options.ResponseTimeoutSeconds), ct);
+                    return;
+                }
 
-            if (Mode == ConnectionMode.OnDemand &&
-                time.GetUtcNow() - lastData > TimeSpan.FromSeconds(options.OnDemandIdleTimeoutSeconds))
-            {
-                _closeDetails = "Bedarfsgesteuerte Verbindung ohne weitere Daten beendet.";
-                return;
+                if (result.ReplyIk is { } replyIk)
+                {
+                    next = NewFrame(replyIk, []);
+                    break;
+                }
+                if (result.Replies.Count > 0)
+                {
+                    // Quittung unmittelbar als nächstes Telegramm (Fenstergröße 1)
+                    next = NewFrame(Ik.Data, VdsRecords.Build(result.Replies));
+                    break;
+                }
+
+                next = NewFrame(Ik.Poll, []);
+                if (result.HadData || spontaneousFrame) break;
+
+                if (Mode == ConnectionMode.OnDemand && !releaseSent &&
+                    (dataExchanged || time.GetUtcNow() - connectedAt > TimeSpan.FromSeconds(options.OnDemandIdleTimeoutSeconds)))
+                {
+                    // Bedarfsgesteuert: keine weiteren Daten – Trennfreigabe mit Satztyp FF (TAS/Honeywell erwarten dies).
+                    next = NewFrame(Ik.Data, VdsRecords.Build([new VdsRecord(RecordType.EndOfConnection, [])]));
+                    releaseSent = true;
+                    break;
+                }
+                if (releaseSent)
+                {
+                    _closeDetails = "Bedarfsgesteuerte Verbindung beendet (Trennfreigabe nicht bestätigt).";
+                    return;
+                }
+
+                // Ruhephase bis zum nächsten Abfragezyklus t1. Hat die ÜE eine Meldung, darf sie vorzeitig
+                // selbst eine Anfrage senden (z. B. TAS „Abfrage TO“) – diese wird sofort beantwortet.
+                var spontaneous = await ReceiveAsync(IdleDelay, ct);
+                if (spontaneous is null || !IsExpected(spontaneous)) break;
+                frame = spontaneous;
+                spontaneousFrame = true;
             }
-
-            await Task.Delay(IdleDelay, time, ct);
         }
     }
 
@@ -296,7 +323,10 @@ internal sealed class ReceiverSession(
     /// </summary>
     private async Task<S2Frame> ReceiveResponseAsync(CancellationToken ct)
     {
-        var t2 = TimeSpan.FromSeconds(options.ResponseTimeoutSeconds);
+        // VdS 2471 A.13.7: t2 < t1
+        var t2 = TimeSpan.FromSeconds(Mode == ConnectionMode.Standing
+            ? Math.Max(1, Math.Min(options.ResponseTimeoutSeconds, (int)IdleDelay.TotalSeconds - 1))
+            : options.ResponseTimeoutSeconds);
         var t3 = Mode == ConnectionMode.Standing && Path is not null
             ? TimeSpan.FromSeconds(Path.StandingTimeoutSeconds)
             : TimeSpan.MaxValue;
@@ -393,6 +423,7 @@ internal sealed class ReceiverSession(
         DateTime? stamp = null;
         bool test = false;
         var messages = new List<VdsMessage>();
+        var blockStates = new List<(int Line, bool Active)>();
 
         foreach (var r in records)
         {
@@ -405,6 +436,9 @@ internal sealed class ReceiverSession(
                 case RecordType.EndOfConnection: result.EndRequested = true; break;
                 case RecordType.Message or RecordType.MessageNoAck or RecordType.Status:
                     if (VdsMessage.Parse(r) is { } m) messages.Add(m);
+                    break;
+                case BlockStatus.Block or BlockStatus.BlockAll:
+                    blockStates.AddRange(BlockStatus.Inputs(r));
                     break;
                 case RecordType.Request:
                     result.Replies.Add(AnswerRequest(r));
@@ -422,7 +456,7 @@ internal sealed class ReceiverSession(
         if (ident is not null)
             await IdentifyAsync(ident, ct);
 
-        if (messages.Count == 0 && !test)
+        if (messages.Count == 0 && blockStates.Count == 0 && !test)
         {
             result.HadData = result.Replies.Count > 0;
             return;
@@ -449,7 +483,9 @@ internal sealed class ReceiverSession(
             m.IsArmStateCode ? m.Active : null,
             text,
             m.Describe(),
-            m.IsDeviceMessage)).ToList();
+            m.IsDeviceMessage,
+            StatusOnly: m.Type == RecordType.Status)).ToList();
+        signals.AddRange(blockStates.Select(b => new LineSignal(b.Line, b.Active, null, null, "Blockstatus", StatusOnly: true)));
 
         DateTimeOffset? txTime = stamp is { } s ? new DateTimeOffset(s, TimeZoneInfo.Local.GetUtcOffset(s)) : null;
 

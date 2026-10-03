@@ -201,6 +201,52 @@ public static class VdsRecords
     public static VdsRecord EncodeText(string text) => new(RecordType.Text, Latin1.GetBytes(text.Length > 250 ? text[..250] : text));
 }
 
+/// <summary>Auswertung von Blockstatus (24H) und Blockstatus „Alles“ (26H) für Meldeeingänge.</summary>
+public static class BlockStatus
+{
+    public const byte Block = 0x24;
+    public const byte BlockAll = 0x26;
+
+    /// <summary>
+    /// Liefert die Zustände der Meldeeingänge. Bit = 0: Ein/ausgelöst/scharf, Bit = 1: Ruhe/Aus/unscharf
+    /// (VdS 2465 8.2.8). Blöcke für Ausgänge, Störungen oder Adresszusätze werden übergangen.
+    /// </summary>
+    public static IEnumerable<(int Line, bool Active)> Inputs(VdsRecord r)
+    {
+        var d = r.Data;
+        if (r.Type == Block)
+        {
+            // G|B, Adresse, Adresszusatz, Adresserweiterung, Statusbytes … – Bit 0 des 1. Oktetts = Adresse
+            if (d.Length < 5 || d[2] != 0 || d[3] == 0x10 || (d[3] & 0x0F) != 0x01) yield break;
+            int baseLine = (d[3] >> 4) * 256 + d[1];
+            for (int i = 4; i < d.Length; i++)
+                for (int bit = 0; bit < 8; bit++)
+                    yield return (baseLine + (i - 4) * 8 + bit, (d[i] & (1 << bit)) == 0);
+        }
+        else if (r.Type == BlockAll)
+        {
+            // G|B, Adresse, Adresszusatz, dann je Block: Adresserweiterung, Blocklänge, Oktette (S1 8.2.9).
+            // Annahme: 1. Bit = Eingang 1 bzw. die angegebene Adresse.
+            if (d.Length < 3 || d[2] != 0) yield break;
+            int i = 3;
+            while (i + 2 <= d.Length)
+            {
+                byte ext = d[i];
+                int len = d[i + 1];
+                if (i + 2 + len > d.Length) yield break;
+                if (ext != 0x10 && (ext & 0x0F) == 0x01)
+                {
+                    int baseLine = (ext >> 4) * 256 + (d[1] == 0 ? 1 : d[1]);
+                    for (int j = 0; j < len; j++)
+                        for (int bit = 0; bit < 8; bit++)
+                            yield return (baseLine + j * 8 + bit, (d[i + 2 + j] & (1 << bit)) == 0);
+                }
+                i += 2 + len;
+            }
+        }
+    }
+}
+
 /// <summary>Klartexte der Meldungsarten (Bit 7 = Rücksetzung).</summary>
 public static class MessageCodes
 {

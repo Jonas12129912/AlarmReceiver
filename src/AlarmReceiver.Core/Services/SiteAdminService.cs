@@ -14,6 +14,12 @@ public sealed class SiteAdminService(
     ConfigurationSignal signal,
     TimeProvider time)
 {
+    /// <summary>VdS 2471 A.13.7: Abfragezyklus t1 höchstens 8 s.</summary>
+    public const int MaxPollIntervalSeconds = 8;
+
+    /// <summary>DIN EN 50136-1 / VdS 2311 SP4: Meldungszeit einer Wegstörung höchstens 180 s.</summary>
+    public const int MaxStandingTimeoutSeconds = 180;
+
     public async Task<Site?> LoadAsync(int id, CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
@@ -130,8 +136,10 @@ public sealed class SiteAdminService(
             var label = src.Role == PathRole.Primary ? "Primärweg" : "Sekundärweg";
             if (src.TestIntervalSeconds < 10) return $"{label}: Testintervall zu klein.";
             if (src.TestIntervalPrimaryFailedSeconds is < 10) return $"{label}: Testintervall bei Primärausfall zu klein.";
-            if (src.PollIntervalSeconds is < 1 or > 600) return $"{label}: Poll-Intervall muss zwischen 1 und 600 s liegen.";
-            if (src.StandingTimeoutSeconds < src.PollIntervalSeconds) return $"{label}: Überwachungszeit muss größer als das Poll-Intervall sein.";
+            if (src.PollIntervalSeconds is < 1 or > MaxPollIntervalSeconds)
+                return $"{label}: Abfragezyklus t1 muss zwischen 1 und {MaxPollIntervalSeconds} s liegen (VdS 2471 A.13.7).";
+            if (src.StandingTimeoutSeconds <= src.PollIntervalSeconds || src.StandingTimeoutSeconds > MaxStandingTimeoutSeconds)
+                return $"{label}: Überwachungszeit muss größer als t1 und höchstens {MaxStandingTimeoutSeconds} s sein (DIN EN 50136 SP4).";
             if (src.TestToleranceSeconds is < 0 or > 86400) return $"{label}: Toleranz ungültig.";
 
             var target = existing.FirstOrDefault(e => e.Role == src.Role);

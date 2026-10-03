@@ -194,6 +194,7 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
         {
             if (s.IsDeviceMessage)
             {
+                if (s.StatusOnly && !s.Active) continue; // Ruhezustand im Statusabgleich nicht protokollieren
                 var device = Base(EventKind.DeviceMessage);
                 device.TransmittedText = Truncate(s.Text, 500);
                 device.Details = Truncate(s.Description, 1000);
@@ -204,6 +205,13 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
             }
 
             var line = site.Lines.FirstOrDefault(l => l.Number == s.LineNumber && l.Enabled);
+            if (s.StatusOnly)
+            {
+                // Zustandsabgleich: unbekannte Linien und unveränderte Zustände nicht protokollieren.
+                if (line is null) continue;
+                bool newState = line.Type == LineType.ArmState ? s.Armed ?? s.Active : s.Active;
+                if (line.LastChangeUtc is not null && line.IsActive == newState) continue;
+            }
             if (line is null)
             {
                 var unknown = Base(EventKind.UnknownLine);

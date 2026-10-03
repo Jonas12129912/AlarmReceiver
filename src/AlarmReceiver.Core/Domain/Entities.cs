@@ -126,7 +126,7 @@ public class TransmissionPath
     public string? ProtectedKey { get; set; }
 
     /// <summary>Erwartetes Testmeldungsintervall in Sekunden.</summary>
-    public int TestIntervalSeconds { get; set; } = 24 * 3600;
+    public int TestIntervalSeconds { get; set; } = 25 * 3600;
 
     /// <summary>Nur Sekundärweg: Testmeldungsintervall bei Ausfall des Primärwegs (null = unverändert).</summary>
     public int? TestIntervalPrimaryFailedSeconds { get; set; }
@@ -135,7 +135,7 @@ public class TransmissionPath
     public int TestToleranceSeconds { get; set; } = 60;
 
     /// <summary>Nur stehende Verbindung: max. Zeit ohne Protokollverkehr, bevor die Verbindung als ausgefallen gilt.</summary>
-    public int StandingTimeoutSeconds { get; set; } = 30;
+    public int StandingTimeoutSeconds { get; set; } = 20;
 
     /// <summary>Nur stehende Verbindung: Poll-Intervall der Empfangsseite.</summary>
     public int PollIntervalSeconds { get; set; } = 8;

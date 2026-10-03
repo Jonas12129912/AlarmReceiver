@@ -1,5 +1,22 @@
 @inject SiteAdminService Admin
 
+@if (CanEdit)
+{
+    <div class="card">
+        <h3>Vorlagen</h3>
+        <div class="actions">
+            <button class="btn" @onclick="ApplySp4">SP4 – ein Weg (VdS 2311 Klasse A)</button>
+            <button class="btn" @onclick="() => ApplyDp4(ConnectionMode.OnDemand)">DP4 – Zweitweg bedarfsgesteuert (Klasse B/C)</button>
+            <button class="btn" @onclick="() => ApplyDp4(ConnectionMode.Standing)">DP4 – Zweitweg stehend (Klasse B/C)</button>
+        </div>
+        <p class="muted small">
+            Setzt Verbindungsart und Zeiten nach VdS 2471 A.13 (Abfragezyklus 8 s, Überwachung 20 s) und VdS 2311 / DIN EN 50136
+            (Routinemeldung 25 h; DP4: Zweitweg 5 h, bei Ausfall des Erstwegs 90 s). Schlüssel und Freigaben bleiben unverändert.
+            Die Werte müssen mit der Parametrierung der ÜE übereinstimmen.
+        </p>
+    </div>
+}
+
 <div class="cols">
     @foreach (var p in _paths)
     {
@@ -30,23 +47,31 @@
                         <label>Toleranz (Sekunden) <input type="number" min="0" @bind="p.TestToleranceSeconds" /></label>
                         @if (p.Role == PathRole.Secondary)
                         {
-                            <label>Testintervall bei Ausfall des Primärwegs (Minuten, leer = unverändert)
-                                <input type="number" min="1" @bind="p.TestIntervalPrimaryFailedMinutes" />
+                            <label>Überwachung bei Ausfall des Primärwegs (Sekunden, leer = unverändert)
+                                <input type="number" min="10" @bind="p.TestIntervalPrimaryFailedSeconds" />
                             </label>
                         }
                         @if (p.Mode == ConnectionMode.Standing)
                         {
-                            <label>Poll-Intervall (Sekunden) <input type="number" min="1" max="600" @bind="p.PollIntervalSeconds" /></label>
-                            <label>Überwachungszeit Verbindung (Sekunden) <input type="number" min="2" @bind="p.StandingTimeoutSeconds" /></label>
+                            <label>Abfragezyklus t1 (Sekunden, max. @SiteAdminService.MaxPollIntervalSeconds)
+                                <input type="number" min="1" max="@SiteAdminService.MaxPollIntervalSeconds" @bind="p.PollIntervalSeconds" />
+                            </label>
+                            <label>Überwachungszeit Verbindung (Sekunden)
+                                <input type="number" min="2" max="@SiteAdminService.MaxStandingTimeoutSeconds" @bind="p.StandingTimeoutSeconds" />
+                            </label>
                         }
                     </div>
+                    @foreach (var hint in Hints(p))
+                    {
+                        <div class="alert warn small">@hint</div>
+                    }
                     @if (p.Mode == ConnectionMode.Standing)
                     {
-                        <p class="muted small">Die Empfangsseite pollt die AÜE im Poll-Intervall. Bleibt jeglicher Protokollverkehr länger als die Überwachungszeit aus, wird der Weg als ausgefallen gemeldet.</p>
+                        <p class="muted small">Die Empfangsseite pollt die ÜE im Abfragezyklus. Bleibt jeglicher Protokollverkehr länger als die Überwachungszeit aus, wird der Weg als ausgefallen gemeldet.</p>
                     }
                     else
                     {
-                        <p class="muted small">Die AÜE baut die Verbindung bei Bedarf auf. Bleibt die Testmeldung länger als Intervall + Toleranz aus, wird der Weg als ausgefallen gemeldet.</p>
+                        <p class="muted small">Die ÜE baut die Verbindung bei Bedarf auf; die Empfangsseite gibt die Trennung mit Satztyp FF frei. Bleibt die Test- bzw. jede quittierte Meldung länger als Intervall + Toleranz aus, wird der Weg als ausgefallen gemeldet.</p>
                     }
                 }
             </fieldset>
@@ -61,7 +86,7 @@
     {
         <button class="btn primary" @onclick="SaveAsync">Speichern</button>
     }
-    <p class="muted small">Die AÜE meldet sich für den Primärweg auf einem Primär-Empfangsport und für den Sekundärweg auf einem Sekundär-Empfangsport (siehe „Empfang“).</p>
+    <p class="muted small">Die ÜE meldet sich für den Primärweg auf einem Primär-Empfangsport und für den Sekundärweg auf einem Sekundär-Empfangsport (siehe „Empfang“).</p>
 </div>
 
 @code {
@@ -83,11 +108,11 @@
         public int? KeyNumber { get; set; }
         public bool HasKey { get; set; }
         public string? NewKey { get; set; }
-        public int TestIntervalMinutes { get; set; } = 1440;
+        public int TestIntervalMinutes { get; set; } = 25 * 60;
         public int TestToleranceSeconds { get; set; } = 60;
-        public int? TestIntervalPrimaryFailedMinutes { get; set; }
+        public int? TestIntervalPrimaryFailedSeconds { get; set; }
         public int PollIntervalSeconds { get; set; } = 8;
-        public int StandingTimeoutSeconds { get; set; } = 30;
+        public int StandingTimeoutSeconds { get; set; } = 20;
     }
 
     protected override void OnParametersSet()
@@ -99,15 +124,60 @@
     {
         var p = Site.Paths.FirstOrDefault(x => x.Role == role);
         if (p is null)
-            return new PathEdit { Role = role, Mode = role == PathRole.Primary ? ConnectionMode.Standing : ConnectionMode.OnDemand };
+        {
+            return role == PathRole.Primary
+                ? new PathEdit { Role = role, Mode = ConnectionMode.Standing }
+                : new PathEdit { Role = role, Mode = ConnectionMode.OnDemand, TestIntervalMinutes = 5 * 60, TestIntervalPrimaryFailedSeconds = 90 };
+        }
         return new PathEdit
         {
             Role = role, Present = true, Enabled = p.Enabled, Mode = p.Mode, Encrypted = p.Encrypted, KeyNumber = p.KeyNumber,
             HasKey = !string.IsNullOrEmpty(p.ProtectedKey), TestIntervalMinutes = Math.Max(1, p.TestIntervalSeconds / 60),
-            TestToleranceSeconds = p.TestToleranceSeconds,
-            TestIntervalPrimaryFailedMinutes = p.TestIntervalPrimaryFailedSeconds is { } s ? Math.Max(1, s / 60) : null,
+            TestToleranceSeconds = p.TestToleranceSeconds, TestIntervalPrimaryFailedSeconds = p.TestIntervalPrimaryFailedSeconds,
             PollIntervalSeconds = p.PollIntervalSeconds, StandingTimeoutSeconds = p.StandingTimeoutSeconds,
         };
+    }
+
+    private void ApplySp4()
+    {
+        SetPrimaryStanding(_paths[0]);
+        _paths[1].Present = false;
+    }
+
+    private void ApplyDp4(ConnectionMode secondaryMode)
+    {
+        SetPrimaryStanding(_paths[0]);
+        var s = _paths[1];
+        s.Present = true;
+        s.Mode = secondaryMode;
+        s.PollIntervalSeconds = 8;
+        s.StandingTimeoutSeconds = 20;
+        s.TestIntervalMinutes = secondaryMode == ConnectionMode.OnDemand ? 5 * 60 : 25 * 60;
+        s.TestIntervalPrimaryFailedSeconds = secondaryMode == ConnectionMode.OnDemand ? 90 : null;
+    }
+
+    private static void SetPrimaryStanding(PathEdit p)
+    {
+        p.Present = true;
+        p.Mode = ConnectionMode.Standing;
+        p.PollIntervalSeconds = 8;
+        p.StandingTimeoutSeconds = 20;
+        p.TestIntervalMinutes = 25 * 60;
+    }
+
+    /// <summary>Hinweise bei Abweichungen von VdS 2471 / VdS 2311 (keine Sperre – Zweitinformationsquelle).</summary>
+    private static IEnumerable<string> Hints(PathEdit p)
+    {
+        if (p.Mode == ConnectionMode.Standing && p.StandingTimeoutSeconds > 20)
+            yield return "VdS 2471 A.13.7: Störungen stehender IP-Verbindungen sind innerhalb von 20 s zu erkennen.";
+        if (p.Mode == ConnectionMode.Standing && p.TestIntervalMinutes > 25 * 60)
+            yield return "VdS 2471 / 2311: Routinemeldung mindestens alle 25 h.";
+        if (p.Mode == ConnectionMode.OnDemand && p.TestIntervalMinutes > 5 * 60)
+            yield return "VdS 2471 A.13.7.1: bedarfsgesteuerte IP-Wege mindestens alle 5 h prüfen.";
+        if (p.Role == PathRole.Secondary && p.Mode == ConnectionMode.OnDemand && p.TestIntervalPrimaryFailedSeconds is null or > 90)
+            yield return "VdS 2311 DP4: Nach Ausfall des Erstwegs ist der Zweitweg mit 90 s zu überwachen.";
+        if (!p.Encrypted)
+            yield return "VdS 2465-S2 4.2.1: Unverschlüsselte Übertragung ist nur im Intranet zulässig.";
     }
 
     private async Task SaveAsync()
@@ -117,7 +187,7 @@
         {
             Role = p.Role, Enabled = p.Enabled, Mode = p.Mode, Encrypted = p.Encrypted, KeyNumber = p.KeyNumber,
             TestIntervalSeconds = p.TestIntervalMinutes * 60, TestToleranceSeconds = p.TestToleranceSeconds,
-            TestIntervalPrimaryFailedSeconds = p.TestIntervalPrimaryFailedMinutes * 60,
+            TestIntervalPrimaryFailedSeconds = p.TestIntervalPrimaryFailedSeconds,
             PollIntervalSeconds = p.PollIntervalSeconds, StandingTimeoutSeconds = p.StandingTimeoutSeconds,
         }).ToList();
         var keys = _paths.ToDictionary(p => p.Role, p => p.NewKey);

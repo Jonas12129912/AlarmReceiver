@@ -6,7 +6,7 @@
     <div class="card">
         <h3>Übertragungswege</h3>
         <table class="grid">
-            <thead><tr><th></th><th>Weg</th><th>Art</th><th>Verbindung</th><th>Letzte Meldung</th><th>Letzte Testmeldung</th><th>Testintervall</th></tr></thead>
+            <thead><tr><th></th><th>Weg</th><th>Art</th><th>Verbindung</th><th>Letzte Meldung</th><th>Letzte Testmeldung</th><th>Testintervall</th><th title="Verfügbarkeit, Nachweis ≥ 97 % (VdS 2311 12.3)">Verfügb. 7 / 30 Tage</th></tr></thead>
             <tbody>
                 @foreach (var p in _paths)
                 {
@@ -18,6 +18,7 @@
                         <td>@Format.LocalTime(p.LastActivityUtc)</td>
                         <td>@Format.LocalTime(p.LastTestMessageUtc)</td>
                         <td>@EffectiveInterval(p)</td>
+                        <td class="nowrap">@Availability(p.Role, 7) / @Availability(p.Role, 30)</td>
                     </tr>
                 }
             </tbody>
@@ -65,6 +66,7 @@
     private List<Line> _lines = [];
     private List<AlarmEvent> _events = [];
     private string _today = "";
+    private readonly Dictionary<(PathRole, int), PathAvailability.Result> _availability = [];
     private volatile bool _dirty;
     private readonly CancellationTokenSource _cts = new();
 
@@ -99,8 +101,19 @@
         _lines = await db.Lines.AsNoTracking().Where(l => l.SiteId == Site.Id).OrderBy(l => l.Number).ToListAsync();
         _events = await db.Events.AsNoTracking().Where(e => e.SiteId == Site.Id)
             .OrderByDescending(e => e.ReceivedUtc).ThenByDescending(e => e.Id).Take(50).ToListAsync();
+        var now = DateTime.UtcNow;
+        foreach (var p in _paths)
+        foreach (var days in new[] { 7, 30 })
+            _availability[(p.Role, days)] = await PathAvailability.CalculateAsync(db, Site.Id, p.Role, now.AddDays(-days), now);
         var day = await ArmWindowMonitor.ResolveAsync(db, Site, DateOnly.FromDateTime(DateTime.Now), default);
         _today = Site.ArmMonitoringEnabled ? day.ToString() : "Überwachung deaktiviert";
+    }
+
+    private MarkupString Availability(PathRole role, int days)
+    {
+        if (!_availability.TryGetValue((role, days), out var r)) return new MarkupString("–");
+        var css = r.Sufficient ? "" : " class=\"bad\"";
+        return new MarkupString($"<span{css} title=\"{r.Failures} Ausfälle, Ausfallzeit {r.Downtime:d\\.hh\\:mm}\">{r.Percent:0.0} %</span>");
     }
 
     private string EffectiveInterval(TransmissionPath p)

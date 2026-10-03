@@ -181,3 +181,6 @@ table.matrix tr.sysrow td { background: #f8fafc; font-weight: 600; }
     .dashboard { grid-template-columns: 1fr; }
     .siterow { grid-template-columns: 1fr; }
 }
+
+.bad { color: var(--red); font-weight: 600; }
+

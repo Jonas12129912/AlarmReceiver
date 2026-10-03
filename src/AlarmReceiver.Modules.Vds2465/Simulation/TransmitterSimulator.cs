@@ -23,6 +23,8 @@ public sealed class TransmitterSimulator : IAsyncDisposable
     private uint _tc;
     private uint _peerTc;
     private byte[] _lastSent = [];
+    private bool _endRequested;
+    private readonly SemaphoreSlim _sendLock = new(1, 1);
 
     public TransmitterSimulator(string ident, ushort keyNumber = 0, byte[]? key = null)
     {
@@ -76,7 +78,11 @@ public sealed class TransmitterSimulator : IAsyncDisposable
     public async Task<List<VdsRecord>> SendRecordsAsync(IEnumerable<VdsRecord> records, bool endConnection = false, CancellationToken ct = default)
     {
         var all = new List<VdsRecord>(records) { new(RecordType.IdentNumber, VdsRecords.EncodeIdent(_ident)) };
-        if (endConnection) all.Add(new VdsRecord(RecordType.EndOfConnection, []));
+        if (endConnection)
+        {
+            all.Add(new VdsRecord(RecordType.EndOfConnection, []));
+            _endRequested = true;
+        }
         // Satztypen in aufsteigender Reihenfolge, FF zuletzt.
         await _outgoing.Writer.WriteAsync(VdsRecords.Build(all.OrderBy(r => r.Type)), ct);
         return await _responses.Reader.ReadAsync(ct);
@@ -109,7 +115,14 @@ public sealed class TransmitterSimulator : IAsyncDisposable
                 {
                     var records = VdsRecords.Parse(frame.Payload);
                     await _responses.Writer.WriteAsync(records, ct);
-                    if (records.Any(r => r.Type == RecordType.EndOfConnection)) break;
+                    if (records.Any(r => r.Type == RecordType.EndOfConnection))
+                    {
+                        // Trennfreigabe der AE bestätigen (sofern nicht selbst angefordert) und als Master abbauen.
+                        if (!_endRequested)
+                            await SendAsync(Ik.Data, VdsRecords.Build([new VdsRecord(RecordType.EndOfConnection, [])]), ct);
+                        _client.Close();
+                        break;
+                    }
                 }
 
                 if (_outgoing.Reader.TryRead(out var payload))
@@ -131,10 +144,29 @@ public sealed class TransmitterSimulator : IAsyncDisposable
 
     private async Task SendAsync(Ik ik, byte[] payload, CancellationToken ct)
     {
-        var frame = new S2Frame(_keyNumber, ++_tc, unchecked(_peerTc + 1), ik, payload);
-        Log?.Invoke($"-> {ik} {Convert.ToHexString(payload)}");
-        _lastSent = S2Codec.Encode(frame, _key, _keyNumber == 0 ? 0 : EncryptedBlockLength);
-        await _stream!.WriteAsync(_lastSent, ct);
+        await _sendLock.WaitAsync(ct);
+        try
+        {
+            var frame = new S2Frame(_keyNumber, ++_tc, unchecked(_peerTc + 1), ik, payload);
+            Log?.Invoke($"-> {ik} {Convert.ToHexString(payload)}");
+            _lastSent = S2Codec.Encode(frame, _key, _keyNumber == 0 ? 0 : EncryptedBlockLength);
+            await _stream!.WriteAsync(_lastSent, ct);
+        }
+        finally
+        {
+            _sendLock.Release();
+        }
+    }
+
+    /// <summary>
+    /// Meldung ohne Abwarten des nächsten Polls senden (eigene Anfrage der ÜE, z. B. TAS „Abfrage TO“).
+    /// Nur zwischen zwei Abfragezyklen verwenden.
+    /// </summary>
+    public async Task<List<VdsRecord>> SendSpontaneousAsync(IEnumerable<VdsRecord> records, CancellationToken ct = default)
+    {
+        var all = new List<VdsRecord>(records) { new(RecordType.IdentNumber, VdsRecords.EncodeIdent(_ident)) };
+        await SendAsync(Ik.Data, VdsRecords.Build(all.OrderBy(r => r.Type)), ct);
+        return await _responses.Reader.ReadAsync(ct);
     }
 
     private async Task<S2Frame?> ReadFrameAsync(CancellationToken ct)

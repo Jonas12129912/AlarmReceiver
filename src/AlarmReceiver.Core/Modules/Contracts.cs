@@ -93,7 +93,8 @@ public sealed record PathConfig(
 /// <param name="Text">Vom Sender übertragener Text, sofern vorhanden.</param>
 /// <param name="Description">Protokollspezifische Beschreibung (z. B. Meldungsart).</param>
 /// <param name="IsDeviceMessage">Meldung betrifft das Gerät (Störung, Ausgang, gesamte Zentrale) und keine Meldelinie.</param>
-public sealed record LineSignal(int LineNumber, bool Active, bool? Armed, string? Text, string? Description, bool IsDeviceMessage = false);
+/// <param name="StatusOnly">Zustandsabgleich (Status/Blockstatus): nur bei tatsächlicher Änderung ein Ereignis erzeugen.</param>
+public sealed record LineSignal(int LineNumber, bool Active, bool? Armed, string? Text, string? Description, bool IsDeviceMessage = false, bool StatusOnly = false);
 
 public sealed record IncomingMessage(
     string ModuleId,
