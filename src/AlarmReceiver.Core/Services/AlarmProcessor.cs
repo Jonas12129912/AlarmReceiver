@@ -29,6 +29,12 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
     private readonly Dictionary<(int SiteId, PathRole Role), Guid> _activeConnections = [];
     private readonly Dictionary<string, DateTime> _problemThrottle = [];
 
+    /// <summary>Zuletzt verarbeitete Ereignisse (Objekt, Ereigniszähler, Meldungsart, Adresse, Bereich) zur Erkennung von Wiederholungen.</summary>
+    private readonly Dictionary<(int SiteId, uint Counter, byte? Code, int Line, int Area), DateTime> _recentEvents = [];
+
+    /// <summary>Wiederholt die ÜE eine nicht quittierte Meldung (z. B. nach Verbindungsabbruch über den anderen Weg), gilt sie innerhalb dieser Zeit als bereits verarbeitet.</summary>
+    public static readonly TimeSpan DuplicateWindow = TimeSpan.FromMinutes(15);
+
     private sealed record WorkItem(Func<WorkContext, Task> Work, TaskCompletionSource Done);
 
     public AlarmProcessor(IDbContextFactory<AlarmDbContext> dbFactory, TransmitterDirectory directory, LiveUpdates live,
@@ -58,6 +64,9 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
         public CancellationToken Ct { get; } = ct;
         public List<AlarmEvent> Events { get; } = [];
         public bool StateChanged { get; set; }
+
+        /// <summary>Wird nach erfolgreicher Speicherung ausgeführt (Verarbeitungs-Thread).</summary>
+        public List<Action> AfterSave { get; } = [];
 
         public AlarmEvent AddEvent(AlarmEvent e)
         {
@@ -103,6 +112,7 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
                 var ctx = new WorkContext(db, _time.GetUtcNow().UtcDateTime, _time.LocalTimeZone, stoppingToken, _eventCodes?.Current);
                 await item.Work(ctx);
                 await db.SaveChangesAsync(stoppingToken);
+                foreach (var action in ctx.AfterSave) action();
                 item.Done.TrySetResult();
 
                 foreach (var e in ctx.Events) _live.PublishEvent(e);
@@ -227,6 +237,7 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
         foreach (var s in msg.Signals)
         {
             if (s.StatusOnly && !site.StatusSyncEnabled) continue; // Zustandsabgleich für dieses Objekt abgeschaltet
+            if (IsRepetition(ctx, site, s)) continue;
 
             if (s.IsDeviceMessage && s.DeviceCondition is { } condition
                 && site.Lines.FirstOrDefault(l => l.Number == 0 && l.Enabled) is { } line0)
@@ -332,6 +343,34 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
         ctx.AddEvent(ev);
         // Je Störung eigener Zustand: die Rücksetzung einer Störung verwirft nicht die verzögerte Meldung einer anderen.
         await ctx.NotifyAsync(site, ev, NotificationTarget.ForLine(line) with { ConditionKey = $"line:{line.Id}:{condition}" }, s.Active);
+    }
+
+    /// <summary>
+    /// Wiederholung einer bereits verarbeiteten Meldung: gleicher Ereigniszähler (VdS 2465-3) mit gleichem Inhalt.
+    /// Die ÜE sendet eine Meldung erneut, wenn sie die Quittung nicht erhalten hat – auch über den anderen Weg
+    /// (TAS-Link III, 04.10.2026). Zähler 0 wird nicht ausgewertet: Damit beginnt eine ÜE ohne dauerhaften Zähler
+    /// nach dem Neustart. Neue Auslösungen (Alarmwiederholung der EMZ) tragen einen neuen Zähler.
+    /// </summary>
+    private bool IsRepetition(WorkContext ctx, Site site, LineSignal s)
+    {
+        if (s.EventCounter == 0) return false;
+        if (_recentEvents.Count > 10_000)
+        {
+            foreach (var old in _recentEvents.Where(e => ctx.NowUtc - e.Value > DuplicateWindow).Select(e => e.Key).ToList())
+                _recentEvents.Remove(old);
+        }
+
+        var key = (site.Id, s.EventCounter, s.MessageCode, s.LineNumber, s.Area);
+        if (_recentEvents.TryGetValue(key, out var seen) && ctx.NowUtc - seen <= DuplicateWindow)
+        {
+            _logger.LogInformation("{Site}: Meldung mit Ereigniszähler {Counter} wiederholt empfangen ({Description}) – bereits verarbeitet",
+                site.Name, s.EventCounter, s.Description);
+            return true;
+        }
+        // Erst nach erfolgreicher Speicherung merken: scheitert sie, quittiert das Modul negativ und die Wiederholung zählt.
+        var now = ctx.NowUtc;
+        ctx.AfterSave.Add(() => _recentEvents[key] = now);
+        return false;
     }
 
     /// <summary>

@@ -201,6 +201,28 @@ public sealed class AlarmProcessorTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Repeated_transmission_with_same_event_counter_is_processed_once()
+    {
+        var sabotage = new LineSignal(1, true, null, "Sabotage", "Einbruch", MessageCode: 0x22, EventCounter: 42);
+        await SubmitAsync(sabotage);
+        // Quittung nicht angekommen: die ÜE wiederholt über den anderen Weg
+        await _processor.SubmitAsync(new IncomingMessage("vds-securip", _siteId, PathRole.Secondary, "10.0.0.2:5000", null, false, [sabotage], "00"), default);
+        // Alarmwiederholung der EMZ: neue Auslösung mit neuem Zähler
+        await SubmitAsync(sabotage with { EventCounter = 43 });
+        // Zähler 0 (ÜE ohne dauerhaften Zähler nach Neustart) wird nie als Wiederholung gewertet
+        await SubmitAsync(sabotage with { EventCounter = 0 });
+        await SubmitAsync(sabotage with { EventCounter = 0 });
+
+        await using (var db = _factory.CreateDbContext())
+            Assert.Equal(4, await db.Events.CountAsync(e => e.Kind == EventKind.LineActivated));
+
+        _time.Advance(AlarmProcessor.DuplicateWindow + TimeSpan.FromMinutes(1));
+        await SubmitAsync(sabotage);
+        await using (var db = _factory.CreateDbContext())
+            Assert.Equal(5, await db.Events.CountAsync(e => e.Kind == EventKind.LineActivated));
+    }
+
+    [Fact]
     public async Task Status_sync_only_records_changes()
     {
         await SubmitAsync(new LineSignal(1, true, null, null, "Blockstatus", StatusOnly: true));

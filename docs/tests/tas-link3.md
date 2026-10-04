@@ -12,4 +12,7 @@
 | Uhrzeit | **Abweichung:** Die ÜE übernimmt die Uhrzeit der AE (50H, VdS 2465-2 6.9) nicht, sie geht konstant ca. 175 s nach – auch nach Neustart. Zeitquelle in der TAS-Parametrierung prüfen. |
 | Neustart | Beide Wege bauen ab; Erstweg nach ca. 14 s, Zweitweg (Mobilfunk) nach ca. 70 s wieder da. Ausfall eines Wegs = Störung, kein Gesamtausfall. |
 
+| Klartext 54H | i. O. nach Parametrierung: Text je Eingang („Einbruch“, „Sabotage“, „Störungsmeldung“, „Überfall“, „Alarm“); Scharf/Unscharf-Eingänge senden für beide Zustände denselben Text („scharf“). |
+| Wiederholung | Bricht die Mobilfunkverbindung nach unserer Quittung ab, wiederholt die ÜE die Meldung mit **gleichem Ereigniszähler**, auch über den Erstweg (Sabotage Ereignis 42, Meldung Ereignis 27). AlarmReceiver verarbeitet seitdem gleiche Zähler mit gleichem Inhalt innerhalb von 15 min nur einmal (Zähler 0 ausgenommen). |
+
 Offen: Linien anlegen (Vorschläge im Reiter „Meldelinien“), Ausfall einzelner Wege gezielt testen, Uhrzeit nach Umstellung der Zeitquelle.
