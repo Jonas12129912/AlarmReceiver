@@ -93,6 +93,21 @@ public sealed class Vds2465ModuleTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Manufacturer_record_is_reported_as_device_info_once_per_connection()
+    {
+        AddTransmitter("4711", ConnectionMode.Standing, encrypted: true);
+        await using var ate = new TransmitterSimulator("4711", 100, Key);
+        await ate.ConnectAsync("127.0.0.1", _primaryPort);
+
+        var manufacturer = new VdsRecord(RecordType.Manufacturer, System.Text.Encoding.Latin1.GetBytes("NOVAR DS6750 ADS66.01.0V09.11"));
+        await ate.SendRecordsAsync([manufacturer, new VdsRecord(RecordType.TestMessage, [])]).WaitAsync(TimeSpan.FromSeconds(5));
+        await ate.SendRecordsAsync([manufacturer, new VdsRecord(RecordType.TestMessage, [])]).WaitAsync(TimeSpan.FromSeconds(5));
+
+        var info = Assert.Single(_core.DeviceInfos);
+        Assert.Equal((1, "NOVAR DS6750 ADS66.01.0V09.11", (int?)null), info);
+    }
+
+    [Fact]
     public void Generated_s2_keys_are_random_and_not_weak()
     {
         var keys = Enumerable.Range(0, 20).Select(_ => AlarmReceiver.Core.Services.SiteAdminService.GenerateS2Key()).ToList();

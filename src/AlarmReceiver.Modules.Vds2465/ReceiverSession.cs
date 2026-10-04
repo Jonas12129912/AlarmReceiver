@@ -44,6 +44,7 @@ internal sealed class ReceiverSession(
     private byte[] _lastSent = [];
     private bool _reportedEstablished;
     private bool _unknownReported;
+    private string? _reportedManufacturer;
     private ConnectionReportKind _closeKind = ConnectionReportKind.Closed;
     private string? _closeDetails;
     private bool _faulted;
@@ -490,7 +491,7 @@ internal sealed class ReceiverSession(
         var records = VdsRecords.Parse(frame.Payload);
         if (records.Count == 0) return;
 
-        string? ident = null, text = null;
+        string? ident = null, text = null, manufacturer = null;
         DateTime? stamp = null;
         bool test = false;
         var messages = new List<VdsMessage>();
@@ -502,6 +503,10 @@ internal sealed class ReceiverSession(
             {
                 case RecordType.IdentNumber: ident = VdsRecords.DecodeIdent(r.Data); break;
                 case RecordType.Text: text = VdsRecords.DecodeText(r.Data); break;
+                case RecordType.Manufacturer:
+                    var name = VdsRecords.DecodeText(r.Data).Trim();
+                    if (name.Length > 0) manufacturer = name;
+                    break;
                 case RecordType.DateTime: stamp = VdsRecords.DecodeDateTime(r.Data); break;
                 case RecordType.TestMessage: test = true; break;
                 case RecordType.EndOfConnection: result.EndRequested = true; break;
@@ -526,6 +531,13 @@ internal sealed class ReceiverSession(
 
         if (ident is not null)
             await IdentifyAsync(ident, ct);
+
+        // Herstellerkennung 51H (z. B. „TNT comXline 3516-2 GSM V32.75“) als Geräteinformation, je Verbindung einmal
+        if (manufacturer is not null && Transmitter is { } device && manufacturer != _reportedManufacturer)
+        {
+            _reportedManufacturer = manufacturer;
+            await core.ReportDeviceInfoAsync(device.SiteId, manufacturer, null, ct);
+        }
 
         if (messages.Count == 0 && blockStates.Count == 0 && !test)
         {
@@ -666,6 +678,7 @@ internal sealed class ReceiverSession(
                     RecordType.Message or RecordType.Acknowledge or RecordType.MessageNoAck or RecordType.Status => VdsMessage.Parse(r)?.Describe(),
                     RecordType.DateTime => VdsRecords.DecodeDateTime(r.Data)?.ToString("dd.MM.yyyy HH:mm:ss"),
                     RecordType.Text => $"\"{VdsRecords.DecodeText(r.Data)}\"",
+                    RecordType.Manufacturer => $"Hersteller \"{VdsRecords.DecodeText(r.Data).Trim()}\"",
                     RecordType.IdentNumber => "Identnummer " + VdsRecords.DecodeIdent(r.Data),
                     RecordType.TestMessage => "Testmeldung",
                     RecordType.TestAcknowledge => "Quittung Testmeldung",
