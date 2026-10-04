@@ -20,13 +20,11 @@ internal sealed class FakeCore : IAlarmCore
     public TransmitterConfig? FindByIdent(string identNumber) =>
         Transmitters.FirstOrDefault(t => t.Protocol == ReceiverProtocol.Vds2465S2 && t.IdentNumber == identNumber);
 
-    public (TransmitterConfig Transmitter, PathConfig Path)? FindByKeyNumber(int keyNumber, PathRole preferredRole)
-    {
-        foreach (var t in Transmitters.Where(t => t.Protocol == ReceiverProtocol.Vds2465S2))
-        foreach (var p in t.Paths)
-            if (p.KeyNumber == keyNumber) return (t, p);
-        return null;
-    }
+    public IReadOnlyList<(TransmitterConfig Transmitter, PathConfig Path)> FindByKeyNumber(int keyNumber, PathRole preferredRole) =>
+        Transmitters.Where(t => t.Protocol == ReceiverProtocol.Vds2465S2)
+            .SelectMany(t => t.Paths.Where(p => p.KeyNumber == keyNumber).Select(p => (t, p)))
+            .OrderBy(x => x.p.Role == preferredRole ? 0 : 1)
+            .ToList();
 
     public TransmitterConfig? FindBySecurIpIdentifier(long identifier)
     {

@@ -37,7 +37,10 @@ Umgesetzt nach VdS 2465:1999-03, Ergänzungen S1:2001-05 und S2:2006-06 (Abschni
 - Bedarfsgesteuerte Verbindung: Überwachung über das Testmeldungsintervall; Satztyp FF wird mit FF bestätigt.
 - Quittungen: 02 → 03 (Echo), 40 → 41 (+ Uhrzeit 50), Abfrage 10/55 → unterstützte Satztypen, unbekannter Satztyp →
   11 FF. Nicht identifizierte ÜE erhalten eine Negativquittung (11/03) und eine Abfrage der Identnummer.
-- Zuordnung: verschlüsselt über die Schlüsselnummer, sonst über die Identnummer (Satz 56).
+- Zuordnung: verschlüsselt über die Schlüsselnummer, sonst über die Identnummer (Satz 56). Schlüsselnummern sind
+  objektbezogen und dürfen mehrfach vergeben werden; nutzen mehrere Objekte dieselbe Nummer, gilt der Schlüssel, mit
+  dem die SYNC-Response fehlerfrei entschlüsselt (Prüfsumme, RC = TC + 1). Gleiche Nummer mit gleichem Schlüssel wird
+  abgelehnt.
   **Liniennummer = Adresse (Meldergruppe)** zuzüglich Adress-Offset (höherwertiges Halbbyte der Adresserweiterung).
   Störungen (Adresserweiterung 10H), Schaltausgänge und Meldungen der gesamten Zentrale (Adresse 0) werden als
   Gerätemeldung gespeichert, nicht als Linie. Meldungsart Bit 7 = Rücksetzung; 61/E1 bzw. 62/E2 = scharf/unscharf.
@@ -63,8 +66,9 @@ Geräteverhalten (Herstellerunterlagen TAS, Honeywell, Telenot): Die AE gibt das
 Änderungen ein Ereignis. Die Belegung der Meldungssätze (Adresse, Meldungsart) ist herstellerseitig parametrierbar und
 je Gerät mit Testmeldungen zu prüfen.
 
-Schlüssel werden ausschließlich manuell vergeben (Schlüsselnummer + AES-Schlüssel je Weg); die Schlüsselvergabe über
-Satztyp 63H setzt einen sicheren Zweitweg voraus, der nicht mehr verfügbar ist.
+Schlüssel werden manuell vergeben (Schlüsselnummer + AES-Schlüssel je Weg); „Schlüssel erzeugen“ liefert einen
+zufälligen AES-128-Schlüssel zum Eintragen in die ÜE, offensichtlich schwache Schlüssel werden abgelehnt. Die
+Schlüsselvergabe über Satztyp 63H setzt einen sicheren Zweitweg voraus, der nicht mehr verfügbar ist.
 
 ## VdS-SecurIP
 

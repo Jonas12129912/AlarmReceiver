@@ -46,9 +46,22 @@
                         {
                             <label>Schlüsselnummer <input type="number" min="1" max="65534" @bind="p.KeyNumber" /></label>
                             <label>AES-Schlüssel (32 Hex-Zeichen)
-                                <input type="password" @bind="p.NewKey" autocomplete="off"
+                                <input type="@(p.ShowKey ? "text" : "password")" @bind="p.NewKey" autocomplete="off" class="mono"
                                        placeholder="@(p.HasKey ? "gesetzt – zum Ändern neu eingeben" : "nicht gesetzt")" />
                             </label>
+                            <div class="actions">
+                                <button class="btn small" type="button" @onclick="() => GenerateKey(p)"
+                                        title="Zufälliger AES-128-Schlüssel aus kryptografischem Zufall">Schlüssel erzeugen</button>
+                            </div>
+                            @if (p.ShowKey && !string.IsNullOrEmpty(p.NewKey))
+                            {
+                                <div class="alert warn small">
+                                    Neuer Schlüssel für compasX (Schlüsselnummer @p.KeyNumber):
+                                    <strong class="mono">@Grouped(p.NewKey)</strong><br />
+                                    Er wird erst mit „Speichern“ übernommen und danach nicht mehr angezeigt – vorher in die ÜE eintragen
+                                    bzw. sicher notieren. Die ÜE verbindet sich erst wieder, wenn beide Seiten denselben Schlüssel haben.
+                                </div>
+                            }
                         }
                         <label>Testmeldungsintervall (Minuten) <input type="number" min="1" @bind="p.TestIntervalMinutes" /></label>
                         <label>Toleranz (Sekunden) <input type="number" min="0" @bind="p.TestToleranceSeconds" /></label>
@@ -119,6 +132,7 @@
         public int? KeyNumber { get; set; }
         public bool HasKey { get; set; }
         public string? NewKey { get; set; }
+        public bool ShowKey { get; set; }
         public int TestIntervalMinutes { get; set; } = 25 * 60;
         public int TestToleranceSeconds { get; set; } = 60;
         public int? TestIntervalPrimaryFailedSeconds { get; set; }
@@ -190,6 +204,17 @@
         if (!p.Encrypted)
             yield return "VdS 2465-S2 4.2.1: Unverschlüsselte Übertragung ist nur im Intranet zulässig.";
     }
+
+    private static void GenerateKey(PathEdit p)
+    {
+        p.NewKey = SiteAdminService.GenerateS2Key();
+        p.ShowKey = true;
+        p.KeyNumber ??= 1;
+    }
+
+    /// <summary>32 Hex-Zeichen in Vierergruppen zum Abtippen.</summary>
+    private static string Grouped(string hex) =>
+        string.Join(" ", Enumerable.Range(0, (hex.Length + 3) / 4).Select(i => hex.Substring(i * 4, Math.Min(4, hex.Length - i * 4))));
 
     private async Task SaveAsync()
     {

@@ -100,10 +100,8 @@ public sealed class TransmitterDirectory
     public TransmitterConfig? FindByIdent(string identNumber) =>
         _snapshot.ByIdent.GetValueOrDefault(identNumber.Trim());
 
-    public (TransmitterConfig Transmitter, PathConfig Path)? FindByKeyNumber(int keyNumber, PathRole preferredRole)
-    {
-        if (!_snapshot.ByKey.TryGetValue(keyNumber, out var list) || list.Count == 0) return null;
-        var match = list.FirstOrDefault(x => x.Item2.Role == preferredRole);
-        return match.Item1 is not null ? match : list[0];
-    }
+    public IReadOnlyList<(TransmitterConfig Transmitter, PathConfig Path)> FindByKeyNumber(int keyNumber, PathRole preferredRole) =>
+        _snapshot.ByKey.TryGetValue(keyNumber, out var list)
+            ? list.OrderBy(x => x.Item2.Role == preferredRole ? 0 : 1).ToList()
+            : [];
 }

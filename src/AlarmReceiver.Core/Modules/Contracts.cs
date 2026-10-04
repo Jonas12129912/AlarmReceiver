@@ -53,10 +53,11 @@ public interface IAlarmCore
     TransmitterConfig? FindByIdent(string identNumber);
 
     /// <summary>
-    /// Sucht den Übertragungsweg zu einer Schlüsselnummer (verschlüsselte Verbindungen).
-    /// Nutzt ein Objekt dieselbe Schlüsselnummer auf beiden Wegen, wird <paramref name="preferredRole"/> bevorzugt.
+    /// Alle Übertragungswege mit dieser Schlüsselnummer (verschlüsselte Verbindungen). Schlüsselnummern sind
+    /// objektbezogen; welcher Schlüssel passt, entscheidet die Entschlüsselung des ersten Telegramms. Wege mit
+    /// <paramref name="preferredRole"/> stehen vorn.
     /// </summary>
-    (TransmitterConfig Transmitter, PathConfig Path)? FindByKeyNumber(int keyNumber, PathRole preferredRole);
+    IReadOnlyList<(TransmitterConfig Transmitter, PathConfig Path)> FindByKeyNumber(int keyNumber, PathRole preferredRole);
 
     /// <summary>
     /// Übergibt empfangene Meldungen. Die Rückgabe erfolgt erst nach dauerhafter Speicherung,

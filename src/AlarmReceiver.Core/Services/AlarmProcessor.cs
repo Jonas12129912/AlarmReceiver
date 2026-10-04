@@ -122,7 +122,7 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
 
     public TransmitterConfig? FindByIdent(string identNumber) => _directory.FindByIdent(identNumber);
 
-    public (TransmitterConfig Transmitter, PathConfig Path)? FindByKeyNumber(int keyNumber, PathRole preferredRole) =>
+    public IReadOnlyList<(TransmitterConfig Transmitter, PathConfig Path)> FindByKeyNumber(int keyNumber, PathRole preferredRole) =>
         _directory.FindByKeyNumber(keyNumber, preferredRole);
 
     public TransmitterConfig? FindBySecurIpIdentifier(long identifier) => _directory.FindBySecurIpIdentifier(identifier);

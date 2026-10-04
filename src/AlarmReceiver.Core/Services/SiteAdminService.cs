@@ -323,6 +323,7 @@ public sealed class SiteAdminService(
             if (newKeys.TryGetValue(src.Role, out var keyText) && !string.IsNullOrWhiteSpace(keyText))
             {
                 if (!AesKey.TryParse(keyText, out var key)) return $"{label}: Der AES-Schlüssel muss aus 32 Hex-Zeichen (128 Bit) bestehen.";
+                if (WeakKeyReason(key) is { } weak) return $"{label}: {weak}";
                 protectedKey = protector.Protect(Convert.ToHexString(key));
             }
 
@@ -330,8 +331,14 @@ public sealed class SiteAdminService(
             {
                 if (src.KeyNumber is not (>= 1 and <= 65534)) return $"{label}: Schlüsselnummer 1–65534 erforderlich.";
                 if (protectedKey is null) return $"{label}: AES-Schlüssel fehlt.";
-                if (await db.Paths.AnyAsync(p => p.KeyNumber == src.KeyNumber && p.SiteId != siteId, ct))
-                    return $"{label}: Schlüsselnummer {src.KeyNumber} wird bereits von einem anderen Objekt verwendet.";
+
+                // Schlüsselnummern sind objektbezogen und dürfen mehrfach vorkommen; der Empfang erkennt das Objekt am
+                // passenden Schlüssel. Dieselbe Nummer mit demselben Schlüssel wäre aber nicht unterscheidbar.
+                var key = protector.Unprotect(protectedKey);
+                var sameNumber = await db.Paths.Include(p => p.Site)
+                    .Where(p => p.KeyNumber == src.KeyNumber && p.ProtectedKey != null && p.SiteId != siteId).ToListAsync(ct);
+                if (sameNumber.FirstOrDefault(p => string.Equals(protector.Unprotect(p.ProtectedKey!), key, StringComparison.OrdinalIgnoreCase)) is { } clash)
+                    return $"{label}: Objekt „{clash.Site?.Name}“ nutzt Schlüsselnummer {src.KeyNumber} mit demselben Schlüssel – bitte einen neuen Schlüssel erzeugen.";
             }
 
             if (target is null)
@@ -359,6 +366,34 @@ public sealed class SiteAdminService(
         await db.SaveChangesAsync(ct);
         signal.NotifyTransmittersChanged();
         return null;
+    }
+
+    /// <summary>Erzeugt einen zufälligen AES-128-Schlüssel für VdS 2465-S2 (32 Hex-Zeichen, kryptografischer Zufall).</summary>
+    public static string GenerateS2Key()
+    {
+        while (true)
+        {
+            var key = System.Security.Cryptography.RandomNumberGenerator.GetBytes(16);
+            if (WeakKeyReason(key) is null) return Convert.ToHexString(key);
+        }
+    }
+
+    /// <summary>Offensichtlich schwache Schlüssel (z. B. 00…00, 11…11, fortlaufende Bytes) ablehnen.</summary>
+    public static string? WeakKeyReason(ReadOnlySpan<byte> key)
+    {
+        if (key.Length != 16) return "Der AES-Schlüssel muss 128 Bit lang sein.";
+        int distinct = 0;
+        Span<bool> seen = stackalloc bool[256];
+        bool ascending = true, descending = true;
+        for (int i = 0; i < key.Length; i++)
+        {
+            if (!seen[key[i]]) { seen[key[i]] = true; distinct++; }
+            if (i > 0 && key[i] != (byte)(key[i - 1] + 1)) ascending = false;
+            if (i > 0 && key[i] != (byte)(key[i - 1] - 1)) descending = false;
+        }
+        return distinct < 4 || ascending || descending
+            ? "Der AES-Schlüssel ist zu einfach (Wiederholung oder Folge) – bitte „Schlüssel erzeugen“ verwenden."
+            : null;
     }
 
     public async Task<string?> SaveLinesAsync(int siteId, IReadOnlyList<Line> input, CancellationToken ct = default)

@@ -148,6 +148,12 @@ internal sealed class ReceiverSession(
                 if (raw is null) break;
                 var (keyNumber, block) = raw.Value;
                 LastTrafficUtc = time.GetUtcNow().UtcDateTime;
+                if (keyNumber != 0 && KeyNumber == 0 && SelectKeyByTrial(keyNumber, block) is { } first)
+                {
+                    TraceLine("<-", Describe(first));
+                    await _incoming.Writer.WriteAsync(first, ct);
+                    continue;
+                }
                 var key = ResolveKey(keyNumber);
                 S2Frame frame;
                 try
@@ -182,16 +188,48 @@ internal sealed class ReceiverSession(
                 : throw new ProtocolViolationException($"Schlüsselnummer wechselt innerhalb der Verbindung ({KeyNumber} → {keyNumber}).");
         }
 
-        var match = core.FindByKeyNumber(keyNumber, Role)
-            ?? throw new UnknownKeyException($"Unbekannte Schlüsselnummer {keyNumber} von {Remote}.");
+        var candidates = core.FindByKeyNumber(keyNumber, Role);
+        if (candidates.Count == 0)
+            throw new UnknownKeyException($"Unbekannte Schlüsselnummer {keyNumber} von {Remote}.");
+        var match = candidates[0];
         if (match.Path.Key is not { Length: 16 })
             throw new UnknownKeyException($"Für Schlüsselnummer {keyNumber} ist kein gültiger AES-128-Schlüssel hinterlegt.");
 
+        UseKey(keyNumber, match);
+        return _key;
+    }
+
+    private void UseKey(ushort keyNumber, (TransmitterConfig Transmitter, PathConfig Path) match)
+    {
         KeyNumber = keyNumber;
         _key = match.Path.Key;
         Transmitter = match.Transmitter;
         Path = match.Path;
-        return _key;
+    }
+
+    /// <summary>
+    /// Schlüsselnummern sind objektbezogen: Nutzen mehrere Objekte dieselbe Nummer, entscheidet das erste Telegramm.
+    /// Passend ist nur der Schlüssel, mit dem es fehlerfrei entschlüsselt (Prüfsumme) und als SYNC-Response auf
+    /// unseren Zähler antwortet (RC = TC + 1). Bei nur einem Kandidaten null – dann gilt der normale Weg mit Diagnose.
+    /// </summary>
+    private S2Frame? SelectKeyByTrial(ushort keyNumber, byte[] block)
+    {
+        var candidates = core.FindByKeyNumber(keyNumber, Role).Where(c => c.Path.Key is { Length: 16 }).ToList();
+        if (candidates.Count <= 1) return null;
+
+        foreach (var c in candidates)
+        {
+            S2Frame frame;
+            try { frame = S2Codec.Decode(keyNumber, block, c.Path.Key); }
+            catch (S2FrameException) { continue; }
+            if (frame.Ik != Ik.SyncResponse || frame.Rc != unchecked(_myTc + 1)) continue;
+
+            UseKey(keyNumber, c);
+            TraceLine("··", $"Schlüsselnummer {keyNumber} ist {candidates.Count} Objekten zugeordnet – Schlüssel von {c.Transmitter.SiteName} passt");
+            return frame;
+        }
+        TraceLine("!!", $"Schlüsselnummer {keyNumber}: keiner der {candidates.Count} hinterlegten Schlüssel passt ({string.Join(", ", candidates.Select(c => c.Transmitter.SiteName))}).");
+        throw new S2FrameException($"Schlüsselnummer {keyNumber}: keiner der {candidates.Count} hinterlegten Schlüssel passt.");
     }
 
     private async Task<S2Frame?> ReceiveAsync(TimeSpan timeout, CancellationToken ct)

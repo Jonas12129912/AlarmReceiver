@@ -76,6 +76,34 @@ public sealed class Vds2465ModuleTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Same_key_number_on_several_sites_is_resolved_by_the_matching_key()
+    {
+        var otherKey = Convert.FromHexString("000102030405060708090A0B0C0D0E0F");
+        PathConfig Path(byte[] key) => new(PathRole.Primary, ConnectionMode.Standing, true, true, 1, key, 1, 3);
+        _core.Transmitters.Add(new TransmitterConfig(1, "Objekt A", "1000", true, [Path(otherKey)]));
+        _core.Transmitters.Add(new TransmitterConfig(2, "Objekt B", "2000", true, [Path(Key)]));
+
+        await using var ate = new TransmitterSimulator("2000", 1, Key);
+        await ate.ConnectAsync("127.0.0.1", _primaryPort);
+        var test = await ate.SendTestMessageAsync().WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Contains(test, r => r.Type == RecordType.TestAcknowledge);
+        Assert.Contains(_core.Reports, r => r.Kind == ConnectionReportKind.Established && r.SiteId == 2);
+        Assert.All(_core.Messages, m => Assert.Equal(2, m.SiteId));
+    }
+
+    [Fact]
+    public void Generated_s2_keys_are_random_and_not_weak()
+    {
+        var keys = Enumerable.Range(0, 20).Select(_ => AlarmReceiver.Core.Services.SiteAdminService.GenerateS2Key()).ToList();
+        Assert.All(keys, k => Assert.Matches("^[0-9A-F]{32}$", k));
+        Assert.Equal(keys.Count, keys.Distinct().Count());
+        Assert.NotNull(AlarmReceiver.Core.Services.SiteAdminService.WeakKeyReason(new byte[16]));
+        Assert.NotNull(AlarmReceiver.Core.Services.SiteAdminService.WeakKeyReason(Convert.FromHexString("000102030405060708090A0B0C0D0E0F")));
+        Assert.Null(AlarmReceiver.Core.Services.SiteAdminService.WeakKeyReason(Key));
+    }
+
+    [Fact]
     public async Task Encrypted_standing_connection_handles_test_and_arm_messages()
     {
         AddTransmitter("4711", ConnectionMode.Standing, encrypted: true);
