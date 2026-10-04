@@ -23,6 +23,10 @@ namespace AlarmReceiver.Core.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("AreaName")
+                        .HasMaxLength(220)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("ConfiguredText")
                         .HasMaxLength(200)
                         .HasColumnType("TEXT");
@@ -30,9 +34,6 @@ namespace AlarmReceiver.Core.Data.Migrations
                     b.Property<string>("Details")
                         .HasMaxLength(1000)
                         .HasColumnType("TEXT");
-
-                    b.Property<bool>("IsCritical")
-                        .HasColumnType("INTEGER");
 
                     b.Property<int>("Kind")
                         .HasColumnType("INTEGER");
@@ -63,6 +64,9 @@ namespace AlarmReceiver.Core.Data.Migrations
                     b.Property<string>("RemoteEndPoint")
                         .HasMaxLength(100)
                         .HasColumnType("TEXT");
+
+                    b.Property<int>("Severity")
+                        .HasColumnType("INTEGER");
 
                     b.Property<int?>("SiteId")
                         .HasColumnType("INTEGER");
@@ -141,10 +145,44 @@ namespace AlarmReceiver.Core.Data.Migrations
                     b.ToTable("Users");
                 });
 
+            modelBuilder.Entity("AlarmReceiver.Core.Domain.ArmArea", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("ArmMonitoringEnabled")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("ArmMonitoringToleranceMinutes")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Number")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("SiteId")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SiteId", "Number")
+                        .IsUnique();
+
+                    b.ToTable("Areas");
+                });
+
             modelBuilder.Entity("AlarmReceiver.Core.Domain.ArmScheduleEntry", b =>
                 {
                     b.Property<int>("Id")
                         .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("AreaId")
                         .HasColumnType("INTEGER");
 
                     b.Property<TimeOnly?>("ArmBy")
@@ -162,10 +200,18 @@ namespace AlarmReceiver.Core.Data.Migrations
                     b.Property<int>("Mode")
                         .HasColumnType("INTEGER");
 
+                    b.Property<TimeOnly?>("MustDisarmFrom")
+                        .HasColumnType("TEXT");
+
+                    b.Property<TimeOnly?>("MustDisarmUntil")
+                        .HasColumnType("TEXT");
+
                     b.Property<int>("SiteId")
                         .HasColumnType("INTEGER");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("AreaId");
 
                     b.HasIndex("SiteId");
 
@@ -176,6 +222,9 @@ namespace AlarmReceiver.Core.Data.Migrations
                 {
                     b.Property<int>("Id")
                         .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("AreaId")
                         .HasColumnType("INTEGER");
 
                     b.Property<TimeOnly?>("ArmBy")
@@ -201,6 +250,12 @@ namespace AlarmReceiver.Core.Data.Migrations
                     b.Property<int>("Mode")
                         .HasColumnType("INTEGER");
 
+                    b.Property<TimeOnly?>("MustDisarmFrom")
+                        .HasColumnType("TEXT");
+
+                    b.Property<TimeOnly?>("MustDisarmUntil")
+                        .HasColumnType("TEXT");
+
                     b.Property<int>("SiteId")
                         .HasColumnType("INTEGER");
 
@@ -208,6 +263,8 @@ namespace AlarmReceiver.Core.Data.Migrations
                         .HasColumnType("TEXT");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("AreaId");
 
                     b.HasIndex("SiteId", "StartDate");
 
@@ -235,6 +292,12 @@ namespace AlarmReceiver.Core.Data.Migrations
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("Paused")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateOnly?>("PausedUntil")
                         .HasColumnType("TEXT");
 
                     b.Property<int>("SiteId")
@@ -335,7 +398,13 @@ namespace AlarmReceiver.Core.Data.Migrations
                         .HasMaxLength(500)
                         .HasColumnType("TEXT");
 
+                    b.Property<int?>("AreaId")
+                        .HasColumnType("INTEGER");
+
                     b.Property<bool>("ArmViolation")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("ArmViolationAreaId")
                         .HasColumnType("INTEGER");
 
                     b.Property<bool>("Enabled")
@@ -367,6 +436,8 @@ namespace AlarmReceiver.Core.Data.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("AreaId");
+
                     b.HasIndex("SiteId", "Number")
                         .IsUnique();
 
@@ -392,7 +463,14 @@ namespace AlarmReceiver.Core.Data.Migrations
                     b.Property<int>("Channel")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("ConditionKey")
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTime>("CreatedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("DelayedUntilUtc")
                         .HasColumnType("TEXT");
 
                     b.Property<long?>("EventId")
@@ -420,6 +498,8 @@ namespace AlarmReceiver.Core.Data.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("ConditionKey");
+
                     b.HasIndex("EventId");
 
                     b.HasIndex("SentUtc", "Abandoned");
@@ -433,10 +513,19 @@ namespace AlarmReceiver.Core.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
+                    b.Property<int?>("AreaId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Category")
+                        .HasColumnType("INTEGER");
+
                     b.Property<int>("Channel")
                         .HasColumnType("INTEGER");
 
                     b.Property<int>("ContactId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("DelayMinutes")
                         .HasColumnType("INTEGER");
 
                     b.Property<int?>("LineId")
@@ -452,6 +541,8 @@ namespace AlarmReceiver.Core.Data.Migrations
                         .HasColumnType("INTEGER");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("AreaId");
 
                     b.HasIndex("ContactId");
 
@@ -504,12 +595,6 @@ namespace AlarmReceiver.Core.Data.Migrations
                 {
                     b.Property<int>("Id")
                         .ValueGeneratedOnAdd()
-                        .HasColumnType("INTEGER");
-
-                    b.Property<bool>("ArmMonitoringEnabled")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<int>("ArmMonitoringToleranceMinutes")
                         .HasColumnType("INTEGER");
 
                     b.Property<string>("City")
@@ -720,10 +805,10 @@ namespace AlarmReceiver.Core.Data.Migrations
                     b.Navigation("Site");
                 });
 
-            modelBuilder.Entity("AlarmReceiver.Core.Domain.ArmScheduleEntry", b =>
+            modelBuilder.Entity("AlarmReceiver.Core.Domain.ArmArea", b =>
                 {
                     b.HasOne("AlarmReceiver.Core.Domain.Site", "Site")
-                        .WithMany("Schedule")
+                        .WithMany("Areas")
                         .HasForeignKey("SiteId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
@@ -731,13 +816,40 @@ namespace AlarmReceiver.Core.Data.Migrations
                     b.Navigation("Site");
                 });
 
+            modelBuilder.Entity("AlarmReceiver.Core.Domain.ArmScheduleEntry", b =>
+                {
+                    b.HasOne("AlarmReceiver.Core.Domain.ArmArea", "Area")
+                        .WithMany("Schedule")
+                        .HasForeignKey("AreaId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("AlarmReceiver.Core.Domain.Site", "Site")
+                        .WithMany("Schedule")
+                        .HasForeignKey("SiteId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Area");
+
+                    b.Navigation("Site");
+                });
+
             modelBuilder.Entity("AlarmReceiver.Core.Domain.CalendarOverride", b =>
                 {
+                    b.HasOne("AlarmReceiver.Core.Domain.ArmArea", "Area")
+                        .WithMany("Overrides")
+                        .HasForeignKey("AreaId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
                     b.HasOne("AlarmReceiver.Core.Domain.Site", "Site")
                         .WithMany("Overrides")
                         .HasForeignKey("SiteId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.Navigation("Area");
 
                     b.Navigation("Site");
                 });
@@ -784,11 +896,18 @@ namespace AlarmReceiver.Core.Data.Migrations
 
             modelBuilder.Entity("AlarmReceiver.Core.Domain.Line", b =>
                 {
+                    b.HasOne("AlarmReceiver.Core.Domain.ArmArea", "Area")
+                        .WithMany()
+                        .HasForeignKey("AreaId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.HasOne("AlarmReceiver.Core.Domain.Site", "Site")
                         .WithMany("Lines")
                         .HasForeignKey("SiteId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.Navigation("Area");
 
                     b.Navigation("Site");
                 });
@@ -805,6 +924,11 @@ namespace AlarmReceiver.Core.Data.Migrations
 
             modelBuilder.Entity("AlarmReceiver.Core.Domain.NotificationRule", b =>
                 {
+                    b.HasOne("AlarmReceiver.Core.Domain.ArmArea", "Area")
+                        .WithMany()
+                        .HasForeignKey("AreaId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
                     b.HasOne("AlarmReceiver.Core.Domain.Contact", "Contact")
                         .WithMany()
                         .HasForeignKey("ContactId")
@@ -821,6 +945,8 @@ namespace AlarmReceiver.Core.Data.Migrations
                         .HasForeignKey("SiteId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.Navigation("Area");
 
                     b.Navigation("Contact");
 
@@ -840,6 +966,13 @@ namespace AlarmReceiver.Core.Data.Migrations
                     b.Navigation("Site");
                 });
 
+            modelBuilder.Entity("AlarmReceiver.Core.Domain.ArmArea", b =>
+                {
+                    b.Navigation("Overrides");
+
+                    b.Navigation("Schedule");
+                });
+
             modelBuilder.Entity("AlarmReceiver.Core.Domain.Dashboard", b =>
                 {
                     b.Navigation("Sites");
@@ -852,6 +985,8 @@ namespace AlarmReceiver.Core.Data.Migrations
 
             modelBuilder.Entity("AlarmReceiver.Core.Domain.Site", b =>
                 {
+                    b.Navigation("Areas");
+
                     b.Navigation("Contacts");
 
                     b.Navigation("Lines");

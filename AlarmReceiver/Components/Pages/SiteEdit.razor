@@ -50,6 +50,9 @@ else if (_site is not null)
             case "securip":
                 <SiteSecurIpTab Site="_site" CanEdit="_isAdmin" OnSaved="ReloadAsync" />
                 break;
+            case "areas":
+                <SiteAreasTab Site="_site" CanEdit="_isAdmin" OnSaved="ReloadAsync" />
+                break;
             case "lines":
                 <SiteLinesTab Site="_site" CanEdit="_isAdmin" OnSaved="ReloadAsync" />
                 break;
@@ -73,7 +76,7 @@ else if (_site is not null)
     private static readonly (string, string)[] Tabs =
     [
         ("status", "Status"), ("master", "Stammdaten"), ("contacts", "Ansprechpartner"), ("paths", "Übertragungswege"), ("securip", "SecurIP"),
-        ("lines", "Meldelinien"), ("notify", "Benachrichtigung"), ("schedule", "Zeitfenster"), ("calendar", "Kalender"),
+        ("areas", "Sicherungsbereiche"), ("lines", "Meldelinien"), ("notify", "Benachrichtigung"), ("schedule", "Zeitfenster"), ("calendar", "Kalender"),
     ];
 
     private Site? _site;

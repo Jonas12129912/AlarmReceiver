@@ -1,0 +1,85 @@
+@* Signalton bei eingehenden Alarmen, Zeitfensterverletzungen und Störungen; Schalter in der Kopfzeile. *@
+@implements IDisposable
+@inject LiveUpdates Live
+@inject IJSRuntime JS
+
+<button class="linkbtn soundtoggle" title="@Title" @onclick="ToggleAsync">@(_enabled ? (_ready ? "🔔 Ton an" : "🔔 Ton an (klicken)") : "🔕 Ton aus")</button>
+
+@code {
+    private bool _enabled, _ready;
+    private string? _pending;
+    private readonly object _lock = new();
+    private Timer? _timer;
+
+    private string Title => _enabled && !_ready
+        ? "Der Browser gibt Töne erst nach einem Klick auf der Seite frei."
+        : "Signalton bei Alarm (Sirene), unerlaubter Scharf/Unscharf-Schaltung (Pieptöne) und Störung (weicher Doppelton)";
+
+    protected override void OnInitialized() => Live.EventStored += OnEvent;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try
+        {
+            _enabled = await JS.InvokeAsync<bool>("arSound.enabled");
+            _ready = await JS.InvokeAsync<bool>("arSound.ready");
+            _timer = new Timer(_ => _ = InvokeAsync(FlushAsync), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
+            StateHasChanged();
+        }
+        catch (JSException) { /* Skript nicht geladen */ }
+    }
+
+    private static int Rank(string? kind) => kind switch { "alarm" => 3, "arm" => 2, "fault" => 1, _ => 0 };
+
+    /// <summary>Ereignisse kommen aus dem Kerndienst; je Sekunde wird höchstens der wichtigste Ton gespielt.</summary>
+    private void OnEvent(AlarmEvent e)
+    {
+        var kind = e.Severity switch
+        {
+            EventSeverity.Alarm => "alarm",
+            EventSeverity.ArmViolation => "arm",
+            EventSeverity.Fault => "fault",
+            _ => null,
+        };
+        if (kind is null) return;
+        lock (_lock)
+        {
+            if (Rank(kind) > Rank(_pending)) _pending = kind;
+        }
+    }
+
+    private async Task FlushAsync()
+    {
+        string? kind;
+        lock (_lock)
+        {
+            kind = _pending;
+            _pending = null;
+        }
+        if (kind is null && (!_enabled || _ready)) return;
+        try
+        {
+            bool ready = await JS.InvokeAsync<bool>("arSound.ready");
+            if (kind is not null) await JS.InvokeAsync<bool>("arSound.play", kind);
+            if (ready != _ready)
+            {
+                _ready = ready;
+                StateHasChanged();
+            }
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or TaskCanceledException or ObjectDisposedException) { }
+    }
+
+    private async Task ToggleAsync()
+    {
+        _enabled = await JS.InvokeAsync<bool>("arSound.setEnabled", !_enabled);
+        _ready = await JS.InvokeAsync<bool>("arSound.ready");
+    }
+
+    public void Dispose()
+    {
+        Live.EventStored -= OnEvent;
+        _timer?.Dispose();
+    }
+}

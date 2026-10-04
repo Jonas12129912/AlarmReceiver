@@ -59,12 +59,7 @@ public class Site
     [MaxLength(4)]
     public string? HolidayRegion { get; set; }
 
-    /// <summary>Überwachung des Scharf/Unscharf-Zeitfensters aktiv.</summary>
-    public bool ArmMonitoringEnabled { get; set; }
-
-    /// <summary>Toleranz in Minuten, bevor eine Zeitfensterverletzung gemeldet wird.</summary>
-    public int ArmMonitoringToleranceMinutes { get; set; } = 5;
-
+    public List<ArmArea> Areas { get; set; } = [];
     public List<Contact> Contacts { get; set; } = [];
     public List<Line> Lines { get; set; } = [];
     public List<TransmissionPath> Paths { get; set; } = [];
@@ -93,6 +88,39 @@ public class Contact
     [MaxLength(254), EmailAddress] public string? Email { get; set; }
     [MaxLength(40)] public string? MobilePhone { get; set; }
     public int SortOrder { get; set; }
+
+    /// <summary>Benachrichtigungen pausiert (z. B. Urlaub), die Zuordnungen bleiben erhalten.</summary>
+    public bool Paused { get; set; }
+
+    /// <summary>Pause endet nach diesem Tag automatisch (null = bis zur Aufhebung).</summary>
+    public DateOnly? PausedUntil { get; set; }
+
+    public bool IsPausedOn(DateOnly date) => Paused && (PausedUntil is null || date <= PausedUntil);
+}
+
+/// <summary>Sicherungsbereich eines Objekts mit eigenem Scharf/Unscharf-Zeitplan. Jedes Objekt hat mindestens einen.</summary>
+public class ArmArea
+{
+    public int Id { get; set; }
+    public int SiteId { get; set; }
+    public Site? Site { get; set; }
+
+    /// <summary>Nummer des Sicherungsbereichs (1, 2, …).</summary>
+    public int Number { get; set; }
+
+    [Required, MaxLength(200)]
+    public string Name { get; set; } = "";
+
+    /// <summary>Überwachung des Scharf/Unscharf-Zeitfensters aktiv.</summary>
+    public bool ArmMonitoringEnabled { get; set; }
+
+    /// <summary>Toleranz in Minuten, bevor eine Zeitfensterverletzung gemeldet wird.</summary>
+    public int ArmMonitoringToleranceMinutes { get; set; } = 5;
+
+    public List<ArmScheduleEntry> Schedule { get; set; } = [];
+    public List<CalendarOverride> Overrides { get; set; } = [];
+
+    public string Label => $"SB {Number}" + (string.IsNullOrWhiteSpace(Name) ? "" : $" {Name}");
 }
 
 /// <summary>Meldelinie 1–255 eines Objekts inkl. aktuellem Zustand.</summary>
@@ -106,6 +134,10 @@ public class Line
     public int Number { get; set; }
 
     public LineType Type { get; set; }
+
+    /// <summary>Sicherungsbereich; null = gehört zu allen Bereichen (bereichsübergreifend).</summary>
+    public int? AreaId { get; set; }
+    public ArmArea? Area { get; set; }
 
     [MaxLength(200)]
     public string Text { get; set; } = "";
@@ -127,6 +159,9 @@ public class Line
 
     /// <summary>Nur Scharf/Unscharf-Linien: aktuell bestehende Zeitfensterverletzung.</summary>
     public bool ArmViolation { get; set; }
+
+    /// <summary>Sicherungsbereich, dessen Zeitfenster verletzt ist (bei bereichsübergreifenden Linien maßgeblich für die Benachrichtigung).</summary>
+    public int? ArmViolationAreaId { get; set; }
 
     public List<NotificationRule> NotificationRules { get; set; } = [];
 }
@@ -186,12 +221,15 @@ public class TransmissionPath
             : TestIntervalSeconds;
 }
 
-/// <summary>Regelmäßiges Zeitfenster je Wochentag bzw. für Feiertage.</summary>
+/// <summary>Regelmäßiges Zeitfenster je Wochentag bzw. für Feiertage eines Sicherungsbereichs.</summary>
 public class ArmScheduleEntry
 {
     public int Id { get; set; }
     public int SiteId { get; set; }
     public Site? Site { get; set; }
+
+    public int AreaId { get; set; }
+    public ArmArea? Area { get; set; }
 
     public ScheduleDayKind Kind { get; set; }
 
@@ -200,19 +238,28 @@ public class ArmScheduleEntry
 
     public ArmWindowMode Mode { get; set; } = ArmWindowMode.Unmonitored;
 
-    /// <summary>Beginn des Zeitfensters, in dem unscharf geschaltet sein darf.</summary>
+    /// <summary>Beginn des Zeitfensters, in dem unscharf geschaltet sein darf (optional).</summary>
     public TimeOnly? DisarmFrom { get; set; }
 
     /// <summary>Ende des Zeitfensters; danach muss scharf geschaltet sein.</summary>
     public TimeOnly? ArmBy { get; set; }
+
+    /// <summary>Beginn der Zeit, in der unscharf geschaltet sein muss (optional).</summary>
+    public TimeOnly? MustDisarmFrom { get; set; }
+
+    /// <summary>Ende der Pflicht-Unscharfzeit.</summary>
+    public TimeOnly? MustDisarmUntil { get; set; }
 }
 
-/// <summary>Abweichung vom Regelzeitplan für einen Kalendertag oder einen Zeitraum.</summary>
+/// <summary>Abweichung vom Regelzeitplan eines Sicherungsbereichs für einen Kalendertag oder einen Zeitraum.</summary>
 public class CalendarOverride
 {
     public int Id { get; set; }
     public int SiteId { get; set; }
     public Site? Site { get; set; }
+
+    public int AreaId { get; set; }
+    public ArmArea? Area { get; set; }
 
     public DateOnly StartDate { get; set; }
     public DateOnly EndDate { get; set; }
@@ -220,6 +267,8 @@ public class CalendarOverride
     public ArmWindowMode Mode { get; set; } = ArmWindowMode.Window;
     public TimeOnly? DisarmFrom { get; set; }
     public TimeOnly? ArmBy { get; set; }
+    public TimeOnly? MustDisarmFrom { get; set; }
+    public TimeOnly? MustDisarmUntil { get; set; }
 
     [MaxLength(500)]
     public string? Comment { get; set; }
@@ -246,15 +295,30 @@ public class CustomHoliday
     public Site? Site { get; set; }
 }
 
-/// <summary>Benachrichtigung eines Ansprechpartners. LineId = null: Systemereignisse des Objekts (Wegausfall, Zeitfenster).</summary>
+/// <summary>
+/// Benachrichtigung eines Ansprechpartners für eine Zeile der Matrix: eine Meldelinie (Category = Line, LineId)
+/// oder ein Systemereignis (Wegausfall je Weg, Gesamtausfall, Zeitfenster je Sicherungsbereich, Gerätemeldungen).
+/// </summary>
 public class NotificationRule
 {
     public int Id { get; set; }
     public int SiteId { get; set; }
     public Site? Site { get; set; }
 
+    public NotificationCategory Category { get; set; }
+
     public int? LineId { get; set; }
     public Line? Line { get; set; }
+
+    /// <summary>Nur Category = ArmWindow: Sicherungsbereich.</summary>
+    public int? AreaId { get; set; }
+    public ArmArea? Area { get; set; }
+
+    /// <summary>
+    /// Verzögerung der Benachrichtigung bei Auslösung in Minuten (gilt für die ganze Zeile). Wird das Ereignis
+    /// vorher zurückgesetzt, entfallen Auslöse- und Rücksetzbenachrichtigung.
+    /// </summary>
+    public int DelayMinutes { get; set; }
 
     public int ContactId { get; set; }
     public Contact? Contact { get; set; }
@@ -280,6 +344,10 @@ public class AlarmEvent
     public PathRole? Path { get; set; }
 
     [MaxLength(200)] public string? SiteName { get; set; }
+
+    /// <summary>Sicherungsbereich der Linie bzw. des Zeitfensters (Anzeige), null = alle Bereiche bzw. ohne Bezug.</summary>
+    [MaxLength(220)] public string? AreaName { get; set; }
+
     [MaxLength(200)] public string? ConfiguredText { get; set; }
     [MaxLength(500)] public string? TransmittedText { get; set; }
     [MaxLength(1000)] public string? Details { get; set; }
@@ -297,8 +365,8 @@ public class AlarmEvent
     [MaxLength(100)] public string? RemoteEndPoint { get; set; }
     [MaxLength(4000)] public string? Raw { get; set; }
 
-    /// <summary>Ereignis gilt als „rot“ (Alarm, Störung, Ausfall).</summary>
-    public bool IsCritical { get; set; }
+    /// <summary>Einstufung für Farbe und Signalton.</summary>
+    public EventSeverity Severity { get; set; }
 }
 
 public class AppUser
@@ -392,6 +460,12 @@ public class NotificationOutbox
     public DateTime CreatedUtc { get; set; }
     public DateTime? SentUtc { get; set; }
     public DateTime? NextAttemptUtc { get; set; }
+
+    /// <summary>Verzögerte Auslösebenachrichtigung: frühester Versand. Wird vorher zurückgesetzt, wird sie verworfen.</summary>
+    public DateTime? DelayedUntilUtc { get; set; }
+
+    /// <summary>Zustand, auf den sich die Benachrichtigung bezieht (z. B. „line:12“) – verknüpft Auslösung und Rücksetzung.</summary>
+    [MaxLength(100)] public string? ConditionKey { get; set; }
     public int Attempts { get; set; }
     [MaxLength(1000)] public string? LastError { get; set; }
     public bool Abandoned { get; set; }

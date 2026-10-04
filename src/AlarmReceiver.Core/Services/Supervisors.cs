@@ -41,6 +41,7 @@ public sealed class PathSupervisor(AlarmProcessor processor, TimeProvider time, 
             var site = group.First().Site!;
             var primary = group.FirstOrDefault(p => p.Role == PathRole.Primary);
             var secondary = group.FirstOrDefault(p => p.Role == PathRole.Secondary);
+            bool redundant = group.Count() > 1;
 
             foreach (var path in group.OrderBy(p => p.Role))
             {
@@ -52,19 +53,10 @@ public sealed class PathSupervisor(AlarmProcessor processor, TimeProvider time, 
                 path.FailedSinceUtc = ctx.NowUtc;
 
                 var details = reason;
-                if (path.Role == PathRole.Primary && secondary is { Enabled: true })
-                {
-                    details += secondary.IsFailed
-                        ? " – Gesamtausfall: auch der Sekundärweg ist gestört."
-                        : secondary.TestIntervalPrimaryFailedSeconds is > 0
-                            ? $" – Sekundärweg wird jetzt mit Testintervall {FormatInterval(secondary.TestIntervalPrimaryFailedSeconds.Value)} überwacht."
-                            : "";
-                }
-                else if (path.Role == PathRole.Secondary && primary is { IsFailed: true })
-                {
-                    details += " – Gesamtausfall: auch der Primärweg ist gestört.";
-                }
+                if (path.Role == PathRole.Primary && secondary is { IsFailed: false, TestIntervalPrimaryFailedSeconds: > 0 })
+                    details += $" – Sekundärweg wird jetzt mit Testintervall {FormatInterval(secondary.TestIntervalPrimaryFailedSeconds.Value)} überwacht.";
 
+                // Redundante Aufschaltung: Ausfall eines Wegs ist eine Störung; nicht redundant: Alarm.
                 var e = ctx.AddEvent(new AlarmEvent
                 {
                     Kind = EventKind.PathFailure,
@@ -72,10 +64,23 @@ public sealed class PathSupervisor(AlarmProcessor processor, TimeProvider time, 
                     SiteName = site.Name,
                     Path = path.Role,
                     Details = details,
-                    IsCritical = true,
+                    Severity = redundant ? EventSeverity.Fault : EventSeverity.Alarm,
                 });
-                await ctx.NotifyAsync(site, e, null, activation: true);
+                await ctx.NotifyAsync(site, e, NotificationTarget.ForPath(site.Id, path.Role), activation: true);
                 ctx.StateChanged = true;
+
+                if (group.All(p => p.IsFailed))
+                {
+                    var total = ctx.AddEvent(new AlarmEvent
+                    {
+                        Kind = EventKind.TotalPathFailure,
+                        SiteId = site.Id,
+                        SiteName = site.Name,
+                        Details = redundant ? "Alle Übertragungswege sind gestört." : "Der einzige Übertragungsweg ist gestört.",
+                        Severity = EventSeverity.Alarm,
+                    });
+                    await ctx.NotifyAsync(site, total, NotificationTarget.TotalFailure(site.Id), activation: true);
+                }
             }
         }
     }
@@ -139,51 +144,59 @@ public sealed class ArmWindowMonitor(AlarmProcessor processor, TimeProvider time
     public static async Task CheckAsync(AlarmProcessor.WorkContext ctx)
     {
         // Nur Linien mit bekanntem Zustand prüfen, sonst würden neu angelegte Linien sofort als Verletzung gelten.
-        var lines = await ctx.Db.Lines.Include(l => l.Site)
-            .Where(l => l.Type == LineType.ArmState && l.Enabled && l.LastChangeUtc != null
-                        && l.Site!.Enabled && l.Site.ArmMonitoringEnabled)
+        var lines = await ctx.Db.Lines.Include(l => l.Site).ThenInclude(s => s!.Areas).Include(l => l.Area)
+            .Where(l => l.Type == LineType.ArmState && l.Enabled && l.LastChangeUtc != null && !l.ArmViolation
+                        && l.Site!.Enabled && l.Site.Areas.Any(a => a.ArmMonitoringEnabled))
             .ToListAsync(ctx.Ct);
 
-        var localTime = TimeOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(ctx.NowUtc, ctx.TimeZone));
-        foreach (var group in lines.GroupBy(l => l.SiteId))
+        foreach (var line in lines)
         {
-            var site = group.First().Site!;
-            var day = await ResolveTodayAsync(ctx, site);
-            bool allowed = ArmScheduleResolver.DisarmAllowed(day, localTime, TimeSpan.FromMinutes(site.ArmMonitoringToleranceMinutes));
-            if (allowed) continue;
+            var site = line.Site!;
+            if (await FindViolationAsync(ctx, site, line, armed: line.IsActive) is not { } v) continue;
 
-            foreach (var line in group.Where(l => !l.IsActive && !l.ArmViolation))
+            line.ArmViolation = true;
+            line.ArmViolationAreaId = v.Area.Id;
+            var e = ctx.AddEvent(new AlarmEvent
             {
-                line.ArmViolation = true;
-                var e = ctx.AddEvent(new AlarmEvent
-                {
-                    Kind = EventKind.ArmWindowNotArmed,
-                    SiteId = site.Id,
-                    SiteName = site.Name,
-                    LineNumber = line.Number,
-                    LineType = line.Type,
-                    ConfiguredText = line.Text,
-                    Details = $"Zeitfenster heute: {day}",
-                    IsCritical = true,
-                });
-                await ctx.NotifyAsync(site, e, null, activation: true);
-                ctx.StateChanged = true;
-            }
+                Kind = line.IsActive ? EventKind.ArmWindowNotDisarmed : EventKind.ArmWindowNotArmed,
+                SiteId = site.Id,
+                SiteName = site.Name,
+                AreaName = v.Area.Label,
+                LineNumber = line.Number,
+                LineType = line.Type,
+                ConfiguredText = line.Text,
+                Details = $"Zeitfenster heute: {v.Day}",
+                Severity = EventSeverity.ArmViolation,
+            });
+            await ctx.NotifyAsync(site, e, NotificationTarget.ArmWindow(v.Area.Id, line.Id), activation: true);
+            ctx.StateChanged = true;
         }
     }
 
-    /// <summary>Ermittelt das heutige Zeitfenster eines Objekts (lokale Zeit).</summary>
-    public static async Task<DaySchedule> ResolveTodayAsync(AlarmProcessor.WorkContext ctx, Site site)
+    /// <summary>
+    /// Prüft den Zustand einer Scharf/Unscharf-Linie gegen die Zeitfenster ihrer Sicherungsbereiche (bereichsübergreifende
+    /// Linien gegen alle Bereiche) und liefert die erste Verletzung. <paramref name="site"/> muss mit Bereichen geladen sein.
+    /// </summary>
+    public static async Task<(ArmArea Area, DaySchedule Day)?> FindViolationAsync(AlarmProcessor.WorkContext ctx, Site site, Line line, bool armed)
     {
-        var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(ctx.NowUtc, ctx.TimeZone));
-        return await ResolveAsync(ctx.Db, site, today, ctx.Ct);
+        var local = TimeZoneInfo.ConvertTimeFromUtc(ctx.NowUtc, ctx.TimeZone);
+        var time = TimeOnly.FromDateTime(local);
+        var areas = site.Areas.Where(a => a.ArmMonitoringEnabled && (line.AreaId is null || a.Id == line.AreaId)).OrderBy(a => a.Number);
+        foreach (var area in areas)
+        {
+            var day = await ResolveAsync(ctx.Db, site, area, DateOnly.FromDateTime(local), ctx.Ct);
+            var tolerance = TimeSpan.FromMinutes(area.ArmMonitoringToleranceMinutes);
+            bool allowed = armed ? ArmScheduleResolver.ArmAllowed(day, time, tolerance) : ArmScheduleResolver.DisarmAllowed(day, time, tolerance);
+            if (!allowed) return (area, day);
+        }
+        return null;
     }
 
-    public static async Task<DaySchedule> ResolveAsync(Data.AlarmDbContext db, Site site, DateOnly date, CancellationToken ct)
+    public static async Task<DaySchedule> ResolveAsync(Data.AlarmDbContext db, Site site, ArmArea area, DateOnly date, CancellationToken ct)
     {
-        var schedule = await db.ScheduleEntries.AsNoTracking().Where(e => e.SiteId == site.Id).ToListAsync(ct);
+        var schedule = await db.ScheduleEntries.AsNoTracking().Where(e => e.AreaId == area.Id).ToListAsync(ct);
         var overrides = await db.CalendarOverrides.AsNoTracking()
-            .Where(o => o.SiteId == site.Id && o.StartDate <= date && o.EndDate >= date).ToListAsync(ct);
+            .Where(o => o.AreaId == area.Id && o.StartDate <= date && o.EndDate >= date).ToListAsync(ct);
         var custom = await db.CustomHolidays.AsNoTracking()
             .Where(h => h.Date == date && (h.SiteId == null || h.SiteId == site.Id)).ToListAsync(ct);
         var region = site.HolidayRegion;

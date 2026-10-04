@@ -1,0 +1,82 @@
+@inject SiteAdminService Admin
+
+<div class="card">
+    <p class="muted">
+        Jeder Sicherungsbereich hat eigene Zeitfenster und Kalenderabweichungen (Reiter „Zeitfenster“ und „Kalender“).
+        Meldelinien werden im Reiter „Meldelinien“ einem Bereich oder allen Bereichen zugeordnet. Eine
+        bereichsübergreifende Scharf/Unscharf-Linie wird gegen die Zeitfenster aller Bereiche geprüft.
+    </p>
+    <fieldset disabled="@(!CanEdit)">
+        <table class="grid">
+            <thead><tr><th>Nr.</th><th>Name</th><th>Zeitfenster überwachen</th><th>Toleranz (Minuten)</th><th></th></tr></thead>
+            <tbody>
+                @foreach (var a in _areas)
+                {
+                    <tr @key="a">
+                        <td><input type="number" min="1" max="99" @bind="a.Number" class="short" /></td>
+                        <td><input @bind="a.Name" maxlength="200" class="wide" /></td>
+                        <td><input type="checkbox" @bind="a.ArmMonitoringEnabled" /></td>
+                        <td><input type="number" min="0" max="240" @bind="a.ArmMonitoringToleranceMinutes" class="short" /></td>
+                        <td>
+                            <button class="btn small danger" disabled="@(_areas.Count == 1)" @onclick="() => _areas.Remove(a)"
+                                    title="Zeitplan, Kalender und Benachrichtigungen des Bereichs werden gelöscht, seine Linien gehören danach zu allen Bereichen.">✕</button>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </fieldset>
+
+    @if (_removing)
+    {
+        <div class="alert warn">Beim Speichern werden Zeitplan, Kalender und Benachrichtigungen entfernter Bereiche gelöscht; ihre Linien gehören danach zu allen Bereichen.</div>
+    }
+    @if (_error is not null) { <div class="alert error">@_error</div> }
+    @if (_saved) { <div class="alert ok">Gespeichert.</div> }
+
+    @if (CanEdit)
+    {
+        <div class="actions">
+            <button class="btn" @onclick="Add">Bereich hinzufügen</button>
+            <button class="btn primary" @onclick="SaveAsync">Speichern</button>
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Site Site { get; set; } = default!;
+    [Parameter] public bool CanEdit { get; set; }
+    [Parameter] public EventCallback OnSaved { get; set; }
+
+    private List<ArmArea> _areas = [];
+    private string? _error;
+    private bool _saved;
+
+    private bool _removing => Site.Areas.Any(a => _areas.All(x => x.Id != a.Id));
+
+    protected override void OnParametersSet() =>
+        _areas = Site.Areas.OrderBy(a => a.Number)
+            .Select(a => new ArmArea
+            {
+                Id = a.Id, Number = a.Number, Name = a.Name,
+                ArmMonitoringEnabled = a.ArmMonitoringEnabled, ArmMonitoringToleranceMinutes = a.ArmMonitoringToleranceMinutes,
+            })
+            .ToList();
+
+    private void Add()
+    {
+        int next = _areas.Count == 0 ? 1 : _areas.Max(a => a.Number) + 1;
+        _areas.Add(new ArmArea { Number = next, Name = $"Bereich {next}", ArmMonitoringToleranceMinutes = 5 });
+    }
+
+    private async Task SaveAsync()
+    {
+        _saved = false;
+        _error = await Admin.SaveAreasAsync(Site.Id, _areas);
+        if (_error is null)
+        {
+            _saved = true;
+            await OnSaved.InvokeAsync();
+        }
+    }
+}

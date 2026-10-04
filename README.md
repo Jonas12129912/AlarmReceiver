@@ -51,7 +51,7 @@ Umgesetzt nach VdS 2465:1999-03, Ergänzungen S1:2001-05 und S2:2006-06 (Abschni
 | Funktionsüberwachung t3 | 20 s | Überwachungszeit je Weg, Standard 20 s (max. 180 s = SP4) |
 | Wiederholungen n1 | 3 | `Retries` |
 | Routinemeldung stehend / bedarfsgesteuert | 25 h / 5 h | Testintervall je Weg |
-| DP4 Zweitweg bei Ausfall des Erstwegs | 90 s | „Überwachung bei Ausfall des Primärwegs“ |
+| DP4 Zweitweg bei Ausfall des Erstwegs | 90 s | „Testmeldungsintervall bei Ausfall des Primärwegs“ (S2); SecurIP: Zweitweg mit Poll/Überwachungszeit des Erstwegs |
 | Verfügbarkeit | ≥ 97 % | Auswertung 7/30 Tage je Weg im Objektstatus |
 
 Jede quittierte Meldung gilt als Lebenszeichen (VdS 2471 4.3). Abweichungen von den Vorgaben werden in der
@@ -108,8 +108,8 @@ Datenverzeichnis abgelegt (die Datei selbst ist nicht Teil des Repositorys). Dam
 Meldungsart (VdS 2465 Teil 1, beide Module) Klartext, Zustand und Kategorie in Meldungsliste, E-Mail und CSV-Export;
 die Meldungsart wird je Ereignis gespeichert, sodass auch ältere Meldungen nach dem Einlesen Klartexte zeigen.
 Im Reiter „Meldelinien“ werden gemeldete, aber nicht angelegte Linien mit Typ- und Textvorschlag angeboten
-(Brand/Überfall/Einbruch/Medizin → Alarm, Sabotage/Störung/Gerät → Störung, Sicherungs-/Internbereich →
-Scharf/Unscharf, sonst Technisch). Teil 5 ändert das Übertragungsprotokoll nicht.
+(Brand → Brand, Überfall bzw. Einbruch, Sabotage bzw. Störung, Wasser/Gas/Technik, Gerät → Störung,
+Sicherungs-/Internbereich → Scharf/Unscharf bzw. Abschaltung, Medizin → Alarm, sonst allgemeine Meldung). Teil 5 ändert das Übertragungsprotokoll nicht.
 
 ## Einsatzzweck
 
@@ -125,11 +125,34 @@ VdS-SecurIP (VdS 2465 Teile 2–5) vorgeschrieben.
 
 Erstanmeldung: `admin` / Passwort aus `AlarmReceiver:InitialAdminPassword` (Standard `admin`) – sofort unter „Mein Konto“ ändern.
 
-## Scharf/Unscharf-Zeitfenster
+## Meldelinien und Einstufung
 
-Je Wochentag und für Feiertage: Zeitfenster, in dem unscharf sein darf („ganztägig scharf“ / „keine Überwachung“ möglich).
+Linienarten: Einbruch, Überfall, Sabotage, Brand, Wasser, Gas, Alarm (rot); Störung, technische Meldung, Abschaltung
+(gelb); allgemeine Meldung (neutral); Scharf/Unscharf. Übertragungswege: Bei mehreren Wegen ist der Ausfall eines Wegs
+eine Störung (gelb), der Ausfall aller Wege zusätzlich ein „Gesamtausfall“ (Alarm, rot); bei nur einem Weg ist der
+Ausfall ein Alarm. Die Weboberfläche gibt je Browser schaltbar Signaltöne aus: Alarm (Sirene), Zeitfensterverletzung
+(Pieptöne), Störung (Doppelton).
+
+## Sicherungsbereiche und Scharf/Unscharf-Zeitfenster
+
+Jedes Objekt hat einen oder mehrere Sicherungsbereiche mit eigenem Wochenplan, Kalender, Überwachungsschalter und
+Toleranz. Meldelinien gehören zu einem Bereich oder zu allen; eine bereichsübergreifende Scharf/Unscharf-Linie wird
+gegen die Zeitfenster aller Bereiche geprüft.
+
+Je Wochentag und für Feiertage: „keine Überwachung“, „ganztägig scharf“ oder „Zeitfenster“ mit optional
+„unscharf zulässig von–bis“ (außerhalb muss scharf sein) und optional „muss unscharf von–bis“ (darin darf nicht scharf
+sein); überwacht wird nur, was angegeben ist.
 Vorrang: Einzeltag-Abweichung → Zeitraum-Abweichung (kürzester zuerst) → Feiertag (gesetzlich je Bundesland oder eigener) → Wochentag.
-Gemeldet werden Unscharfschaltung außerhalb des Fensters und nicht rechtzeitige Scharfschaltung (nach Toleranz).
+Gemeldet werden Unscharf- bzw. Scharfschaltung zur unzulässigen Zeit und nicht rechtzeitiges Scharf- bzw.
+Unscharfschalten (nach Toleranz).
+
+## Benachrichtigung
+
+Matrix aus Ereigniszeilen (Störung Primär-/Sekundärweg, Gesamtausfall, Zeitfensterverletzung je Bereich,
+Gerätemeldungen, jede Meldelinie) und Ansprechpartnern, je Kanal bei Auslösung (A) und Rücksetzung (R). Je Zeile ist
+eine Verzögerung einstellbar: Ist das Ereignis vor Ablauf zurückgesetzt, entfallen beide Nachrichten. Ansprechpartner
+lassen sich pausieren (optional bis zu einem Datum). SMS ist im Datenmodell und in der Matrix vorbereitet
+(`NotificationChannel.Sms`, Mobilnummer), der Versand ist noch nicht implementiert.
 
 ## Betrieb
 

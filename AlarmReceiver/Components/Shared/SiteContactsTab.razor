@@ -1,10 +1,12 @@
 @inject SiteAdminService Admin
 
 <div class="card">
-    <p class="muted">Bis zu @Site.MaxContacts Ansprechpartner. Welcher Ansprechpartner bei welcher Linie benachrichtigt wird, wird im Reiter „Benachrichtigung“ festgelegt.</p>
+    <p class="muted">Bis zu @Site.MaxContacts Ansprechpartner. Welcher Ansprechpartner bei welcher Linie benachrichtigt wird, wird im Reiter „Benachrichtigung“ festgelegt.
+        Ein <strong>pausierter</strong> Ansprechpartner (z. B. Urlaub) erhält keine Nachrichten, seine Zuordnungen bleiben erhalten;
+        mit Datum endet die Pause nach diesem Tag automatisch. Die Mobilnummer wird für den geplanten SMS-Versand verwendet.</p>
     <fieldset disabled="@(!CanEdit)">
         <table class="grid">
-            <thead><tr><th>#</th><th>Name *</th><th>Funktion</th><th>E-Mail</th><th>Mobilnummer</th><th></th></tr></thead>
+            <thead><tr><th>#</th><th>Name *</th><th>Funktion</th><th>E-Mail</th><th>Mobilnummer</th><th title="Keine Benachrichtigungen, die Zuordnungen bleiben erhalten">pausiert</th><th>bis einschl.</th><th></th></tr></thead>
             <tbody>
                 @for (int i = 0; i < _contacts.Count; i++)
                 {
@@ -16,6 +18,8 @@
                         <td><input @bind="c.Function" maxlength="100" /></td>
                         <td><input type="email" @bind="c.Email" maxlength="254" /></td>
                         <td><input type="tel" @bind="c.MobilePhone" maxlength="40" /></td>
+                        <td><input type="checkbox" @bind="c.Paused" /></td>
+                        <td><input type="date" @bind="c.PausedUntil" disabled="@(!c.Paused)" title="leer = bis zur Aufhebung" /></td>
                         <td class="nowrap">
                             <button class="btn small" disabled="@(idx == 0)" @onclick="() => Move(idx, -1)">▲</button>
                             <button class="btn small" disabled="@(idx == _contacts.Count - 1)" @onclick="() => Move(idx, 1)">▼</button>
@@ -50,7 +54,11 @@
 
     protected override void OnParametersSet() =>
         _contacts = Site.Contacts.OrderBy(c => c.SortOrder)
-            .Select(c => new Contact { Id = c.Id, Name = c.Name, Function = c.Function, Email = c.Email, MobilePhone = c.MobilePhone })
+            .Select(c => new Contact
+            {
+                Id = c.Id, Name = c.Name, Function = c.Function, Email = c.Email, MobilePhone = c.MobilePhone,
+                Paused = c.Paused, PausedUntil = c.PausedUntil,
+            })
             .ToList();
 
     private void Move(int i, int delta) => (_contacts[i], _contacts[i + delta]) = (_contacts[i + delta], _contacts[i]);

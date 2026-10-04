@@ -11,7 +11,7 @@
                 @foreach (var p in _paths)
                 {
                     <tr class="@(p.Enabled ? "" : "disabled")">
-                        <td><span class="lamp @(p.IsFailed ? "red" : "green")"></span></td>
+                        <td><span class="lamp @Format.Color(Format.PathSeverity(p, _paths))"></span></td>
                         <td>@Format.Role(p.Role)</td>
                         <td>@Format.Mode(p.Mode)@(Site.Protocol == ReceiverProtocol.VdsSecurIp ? ", VdS-SecurIP" : p.Encrypted ? $", verschlüsselt (Nr. {p.KeyNumber})" : "")</td>
                         <td>@(p.IsConnected ? $"verbunden ({p.RemoteEndPoint})" : "–")</td>
@@ -23,7 +23,10 @@
                 }
             </tbody>
         </table>
-        <p class="muted">Zeitfenster heute: @_today</p>
+        @foreach (var (label, text) in _today)
+        {
+            <p class="muted">Zeitfenster heute@(label is null ? "" : $" {label}"): @text</p>
+        }
     </div>
 
     <div class="card">
@@ -31,18 +34,18 @@
         <div class="lines">
             @foreach (var l in _lines.Where(l => l.Enabled))
             {
-                var red = l.Type == LineType.ArmState ? l.ArmViolation : l.IsActive;
-                <span class="linelamp @(red ? "red" : "green")" title="@l.Text">@l.Number@(l.Type == LineType.ArmState ? (l.IsActive ? "S" : "U") : "")</span>
+                <span class="linelamp @Format.LineCss(l)" title="@l.Text">@l.Number@(l.Type == LineType.ArmState ? (l.IsActive ? "S" : "U") : "")</span>
             }
         </div>
         <table class="grid compact">
-            <thead><tr><th>Nr.</th><th>Typ</th><th>Text</th><th>Zustand</th><th>Seit</th><th>Übertragener Text</th></tr></thead>
+            <thead><tr><th>Nr.</th><th>Typ</th>@if (_areas.Count > 1) { <th>Bereich</th> }<th>Text</th><th>Zustand</th><th>Seit</th><th>Übertragener Text</th></tr></thead>
             <tbody>
                 @foreach (var l in _lines.Where(l => l.LastChangeUtc != null || l.IsActive))
                 {
                     <tr>
                         <td class="num">@l.Number</td>
                         <td>@Format.LineType(l.Type)</td>
+                        @if (_areas.Count > 1) { <td>@Format.AreaLabel(l, _areas)</td> }
                         <td>@l.Text</td>
                         <td>@(l.Type == LineType.ArmState ? (l.IsActive ? "scharf" : "unscharf") + (l.ArmViolation ? " ⚠" : "") : l.IsActive ? "ausgelöst" : "Ruhe")</td>
                         <td>@Format.LocalTime(l.LastChangeUtc)</td>
@@ -65,7 +68,8 @@
     private List<TransmissionPath> _paths = [];
     private List<Line> _lines = [];
     private List<AlarmEvent> _events = [];
-    private string _today = "";
+    private List<ArmArea> _areas = [];
+    private List<(string? Label, string Text)> _today = [];
     private readonly Dictionary<(PathRole, int), PathAvailability.Result> _availability = [];
     private volatile bool _dirty;
     private readonly CancellationTokenSource _cts = new();
@@ -105,8 +109,13 @@
         foreach (var p in _paths)
         foreach (var days in new[] { 7, 30 })
             _availability[(p.Role, days)] = await PathAvailability.CalculateAsync(db, Site.Id, p.Role, now.AddDays(-days), now);
-        var day = await ArmWindowMonitor.ResolveAsync(db, Site, DateOnly.FromDateTime(DateTime.Now), default);
-        _today = Site.ArmMonitoringEnabled ? day.ToString() : "Überwachung deaktiviert";
+        _areas = await db.Areas.AsNoTracking().Where(a => a.SiteId == Site.Id).OrderBy(a => a.Number).ToListAsync();
+        _today = [];
+        foreach (var a in _areas)
+        {
+            var day = await ArmWindowMonitor.ResolveAsync(db, Site, a, DateOnly.FromDateTime(DateTime.Now), default);
+            _today.Add((_areas.Count > 1 ? a.Label : null, a.ArmMonitoringEnabled ? day.ToString() : "Überwachung deaktiviert"));
+        }
     }
 
     private MarkupString Availability(PathRole role, int days)

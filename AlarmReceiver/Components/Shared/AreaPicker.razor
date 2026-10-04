@@ -1,0 +1,18 @@
+@* Auswahl des Sicherungsbereichs für Zeitfenster und Kalender – nur sichtbar, wenn das Objekt mehrere Bereiche hat. *@
+@if (Areas.Count > 1)
+{
+    <div class="tabs sub">
+        @foreach (var a in Areas.OrderBy(a => a.Number))
+        {
+            <button class="tab @(a.Id == AreaId ? "active" : "")" @onclick="() => SelectAsync(a.Id)">@a.Label</button>
+        }
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyCollection<ArmArea> Areas { get; set; } = [];
+    [Parameter] public int AreaId { get; set; }
+    [Parameter] public EventCallback<int> AreaIdChanged { get; set; }
+
+    private Task SelectAsync(int id) => id == AreaId ? Task.CompletedTask : AreaIdChanged.InvokeAsync(id);
+}

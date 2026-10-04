@@ -32,10 +32,10 @@ else
             }
             @foreach (var s in _sites)
             {
-                var critical = IsCritical(s);
-                <div class="siterow @(critical ? "critical" : "") @(s.Enabled ? "" : "disabled")" @key="s.Id">
+                var color = Format.Color(Format.SiteSeverity(s));
+                <div class="siterow @(color == "green" ? "" : color) @(s.Enabled ? "" : "disabled")" @key="s.Id">
                     <div class="siteinfo">
-                        <span class="lamp big @(critical ? "red" : "green")"></span>
+                        <span class="lamp big @color"></span>
                         <div>
                             <a href="/sites/@s.Id" class="sitename">@s.Name</a>
                             <div class="muted small">@s.SiteNumber @s.AddressLine</div>
@@ -44,14 +44,21 @@ else
                     <div class="paths">
                         @foreach (var p in s.Paths.Where(p => p.Enabled).OrderBy(p => p.Role))
                         {
-                            <span class="pathlamp @(p.IsFailed ? "red" : "green") @(p.Mode == ConnectionMode.Standing && !p.IsConnected ? "hollow" : "")"
+                            <span class="pathlamp @Format.Color(Format.PathSeverity(p, s.Paths)) @(p.Mode == ConnectionMode.Standing && !p.IsConnected ? "hollow" : "")"
                                   title="@PathTitle(p)">@(p.Role == PathRole.Primary ? "P" : "S")</span>
                         }
                     </div>
                     <div class="lines">
-                        @foreach (var l in s.Lines.Where(l => l.Enabled).OrderBy(l => l.Number))
+                        @foreach (var group in LineGroups(s))
                         {
-                            <span class="linelamp @LineCss(l)" title="@LineTitle(l)">@l.Number@(l.Type == LineType.ArmState ? (l.IsActive ? "S" : "U") : "")</span>
+                            @if (group.Label is not null)
+                            {
+                                <span class="linegroup">@group.Label</span>
+                            }
+                            @foreach (var l in group.Lines)
+                            {
+                                <span class="linelamp @Format.LineCss(l)" title="@LineTitle(l, s)">@l.Number@(l.Type == LineType.ArmState ? (l.IsActive ? "S" : "U") : "")</span>
+                            }
                         }
                     </div>
                 </div>
@@ -119,7 +126,7 @@ else
         var order = await db.DashboardSites.AsNoTracking().Where(x => x.DashboardId == _current.Id)
             .OrderBy(x => x.SortOrder).Select(x => x.SiteId).ToListAsync();
         var sites = await db.Sites.AsNoTracking()
-            .Include(s => s.Lines).Include(s => s.Paths)
+            .Include(s => s.Lines).Include(s => s.Paths).Include(s => s.Areas)
             .Where(s => order.Contains(s.Id))
             .AsSplitQuery()
             .ToListAsync();
@@ -131,22 +138,33 @@ else
         _refreshed = DateTime.Now;
     }
 
-    private static bool IsCritical(Site s) =>
-        s.Paths.Any(p => p.Enabled && p.IsFailed) ||
-        s.Lines.Any(l => l.Enabled && (l.Type == LineType.ArmState ? l.ArmViolation : l.IsActive));
+    private sealed record LineGroup(string? Label, List<Line> Lines);
 
-    private static string LineCss(Line l) => l.Type switch
+    /// <summary>Bei mehreren Sicherungsbereichen Linien je Bereich gruppieren, bereichsübergreifende zuerst.</summary>
+    private static IEnumerable<LineGroup> LineGroups(Site s)
     {
-        LineType.ArmState => (l.ArmViolation ? "red" : "green") + (l.IsActive ? " armed" : " disarmed"),
-        _ => l.IsActive ? "red" : "green",
-    } + (l.LastChangeUtc is null ? " unknown" : "");
+        var lines = s.Lines.Where(l => l.Enabled).OrderBy(l => l.Number).ToList();
+        if (s.Areas.Count <= 1)
+        {
+            yield return new LineGroup(null, lines);
+            yield break;
+        }
+        var common = lines.Where(l => l.AreaId is null).ToList();
+        if (common.Count > 0) yield return new LineGroup("Alle", common);
+        foreach (var a in s.Areas.OrderBy(a => a.Number))
+        {
+            var own = lines.Where(l => l.AreaId == a.Id).ToList();
+            if (own.Count > 0) yield return new LineGroup($"SB {a.Number}", own);
+        }
+    }
 
-    private static string LineTitle(Line l)
+    private static string LineTitle(Line l, Site s)
     {
         var state = l.Type == LineType.ArmState
             ? (l.IsActive ? "scharf" : "unscharf") + (l.ArmViolation ? " – Zeitfensterverletzung" : "")
             : l.IsActive ? "ausgelöst" : "Ruhe";
         var text = $"Linie {l.Number} ({Format.LineType(l.Type)}): {l.Text}\nZustand: {state}";
+        if (s.Areas.Count > 1) text += $"\nSicherungsbereich: {Format.AreaLabel(l, s.Areas)}";
         if (l.LastChangeUtc is { } t) text += $"\nLetzte Änderung: {Format.LocalTime(t)}";
         if (!string.IsNullOrWhiteSpace(l.LastTransmittedText)) text += $"\nÜbertragen: {l.LastTransmittedText}";
         return text;

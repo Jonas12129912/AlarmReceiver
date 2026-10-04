@@ -21,6 +21,7 @@
                     </AuthorizeView>
                 </nav>
                 <div class="userbox">
+                    <SoundAlerts />
                     <NavLink href="/account">@context.User.FindFirst("display_name")?.Value</NavLink>
                     <form method="post" action="account/logout">
                         <AntiforgeryToken />

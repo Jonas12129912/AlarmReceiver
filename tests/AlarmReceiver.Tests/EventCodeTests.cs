@@ -48,7 +48,7 @@ public sealed class EventCodeTests
     public void Line_type_is_suggested_from_category()
     {
         var t = ParseSample();
-        Assert.Equal(LineType.Alarm, EventCodeTable.SuggestLineType(t.ForVds2465(0x22)!));
+        Assert.Equal(LineType.Burglary, EventCodeTable.SuggestLineType(t.ForVds2465(0x22)!));
         Assert.Equal(LineType.ArmState, EventCodeTable.SuggestLineType(t.ForVds2465(0x61)!));
         Assert.Equal(LineType.ArmState, EventCodeTable.SuggestLineType(t.ForVds2465(0xE1)!));
     }

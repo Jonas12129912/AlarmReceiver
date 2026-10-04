@@ -67,32 +67,36 @@ public static class DatabaseInitializer
         {
             Name = "Demo-Lager", SiteNumber = "D-001", IdentNumber = "123456",
             Street = "Musterstraße", HouseNumber = "1", PostalCode = "12345", City = "Musterstadt",
-            ArmMonitoringEnabled = true,
             Contacts = [new Contact { Name = "Wachdienst", Email = "wache@example.org", MobilePhone = "+49 170 0000000" }],
-            Lines =
-            [
-                new Line { Number = 1, Type = LineType.Alarm, Text = "Einbruch Halle" },
-                new Line { Number = 2, Type = LineType.Alarm, Text = "Überfall Kasse" },
-                new Line { Number = 3, Type = LineType.Fault, Text = "Netzstörung" },
-                new Line { Number = 4, Type = LineType.Technical, Text = "Wassermelder Keller" },
-                new Line { Number = 5, Type = LineType.ArmState, Text = "Sicherungsbereich 1" },
-            ],
             Paths =
             [
                 new TransmissionPath { Role = PathRole.Primary, Mode = ConnectionMode.Standing, TestIntervalSeconds = 3600 },
                 new TransmissionPath { Role = PathRole.Secondary, Mode = ConnectionMode.OnDemand, TestIntervalSeconds = 86400, TestIntervalPrimaryFailedSeconds = 3600 },
             ],
+        };
+        var area = new ArmArea
+        {
+            Site = site, Number = 1, Name = "Lager", ArmMonitoringEnabled = true,
             Schedule =
             [
                 .. Enum.GetValues<DayOfWeek>().Select(d => new ArmScheduleEntry
                 {
-                    Kind = ScheduleDayKind.Weekday, DayOfWeek = d,
+                    Site = site, Kind = ScheduleDayKind.Weekday, DayOfWeek = d,
                     Mode = d is DayOfWeek.Saturday or DayOfWeek.Sunday ? ArmWindowMode.Closed : ArmWindowMode.Window,
                     DisarmFrom = new TimeOnly(6, 0), ArmBy = new TimeOnly(20, 0),
                 }),
-                new ArmScheduleEntry { Kind = ScheduleDayKind.Holiday, Mode = ArmWindowMode.Closed },
+                new ArmScheduleEntry { Site = site, Kind = ScheduleDayKind.Holiday, Mode = ArmWindowMode.Closed },
             ],
         };
+        site.Areas.Add(area);
+        site.Lines =
+        [
+            new Line { Number = 1, Type = LineType.Burglary, Text = "Einbruch Halle", Area = area },
+            new Line { Number = 2, Type = LineType.HoldUp, Text = "Überfall Kasse", Area = area },
+            new Line { Number = 3, Type = LineType.Fault, Text = "Netzstörung" },
+            new Line { Number = 4, Type = LineType.Water, Text = "Wassermelder Keller" },
+            new Line { Number = 5, Type = LineType.ArmState, Text = "Sicherungsbereich 1", Area = area },
+        ];
         db.Sites.Add(site);
         await db.SaveChangesAsync(ct);
 

@@ -16,12 +16,16 @@
             <label>bis <input type="number" min="1" max="255" @bind="_to" class="short" /></label>
             <label>Typ
                 <select @bind="_bulkType">
-                    @foreach (var t in Enum.GetValues<LineType>())
+                    @foreach (var t in LineTypes.Ordered)
                     {
                         <option value="@t">@Format.LineType(t)</option>
                     }
                 </select>
             </label>
+            @if (Site.Areas.Count > 1)
+            {
+                <label>Bereich @AreaSelect(_bulkArea, v => _bulkArea = v)</label>
+            }
             <button class="btn" @onclick="AddRange">Hinzufügen</button>
         </div>
     }
@@ -53,7 +57,7 @@
 
     <fieldset disabled="@(!CanEdit)">
         <table class="grid compact">
-            <thead><tr><th>Nr.</th><th>Typ</th><th>Text</th><th>aktiv</th><th></th></tr></thead>
+            <thead><tr><th>Nr.</th><th>Typ</th>@if (Site.Areas.Count > 1) { <th>Sicherungsbereich</th> }<th>Text</th><th>aktiv</th><th></th></tr></thead>
             <tbody>
                 @foreach (var l in _lines.OrderBy(l => l.Number))
                 {
@@ -61,12 +65,16 @@
                         <td><input type="number" min="0" max="255" @bind="l.Number" class="short" /></td>
                         <td>
                             <select @bind="l.Type">
-                                @foreach (var t in Enum.GetValues<LineType>())
+                                @foreach (var t in LineTypes.Ordered)
                                 {
                                     <option value="@t">@Format.LineType(t)</option>
                                 }
                             </select>
                         </td>
+                        @if (Site.Areas.Count > 1)
+                        {
+                            <td>@AreaSelect(l.AreaId, v => l.AreaId = v)</td>
+                        }
                         <td><input @bind="l.Text" maxlength="200" class="wide" /></td>
                         <td><input type="checkbox" @bind="l.Enabled" /></td>
                         <td><button class="btn small danger" @onclick="() => _lines.Remove(l)">✕</button></td>
@@ -91,7 +99,8 @@
 
     private List<Line> _lines = [];
     private int _from = 1, _to = 8;
-    private LineType _bulkType = LineType.Alarm;
+    private LineType _bulkType = LineType.Burglary;
+    private int? _bulkArea;
     private string? _error;
     private bool _saved;
 
@@ -101,7 +110,7 @@
 
     protected override async Task OnParametersSetAsync()
     {
-        _lines = Site.Lines.Select(l => new Line { Id = l.Id, Number = l.Number, Type = l.Type, Text = l.Text, Enabled = l.Enabled }).ToList();
+        _lines = Site.Lines.Select(l => new Line { Id = l.Id, Number = l.Number, Type = l.Type, AreaId = l.AreaId, Text = l.Text, Enabled = l.Enabled }).ToList();
         if (CanEdit) _suggestions = await LoadSuggestionsAsync();
     }
 
@@ -135,6 +144,18 @@
         return result;
     }
 
+    /// <summary>Auswahl des Sicherungsbereichs; leer = alle Bereiche.</summary>
+    private RenderFragment AreaSelect(int? value, Action<int?> set) => __builder =>
+    {
+        <select value="@(value?.ToString() ?? "")" @onchange="e => set(int.TryParse(e.Value?.ToString(), out var id) ? id : null)">
+            <option value="">alle Bereiche</option>
+            @foreach (var a in Site.Areas.OrderBy(a => a.Number))
+            {
+                <option value="@a.Id">@a.Label</option>
+            }
+        </select>
+    };
+
     private void Adopt(Suggestion s)
     {
         if (_lines.All(l => l.Number != s.Number))
@@ -149,7 +170,7 @@
         for (int n = from; n <= to; n++)
         {
             if (_lines.All(l => l.Number != n))
-                _lines.Add(new Line { Number = n, Type = _bulkType, Text = $"Linie {n}", Enabled = true });
+                _lines.Add(new Line { Number = n, Type = _bulkType, AreaId = _bulkArea, Text = $"Linie {n}", Enabled = true });
         }
     }
 

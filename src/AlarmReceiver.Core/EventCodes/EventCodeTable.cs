@@ -68,16 +68,26 @@ public sealed class EventCodeTable
     public string CategoryName(int category) => Categories.GetValueOrDefault(category) ?? $"Kategorie {category}";
 
     /// <summary>
-    /// Vorschlag für den Linientyp anhand der Kategorie: Brand, Überfall/Einbruch, Medizin → Alarm; Sabotage/Störung,
-    /// Gerät → Störung; Zustand (Sicherungs-/Internbereich) → Scharf/Unscharf; sonst Technisch.
+    /// Vorschlag für den Linientyp anhand der Kategorie, verfeinert über den Meldungstext: Brand; Überfall bzw. Einbruch;
+    /// Sabotage bzw. Störung; Wasser, Gas bzw. technisch; Gerät → Störung; Zustand (Sicherungs-/Internbereich) →
+    /// Scharf/Unscharf, Abschaltung; Medizin → Alarm; sonst allgemeine Meldung.
     /// </summary>
-    public static LineType SuggestLineType(EventCodeEntry e) => e.Category switch
+    public static LineType SuggestLineType(EventCodeEntry e)
     {
-        2 or 3 or 8 => LineType.Alarm,
-        4 or 6 => LineType.Fault,
-        7 when e.Schema == Vds2465Schema && e.SourceCode?.ToUpperInvariant() is "61" or "62" or "E1" or "E2" => LineType.ArmState,
-        _ => LineType.Technical,
-    };
+        bool Has(string word) => e.Text.Contains(word, StringComparison.OrdinalIgnoreCase);
+        return e.Category switch
+        {
+            2 => LineType.Fire,
+            3 => Has("Überfall") ? LineType.HoldUp : LineType.Burglary,
+            4 => Has("Sabotage") ? LineType.Tamper : LineType.Fault,
+            5 => Has("Wasser") ? LineType.Water : Has("Gas") ? LineType.Gas : LineType.Technical,
+            6 => LineType.Fault,
+            7 when e.Schema == Vds2465Schema && e.SourceCode?.ToUpperInvariant() is "61" or "62" or "E1" or "E2" => LineType.ArmState,
+            7 when Has("Abschalt") => LineType.Shutdown,
+            8 => LineType.Alarm,
+            _ => LineType.General,
+        };
+    }
 }
 
 /// <summary>

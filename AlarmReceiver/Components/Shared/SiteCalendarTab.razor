@@ -2,18 +2,19 @@
 @inject IDbContextFactory<AlarmDbContext> DbFactory
 @inject AuthenticationStateProvider Auth
 
+<AreaPicker Areas="Site.Areas" @bind-AreaId="_areaId" @bind-AreaId:after="LoadPreviewAsync" />
 <div class="cols">
     <div class="card">
-        <h3>Abweichungen vom Wochenplan</h3>
+        <h3>Abweichungen vom Wochenplan@(Site.Areas.Count > 1 && Area is { } a ? $" – {a.Label}" : "")</h3>
         <p class="muted small">Einzeltage haben Vorrang vor Zeiträumen; bei überlappenden Zeiträumen gilt der kürzere.</p>
         <table class="grid compact">
             <thead><tr><th>Datum</th><th>Regel</th><th>Kommentar</th><th>Erfasst</th><th></th></tr></thead>
             <tbody>
-                @foreach (var o in Site.Overrides.Where(o => _showPast || o.EndDate >= Today).OrderBy(o => o.StartDate))
+                @foreach (var o in Site.Overrides.Where(o => o.AreaId == _areaId && (_showPast || o.EndDate >= Today)).OrderBy(o => o.StartDate))
                 {
                     <tr class="@(o.EndDate < Today ? "disabled" : "")">
                         <td class="nowrap">@(o.IsSingleDay ? o.StartDate.ToString("ddd dd.MM.yyyy") : $"{o.StartDate:dd.MM.yyyy} – {o.EndDate:dd.MM.yyyy}")</td>
-                        <td>@Format.WindowMode(o.Mode)@(o.Mode == ArmWindowMode.Window ? $" {o.DisarmFrom:HH\\:mm}–{o.ArmBy:HH\\:mm}" : "")</td>
+                        <td>@Format.WindowMode(o.Mode) @Format.WindowTimes(o.Mode, o.DisarmFrom, o.ArmBy, o.MustDisarmFrom, o.MustDisarmUntil)</td>
                         <td>@o.Comment</td>
                         <td class="small muted">@o.CreatedBy, @Format.LocalTime(o.CreatedUtc)</td>
                         <td>
@@ -44,8 +45,10 @@
                 </label>
                 @if (_new.Mode == ArmWindowMode.Window)
                 {
-                    <label>unscharf ab <input type="time" @bind="_new.DisarmFrom" /></label>
-                    <label>scharf bis <input type="time" @bind="_new.ArmBy" /></label>
+                    <label>unscharf zulässig ab <input type="time" @bind="_new.DisarmFrom" /></label>
+                    <label>bis <input type="time" @bind="_new.ArmBy" /></label>
+                    <label>muss unscharf ab <input type="time" @bind="_new.MustDisarmFrom" /></label>
+                    <label>bis <input type="time" @bind="_new.MustDisarmUntil" /></label>
                 }
                 <label>Kommentar <input @bind="_new.Comment" maxlength="500" /></label>
             </div>
@@ -76,10 +79,13 @@
     [Parameter] public EventCallback OnSaved { get; set; }
 
     private static DateOnly Today => DateOnly.FromDateTime(DateTime.Now);
+    private int _areaId;
     private CalendarOverride _new = NewOverride();
     private List<AlarmReceiver.Core.Scheduling.DaySchedule> _preview = [];
     private string? _error;
     private bool _showPast;
+
+    private ArmArea? Area => Site.Areas.FirstOrDefault(a => a.Id == _areaId);
 
     private static CalendarOverride NewOverride() => new()
     {
@@ -89,17 +95,24 @@
 
     protected override async Task OnParametersSetAsync()
     {
-        await using var db = await DbFactory.CreateDbContextAsync();
+        if (Area is null) _areaId = Site.Areas.OrderBy(a => a.Number).FirstOrDefault()?.Id ?? 0;
+        await LoadPreviewAsync();
+    }
+
+    private async Task LoadPreviewAsync()
+    {
         _preview = [];
+        if (Area is not { } area) return;
+        await using var db = await DbFactory.CreateDbContextAsync();
         for (int i = 0; i < 21; i++)
-            _preview.Add(await ArmWindowMonitor.ResolveAsync(db, Site, Today.AddDays(i), default));
+            _preview.Add(await ArmWindowMonitor.ResolveAsync(db, Site, area, Today.AddDays(i), default));
     }
 
     private async Task AddAsync()
     {
         if (_new.EndDate < _new.StartDate) _new.EndDate = _new.StartDate;
         var user = (await Auth.GetAuthenticationStateAsync()).User.Identity?.Name;
-        _error = await Admin.AddOverrideAsync(Site.Id, _new, user);
+        _error = await Admin.AddOverrideAsync(Site.Id, _areaId, _new, user);
         if (_error is null)
         {
             _new = NewOverride();

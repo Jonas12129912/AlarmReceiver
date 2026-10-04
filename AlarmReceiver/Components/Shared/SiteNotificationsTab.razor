@@ -8,46 +8,54 @@
     else
     {
         <p class="muted">
-            Je Linie und Ansprechpartner festlegen, über welchen Kanal benachrichtigt wird:
-            <strong>A</strong> = bei Auslösung (Alarm/Störung/technisch bzw. Scharf),
-            <strong>R</strong> = bei Rücksetzung (bzw. Unscharf).
-            „Systemereignisse“ umfasst Ausfall/Wiederherstellung der Übertragungswege und Verletzungen des Scharf/Unscharf-Zeitfensters.
+            Je Ereignis und Ansprechpartner festlegen, über welchen Kanal benachrichtigt wird:
+            <strong>A</strong> = bei Auslösung (Alarm, Störung, Ausfall, Zeitfensterverletzung bzw. Scharf),
+            <strong>R</strong> = bei Rücksetzung (Wiederherstellung, Ende bzw. Unscharf).
+            Die <strong>Verzögerung</strong> gilt für die ganze Zeile: Die Auslösung wird erst nach Ablauf gemeldet; ist das
+            Ereignis vorher zurückgesetzt, entfallen Auslöse- und Rücksetzmeldung.
+            Bei mehreren Übertragungswegen ist der Ausfall eines Wegs eine Störung, der Ausfall aller Wege ein Alarm
+            („Gesamtausfall“); bei nur einem Weg ist der Ausfall immer ein Alarm.
+            SMS ist vorbereitet, der Versand aber noch nicht verfügbar.
         </p>
         <fieldset disabled="@(!CanEdit)">
             <div class="tablewrap">
                 <table class="grid compact matrix">
                     <thead>
                         <tr>
-                            <th>Linie</th>
-                            @foreach (var c in Site.Contacts.OrderBy(c => c.SortOrder))
+                            <th>Ereignis</th>
+                            <th title="Verzögerung der Auslösemeldung in Minuten">Verz. (min)</th>
+                            @foreach (var c in Contacts)
                             {
-                                <th title="@c.Email">@c.Name@(string.IsNullOrWhiteSpace(c.Email) ? " (keine E-Mail)" : "")</th>
+                                <th title="@c.Email @c.MobilePhone" class="@(c.IsPausedOn(Today) ? "paused" : "")">
+                                    @c.Name@(string.IsNullOrWhiteSpace(c.Email) ? " (keine E-Mail)" : "")
+                                    @if (c.IsPausedOn(Today))
+                                    {
+                                        <div class="small">pausiert@(c.PausedUntil is { } u ? $" bis {u:dd.MM.}" : "")</div>
+                                    }
+                                </th>
                             }
                         </tr>
                     </thead>
                     <tbody>
-                        <tr class="sysrow">
-                            <td>Systemereignisse</td>
-                            @foreach (var c in Site.Contacts.OrderBy(c => c.SortOrder))
-                            {
-                                <td>@Cell(null, c)</td>
-                            }
-                        </tr>
-                        @foreach (var l in Site.Lines.OrderBy(l => l.Number))
+                        <tr class="sysrow"><td colspan="@(Contacts.Count + 2)"><strong>Systemereignisse</strong></td></tr>
+                        @foreach (var row in SystemRows())
                         {
-                            <tr>
-                                <td>@l.Number – @l.Text <span class="muted small">(@Format.LineType(l.Type))</span></td>
-                                @foreach (var c in Site.Contacts.OrderBy(c => c.SortOrder))
-                                {
-                                    <td>@Cell(l.Id, c)</td>
-                                }
-                            </tr>
+                            @Row(row)
+                        }
+                        @foreach (var group in LineGroups())
+                        {
+                            <tr class="sysrow"><td colspan="@(Contacts.Count + 2)"><strong>@group.Label</strong></td></tr>
+                            @foreach (var row in group.Rows)
+                            {
+                                @Row(row)
+                            }
                         }
                     </tbody>
                 </table>
             </div>
         </fieldset>
 
+        @if (_error is not null) { <div class="alert error">@_error</div> }
         @if (_saved) { <div class="alert ok">Gespeichert.</div> }
         @if (CanEdit)
         {
@@ -63,40 +71,114 @@
     [Parameter] public bool CanEdit { get; set; }
     [Parameter] public EventCallback OnSaved { get; set; }
 
-    private Dictionary<(int?, int, NotificationChannel), NotificationRule> _rules = [];
+    private sealed record RowKey(NotificationCategory Category, int? LineId, int? AreaId);
+    private sealed record RowDef(RowKey Key, string Label, string? Hint = null);
+    private sealed record Group(string Label, List<RowDef> Rows);
+
+    private static DateOnly Today => DateOnly.FromDateTime(DateTime.Now);
+    private List<Contact> Contacts => Site.Contacts.OrderBy(c => c.SortOrder).ToList();
+
+    private Dictionary<(RowKey, int, NotificationChannel), NotificationRule> _rules = [];
+    private Dictionary<RowKey, int> _delays = [];
+    private string? _error;
     private bool _saved;
 
-    protected override void OnParametersSet() =>
-        _rules = Site.NotificationRules.ToDictionary(r => (r.LineId, r.ContactId, r.Channel),
-            r => new NotificationRule { LineId = r.LineId, ContactId = r.ContactId, Channel = r.Channel, OnActivation = r.OnActivation, OnRestore = r.OnRestore });
-
-    private NotificationRule Rule(int? lineId, int contactId, NotificationChannel ch)
+    protected override void OnParametersSet()
     {
-        if (!_rules.TryGetValue((lineId, contactId, ch), out var r))
+        _rules = Site.NotificationRules.ToDictionary(r => (Key(r), r.ContactId, r.Channel),
+            r => new NotificationRule
+            {
+                Category = r.Category, LineId = r.LineId, AreaId = r.AreaId, ContactId = r.ContactId, Channel = r.Channel,
+                OnActivation = r.OnActivation, OnRestore = r.OnRestore,
+            });
+        _delays = Site.NotificationRules.GroupBy(Key).ToDictionary(g => g.Key, g => g.Max(r => r.DelayMinutes));
+    }
+
+    private static RowKey Key(NotificationRule r) => new(r.Category, r.LineId, r.AreaId);
+
+    private IEnumerable<RowDef> SystemRows()
+    {
+        var paths = Site.Paths.Where(p => p.Enabled).ToList();
+        if (paths.Any(p => p.Role == PathRole.Primary))
+            yield return new(new(NotificationCategory.PathPrimary, null, null), "Störung Primärweg");
+        if (paths.Any(p => p.Role == PathRole.Secondary))
+            yield return new(new(NotificationCategory.PathSecondary, null, null), "Störung Sekundärweg");
+        yield return new(new(NotificationCategory.TotalFailure, null, null), "Gesamtausfall (alle Wege)");
+        foreach (var a in Site.Areas.OrderBy(a => a.Number))
+            yield return new(new(NotificationCategory.ArmWindow, null, a.Id), $"Zeitfensterverletzung {a.Label}");
+        yield return new(new(NotificationCategory.Device, null, null), "Gerätemeldungen ÜE/Zentrale",
+            Site.Lines.Any(l => l.Number == 0) ? "Linie 0 ist angelegt – Störungen der ÜE laufen über Linie 0." : null);
+    }
+
+    private IEnumerable<Group> LineGroups()
+    {
+        RowDef ForLine(Line l) => new(new(NotificationCategory.Line, l.Id, null), $"{l.Number} – {l.Text}", Format.LineType(l.Type));
+        var lines = Site.Lines.OrderBy(l => l.Number).ToList();
+        if (Site.Areas.Count <= 1)
         {
-            r = new NotificationRule { LineId = lineId, ContactId = contactId, Channel = ch, OnActivation = false, OnRestore = false };
-            _rules[(lineId, contactId, ch)] = r;
+            yield return new Group("Meldelinien", lines.Select(ForLine).ToList());
+            yield break;
+        }
+        var common = lines.Where(l => l.AreaId is null).ToList();
+        if (common.Count > 0) yield return new Group("Meldelinien – alle Bereiche", common.Select(ForLine).ToList());
+        foreach (var a in Site.Areas.OrderBy(a => a.Number))
+        {
+            var own = lines.Where(l => l.AreaId == a.Id).ToList();
+            if (own.Count > 0) yield return new Group($"Meldelinien – {a.Label}", own.Select(ForLine).ToList());
+        }
+    }
+
+    private NotificationRule Rule(RowKey key, int contactId, NotificationChannel ch)
+    {
+        if (!_rules.TryGetValue((key, contactId, ch), out var r))
+        {
+            r = new NotificationRule
+            {
+                Category = key.Category, LineId = key.LineId, AreaId = key.AreaId, ContactId = contactId, Channel = ch,
+                OnActivation = false, OnRestore = false,
+            };
+            _rules[(key, contactId, ch)] = r;
         }
         return r;
     }
 
-    private RenderFragment Cell(int? lineId, Contact c) => __builder =>
+    private RenderFragment Row(RowDef row) => __builder =>
+    {
+        <tr>
+            <td>@row.Label @if (row.Hint is not null) { <span class="muted small">(@row.Hint)</span> }</td>
+            <td><input type="number" min="0" max="1440" class="short" value="@_delays.GetValueOrDefault(row.Key)"
+                       @onchange="e => _delays[row.Key] = int.TryParse(e.Value?.ToString(), out var v) ? v : 0" /></td>
+            @foreach (var c in Contacts)
+            {
+                <td>@Cell(row.Key, c)</td>
+            }
+        </tr>
+    };
+
+    private RenderFragment Cell(RowKey key, Contact c) => __builder =>
     {
         foreach (var ch in Enum.GetValues<NotificationChannel>())
         {
-            var r = Rule(lineId, c.Id, ch);
-            <span class="cell">
-                <span class="chan">@(ch == NotificationChannel.Email ? "✉" : ch.ToString())</span>
-                <label title="bei Auslösung"><input type="checkbox" @bind="r.OnActivation" />A</label>
-                <label title="bei Rücksetzung"><input type="checkbox" @bind="r.OnRestore" />R</label>
+            var r = Rule(key, c.Id, ch);
+            bool available = NotificationPlanner.IsAvailable(ch);
+            <span class="cell @(available ? "" : "unavailable")" title="@(available ? null : "SMS-Versand in Vorbereitung")">
+                <span class="chan">@(ch == NotificationChannel.Email ? "✉" : "SMS")</span>
+                <label title="bei Auslösung"><input type="checkbox" @bind="r.OnActivation" disabled="@(!available)" />A</label>
+                <label title="bei Rücksetzung"><input type="checkbox" @bind="r.OnRestore" disabled="@(!available)" />R</label>
             </span>
         }
     };
 
     private async Task SaveAsync()
     {
-        await Admin.SaveNotificationRulesAsync(Site.Id, _rules.Values.ToList());
-        _saved = true;
-        await OnSaved.InvokeAsync();
+        _saved = false;
+        foreach (var ((key, _, _), r) in _rules)
+            r.DelayMinutes = _delays.GetValueOrDefault(key);
+        _error = await Admin.SaveNotificationRulesAsync(Site.Id, _rules.Values.ToList());
+        if (_error is null)
+        {
+            _saved = true;
+            await OnSaved.InvokeAsync();
+        }
     }
 }

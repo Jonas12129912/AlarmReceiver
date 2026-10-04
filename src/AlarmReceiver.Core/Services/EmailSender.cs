@@ -48,7 +48,8 @@ public sealed class EmailSender(
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var now = time.GetUtcNow().UtcDateTime;
         var due = await db.Outbox
-            .Where(o => o.SentUtc == null && !o.Abandoned && (o.NextAttemptUtc == null || o.NextAttemptUtc <= now))
+            .Where(o => o.Channel == NotificationChannel.Email && o.SentUtc == null && !o.Abandoned
+                        && (o.NextAttemptUtc == null || o.NextAttemptUtc <= now))
             .OrderBy(o => o.Id).Take(50).ToListAsync(ct);
         if (due.Count == 0) return;
 

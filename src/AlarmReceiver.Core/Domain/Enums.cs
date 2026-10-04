@@ -1,12 +1,54 @@
 namespace AlarmReceiver.Core.Domain;
 
-/// <summary>Art einer Meldelinie.</summary>
+/// <summary>Art einer Meldelinie. Die Einstufung (rot/gelb/neutral) liefert <see cref="LineTypes.SeverityOf"/>.</summary>
 public enum LineType
 {
     Alarm = 0,
     Fault = 1,
     Technical = 2,
     ArmState = 3,
+    Burglary = 4,
+    HoldUp = 5,
+    Tamper = 6,
+    Fire = 7,
+    Water = 8,
+    Gas = 9,
+    Shutdown = 10,
+    General = 11,
+}
+
+/// <summary>Einstufung eines Ereignisses für Anzeige (Farbe) und Signalton.</summary>
+public enum EventSeverity
+{
+    /// <summary>Neutral: Rücksetzung, Information, allgemeine Meldung.</summary>
+    Normal = 0,
+
+    /// <summary>Gelb: Störung, technische Meldung, Abschaltung, Ausfall eines von mehreren Wegen.</summary>
+    Fault = 1,
+
+    /// <summary>Rot: Gefahrenmeldung, Ausfall aller Wege.</summary>
+    Alarm = 2,
+
+    /// <summary>Rot: Verletzung des Scharf/Unscharf-Zeitfensters (eigener Signalton).</summary>
+    ArmViolation = 3,
+}
+
+public static class LineTypes
+{
+    /// <summary>Reihenfolge für Auswahllisten.</summary>
+    public static readonly LineType[] Ordered =
+    [
+        LineType.Burglary, LineType.HoldUp, LineType.Tamper, LineType.Fire, LineType.Water, LineType.Gas, LineType.Alarm,
+        LineType.Fault, LineType.Technical, LineType.Shutdown, LineType.General, LineType.ArmState,
+    ];
+
+    /// <summary>Einstufung einer ausgelösten Linie: Gefahr rot, Störung/Technik/Abschaltung gelb, sonst neutral.</summary>
+    public static EventSeverity SeverityOf(LineType t) => t switch
+    {
+        LineType.Fault or LineType.Technical or LineType.Shutdown => EventSeverity.Fault,
+        LineType.General or LineType.ArmState => EventSeverity.Normal,
+        _ => EventSeverity.Alarm,
+    };
 }
 
 /// <summary>Übertragungsprotokoll einer AÜE.</summary>
@@ -47,6 +89,31 @@ public enum UserRole
 public enum NotificationChannel
 {
     Email = 0,
+
+    /// <summary>SMS an die Mobilnummer des Ansprechpartners – vorbereitet, der Versand ist noch nicht implementiert.</summary>
+    Sms = 1,
+}
+
+/// <summary>Zeile der Benachrichtigungsmatrix.</summary>
+public enum NotificationCategory
+{
+    /// <summary>Meldelinie (LineId).</summary>
+    Line = 0,
+
+    /// <summary>Ausfall/Wiederherstellung des Primärwegs.</summary>
+    PathPrimary = 1,
+
+    /// <summary>Ausfall/Wiederherstellung des Sekundärwegs.</summary>
+    PathSecondary = 2,
+
+    /// <summary>Ausfall aller Wege bzw. Ende des Gesamtausfalls.</summary>
+    TotalFailure = 3,
+
+    /// <summary>Verletzung des Zeitfensters eines Sicherungsbereichs (AreaId).</summary>
+    ArmWindow = 4,
+
+    /// <summary>Gerätemeldungen der ÜE/Zentrale, sofern keine Linie 0 angelegt ist.</summary>
+    Device = 5,
 }
 
 /// <summary>Art eines gespeicherten Ereignisses.</summary>
@@ -69,12 +136,19 @@ public enum EventKind
     System = 14,
     ArmWindowViolationCleared = 15,
     DeviceMessage = 16,
+    TotalPathFailure = 17,
+    TotalPathRestored = 18,
+    ArmWindowNotDisarmed = 19,
+    ArmedInsideDisarmWindow = 20,
 }
 
 /// <summary>Verhalten eines Tages im Scharf/Unscharf-Zeitplan.</summary>
 public enum ArmWindowMode
 {
-    /// <summary>Unscharf zulässig im Zeitfenster Von–Bis, außerhalb muss scharf sein.</summary>
+    /// <summary>
+    /// Zeitfenster: „unscharf zulässig von–bis“ (außerhalb muss scharf sein) und/oder „muss unscharf von–bis“.
+    /// Beide sind optional; überwacht wird nur, was angegeben ist.
+    /// </summary>
     Window = 0,
 
     /// <summary>Ganztägig geschlossen: Objekt muss den ganzen Tag scharf sein.</summary>

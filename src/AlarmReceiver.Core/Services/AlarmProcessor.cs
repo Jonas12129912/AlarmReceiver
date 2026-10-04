@@ -67,8 +67,8 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
             return e;
         }
 
-        public Task NotifyAsync(Site site, AlarmEvent e, int? lineId, bool activation) =>
-            NotificationPlanner.PlanAsync(Db, site, e, lineId, activation, TimeZone, NowUtc, Ct, eventCodes);
+        public Task NotifyAsync(Site site, AlarmEvent e, NotificationTarget target, bool activation) =>
+            NotificationPlanner.PlanAsync(Db, site, e, target, activation, TimeZone, NowUtc, Ct, eventCodes);
     }
 
     /// <summary>Führt einen Arbeitsschritt in der Verarbeitungswarteschlange aus und wartet auf die Speicherung.</summary>
@@ -190,7 +190,7 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
 
     private async Task HandleMessageAsync(WorkContext ctx, IncomingMessage msg)
     {
-        var site = await ctx.Db.Sites.Include(s => s.Lines).Include(s => s.Paths)
+        var site = await ctx.Db.Sites.Include(s => s.Lines).Include(s => s.Paths).Include(s => s.Areas)
             .FirstOrDefaultAsync(s => s.Id == msg.SiteId, ctx.Ct);
         if (site is null)
         {
@@ -240,9 +240,9 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
                 device.TransmittedText = Truncate(s.Text, 500);
                 device.Details = Truncate(s.Description, 1000);
                 device.MessageCode = s.MessageCode;
-                device.IsCritical = s.Active;
+                device.Severity = s.Active ? EventSeverity.Fault : EventSeverity.Normal;
                 ctx.AddEvent(device);
-                await ctx.NotifyAsync(site, device, null, s.Active);
+                await ctx.NotifyAsync(site, device, NotificationTarget.Device(site.Id, s.DeviceCondition), s.Active);
                 continue;
             }
 
@@ -261,7 +261,7 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
                 unknown.TransmittedText = Truncate(s.Text, 500);
                 unknown.Details = Truncate(s.Description, 1000);
                 unknown.MessageCode = s.MessageCode;
-                unknown.IsCritical = s.Active && s.Armed is null;
+                unknown.Severity = s.Active && s.Armed is null ? EventSeverity.Alarm : EventSeverity.Normal;
                 ctx.AddEvent(unknown);
                 continue;
             }
@@ -272,6 +272,7 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
             var ev = Base(EventKind.LineActivated);
             ev.LineNumber = line.Number;
             ev.LineType = line.Type;
+            ev.AreaName = AreaName(site, line);
             ev.ConfiguredText = line.Text;
             ev.TransmittedText = Truncate(s.Text, 500);
             ev.Details = Truncate(s.Description, 1000);
@@ -280,19 +281,20 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
             if (line.Type == LineType.ArmState)
             {
                 bool armed = s.Armed ?? s.Active;
+                bool changed = line.IsActive != armed;
                 line.IsActive = armed;
                 ev.Kind = armed ? EventKind.Armed : EventKind.Disarmed;
                 ctx.AddEvent(ev);
-                await ctx.NotifyAsync(site, ev, line.Id, armed);
-                await CheckArmEventAsync(ctx, site, line, armed, Base);
+                await ctx.NotifyAsync(site, ev, NotificationTarget.ForLine(line), armed);
+                await CheckArmEventAsync(ctx, site, line, armed, changed, Base);
             }
             else
             {
                 line.IsActive = s.Active;
                 ev.Kind = s.Active ? EventKind.LineActivated : EventKind.LineRestored;
-                ev.IsCritical = s.Active;
+                ev.Severity = s.Active ? LineTypes.SeverityOf(line.Type) : EventSeverity.Normal;
                 ctx.AddEvent(ev);
-                await ctx.NotifyAsync(site, ev, line.Id, s.Active);
+                await ctx.NotifyAsync(site, ev, NotificationTarget.ForLine(line), s.Active);
             }
         }
     }
@@ -323,41 +325,52 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
             ? $"{s.Description} – weiterhin {active.Count} Störung(en) aktiv"
             : s.Description, 1000);
         ev.MessageCode = s.MessageCode;
-        ev.IsCritical = s.Active;
+        ev.Severity = s.Active ? LineTypes.SeverityOf(line.Type) : EventSeverity.Normal;
         ctx.AddEvent(ev);
-        await ctx.NotifyAsync(site, ev, line.Id, s.Active);
+        // Je Störung eigener Zustand: die Rücksetzung einer Störung verwirft nicht die verzögerte Meldung einer anderen.
+        await ctx.NotifyAsync(site, ev, NotificationTarget.ForLine(line) with { ConditionKey = $"line:{line.Id}:{condition}" }, s.Active);
     }
 
-    private async Task CheckArmEventAsync(WorkContext ctx, Site site, Line line, bool armed, Func<EventKind, AlarmEvent> create)
+    /// <summary>Anzeigename des Sicherungsbereichs einer Linie; bereichsübergreifend nur bei mehreren Bereichen benannt.</summary>
+    internal static string? AreaName(Site site, Line line) =>
+        line.AreaId is { } id ? site.Areas.FirstOrDefault(a => a.Id == id)?.Label
+        : site.Areas.Count > 1 ? "alle Bereiche" : null;
+
+    /// <summary>
+    /// Prüft eine Scharf-/Unscharfschaltung gegen die Zeitfenster: Eine bestehende Verletzung endet mit dem
+    /// Zustandswechsel; ist der neue Zustand selbst unzulässig, wird er als Verletzung gemeldet.
+    /// </summary>
+    private static async Task CheckArmEventAsync(WorkContext ctx, Site site, Line line, bool armed, bool changed, Func<EventKind, AlarmEvent> create)
     {
-        if (armed)
+        if (line.ArmViolation)
         {
-            if (!line.ArmViolation) return;
+            if (!changed) return;
+            var area = site.Areas.FirstOrDefault(a => a.Id == line.ArmViolationAreaId);
             line.ArmViolation = false;
+            line.ArmViolationAreaId = null;
             var cleared = create(EventKind.ArmWindowViolationCleared);
             cleared.LineNumber = line.Number;
             cleared.LineType = line.Type;
+            cleared.AreaName = area?.Label;
             cleared.ConfiguredText = line.Text;
             ctx.AddEvent(cleared);
-            await ctx.NotifyAsync(site, cleared, null, activation: false);
-            return;
+            if (area is not null)
+                await ctx.NotifyAsync(site, cleared, NotificationTarget.ArmWindow(area.Id, line.Id), activation: false);
         }
 
-        if (!site.ArmMonitoringEnabled) return;
-        var day = await ArmWindowMonitor.ResolveTodayAsync(ctx, site);
-        var localTime = TimeOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(ctx.NowUtc, ctx.TimeZone));
-        if (Scheduling.ArmScheduleResolver.DisarmAllowed(day, localTime, TimeSpan.FromMinutes(site.ArmMonitoringToleranceMinutes)))
-            return;
+        if (await ArmWindowMonitor.FindViolationAsync(ctx, site, line, armed) is not { } v) return;
 
         line.ArmViolation = true;
-        var v = create(EventKind.DisarmOutsideWindow);
-        v.LineNumber = line.Number;
-        v.LineType = line.Type;
-        v.ConfiguredText = line.Text;
-        v.Details = $"Zeitfenster heute: {day}";
-        v.IsCritical = true;
-        ctx.AddEvent(v);
-        await ctx.NotifyAsync(site, v, null, activation: true);
+        line.ArmViolationAreaId = v.Area.Id;
+        var e = create(armed ? EventKind.ArmedInsideDisarmWindow : EventKind.DisarmOutsideWindow);
+        e.LineNumber = line.Number;
+        e.LineType = line.Type;
+        e.AreaName = v.Area.Label;
+        e.ConfiguredText = line.Text;
+        e.Details = $"Zeitfenster heute: {v.Day}";
+        e.Severity = EventSeverity.ArmViolation;
+        ctx.AddEvent(e);
+        await ctx.NotifyAsync(site, e, NotificationTarget.ArmWindow(v.Area.Id, line.Id), activation: true);
     }
 
     private async Task HandleConnectionAsync(WorkContext ctx, ConnectionReport r)
@@ -401,15 +414,27 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
         }
     }
 
+    /// <remarks><paramref name="site"/> muss mit allen Wegen geladen sein (Erkennung des Gesamtausfalls).</remarks>
     internal static async Task RestorePathAsync(WorkContext ctx, Site site, TransmissionPath path, string reason)
     {
+        bool wasTotal = site.Paths.Where(p => p.Enabled).All(p => p.IsFailed);
         path.IsFailed = false;
         path.FailedSinceUtc = null;
         var e = ctx.AddEvent(new AlarmEvent
         {
             Kind = EventKind.PathRestored, SiteId = site.Id, SiteName = site.Name, Path = path.Role, Details = reason,
         });
-        await ctx.NotifyAsync(site, e, null, activation: false);
+        await ctx.NotifyAsync(site, e, NotificationTarget.ForPath(site.Id, path.Role), activation: false);
+
+        if (wasTotal)
+        {
+            var total = ctx.AddEvent(new AlarmEvent
+            {
+                Kind = EventKind.TotalPathRestored, SiteId = site.Id, SiteName = site.Name, Path = path.Role,
+                Details = $"{(path.Role == PathRole.Primary ? "Primärweg" : "Sekundärweg")} wieder in Ordnung.",
+            });
+            await ctx.NotifyAsync(site, total, NotificationTarget.TotalFailure(site.Id), activation: false);
+        }
     }
 
     internal static string? Truncate(string? s, int max) => s is null || s.Length <= max ? s : s[..max];

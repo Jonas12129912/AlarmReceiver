@@ -8,6 +8,7 @@ public class AlarmDbContext(DbContextOptions<AlarmDbContext> options) : DbContex
 {
     public DbSet<Site> Sites => Set<Site>();
     public DbSet<Contact> Contacts => Set<Contact>();
+    public DbSet<ArmArea> Areas => Set<ArmArea>();
     public DbSet<Line> Lines => Set<Line>();
     public DbSet<TransmissionPath> Paths => Set<TransmissionPath>();
     public DbSet<ArmScheduleEntry> ScheduleEntries => Set<ArmScheduleEntry>();
@@ -30,6 +31,7 @@ public class AlarmDbContext(DbContextOptions<AlarmDbContext> options) : DbContex
             e.HasIndex(x => x.IdentNumber).IsUnique();
             e.HasIndex(x => x.SecurIpIdentifier).IsUnique();
             e.HasMany(x => x.Contacts).WithOne(x => x.Site).HasForeignKey(x => x.SiteId).OnDelete(DeleteBehavior.Cascade);
+            e.HasMany(x => x.Areas).WithOne(x => x.Site).HasForeignKey(x => x.SiteId).OnDelete(DeleteBehavior.Cascade);
             e.HasMany(x => x.Lines).WithOne(x => x.Site).HasForeignKey(x => x.SiteId).OnDelete(DeleteBehavior.Cascade);
             e.HasMany(x => x.Paths).WithOne(x => x.Site).HasForeignKey(x => x.SiteId).OnDelete(DeleteBehavior.Cascade);
             e.HasMany(x => x.Schedule).WithOne(x => x.Site).HasForeignKey(x => x.SiteId).OnDelete(DeleteBehavior.Cascade);
@@ -38,10 +40,20 @@ public class AlarmDbContext(DbContextOptions<AlarmDbContext> options) : DbContex
             e.Ignore(x => x.AddressLine);
         });
 
+        b.Entity<ArmArea>(e =>
+        {
+            e.HasIndex(x => new { x.SiteId, x.Number }).IsUnique();
+            e.HasMany(x => x.Schedule).WithOne(x => x.Area).HasForeignKey(x => x.AreaId).OnDelete(DeleteBehavior.Cascade);
+            e.HasMany(x => x.Overrides).WithOne(x => x.Area).HasForeignKey(x => x.AreaId).OnDelete(DeleteBehavior.Cascade);
+            e.Ignore(x => x.Label);
+        });
+
         b.Entity<Line>(e =>
         {
             e.HasIndex(x => new { x.SiteId, x.Number }).IsUnique();
             e.HasMany(x => x.NotificationRules).WithOne(x => x.Line).HasForeignKey(x => x.LineId).OnDelete(DeleteBehavior.Cascade);
+            // Bereich gelöscht → Linie gehört zu allen Bereichen
+            e.HasOne(x => x.Area).WithMany().HasForeignKey(x => x.AreaId).OnDelete(DeleteBehavior.SetNull);
         });
 
         b.Entity<TransmissionPath>(e =>
@@ -50,8 +62,11 @@ public class AlarmDbContext(DbContextOptions<AlarmDbContext> options) : DbContex
             e.HasIndex(x => x.KeyNumber);
         });
 
-        b.Entity<NotificationRule>()
-            .HasOne(x => x.Contact).WithMany().HasForeignKey(x => x.ContactId).OnDelete(DeleteBehavior.Cascade);
+        b.Entity<NotificationRule>(e =>
+        {
+            e.HasOne(x => x.Contact).WithMany().HasForeignKey(x => x.ContactId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(x => x.Area).WithMany().HasForeignKey(x => x.AreaId).OnDelete(DeleteBehavior.Cascade);
+        });
 
         b.Entity<CalendarOverride>().HasIndex(x => new { x.SiteId, x.StartDate });
 
@@ -78,6 +93,7 @@ public class AlarmDbContext(DbContextOptions<AlarmDbContext> options) : DbContex
         b.Entity<NotificationOutbox>(e =>
         {
             e.HasIndex(x => new { x.SentUtc, x.Abandoned });
+            e.HasIndex(x => x.ConditionKey);
             e.HasOne(x => x.Event).WithMany().HasForeignKey(x => x.EventId).OnDelete(DeleteBehavior.SetNull);
         });
 

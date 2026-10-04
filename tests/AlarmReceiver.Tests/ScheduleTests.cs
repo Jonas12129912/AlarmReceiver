@@ -79,6 +79,68 @@ public class ScheduleTests
         Assert.Equal(ArmWindowMode.Closed, ArmScheduleResolver.Resolve(new DateOnly(2026, 10, 5), entries, [], NoHoliday).Mode);
     }
 
+    [Fact]
+    public void Must_disarm_only_monitors_arming_inside_its_window()
+    {
+        var entries = new List<ArmScheduleEntry>
+        {
+            new() { Kind = ScheduleDayKind.Weekday, DayOfWeek = DayOfWeek.Monday, Mode = ArmWindowMode.Window, MustDisarmFrom = new TimeOnly(9, 0), MustDisarmUntil = new TimeOnly(17, 0) },
+        };
+        var day = ArmScheduleResolver.Resolve(new DateOnly(2026, 10, 5), entries, [], NoHoliday);
+        Assert.Equal(ArmWindowMode.Window, day.Mode);
+        Assert.True(ArmScheduleResolver.DisarmAllowed(day, new TimeOnly(3, 0), TimeSpan.Zero)); // kein „unscharf zulässig“ → unscharf frei
+        Assert.True(ArmScheduleResolver.ArmAllowed(day, new TimeOnly(8, 59), TimeSpan.Zero));
+        Assert.False(ArmScheduleResolver.ArmAllowed(day, new TimeOnly(9, 0), TimeSpan.Zero));
+        Assert.True(ArmScheduleResolver.ArmAllowed(day, new TimeOnly(9, 4), TimeSpan.FromMinutes(5))); // Toleranz zu Beginn
+        Assert.True(ArmScheduleResolver.ArmAllowed(day, new TimeOnly(16, 56), TimeSpan.FromMinutes(5))); // früher scharf zulässig
+        Assert.True(ArmScheduleResolver.ArmAllowed(day, new TimeOnly(17, 0), TimeSpan.Zero));
+        Assert.Contains("muss unscharf 09:00–17:00", day.ToString());
+    }
+
+    [Fact]
+    public void Both_windows_are_monitored()
+    {
+        var entries = new List<ArmScheduleEntry>
+        {
+            new()
+            {
+                Kind = ScheduleDayKind.Weekday, DayOfWeek = DayOfWeek.Monday, Mode = ArmWindowMode.Window,
+                DisarmFrom = new TimeOnly(6, 0), ArmBy = new TimeOnly(20, 0), MustDisarmFrom = new TimeOnly(8, 0), MustDisarmUntil = new TimeOnly(17, 0),
+            },
+        };
+        var day = ArmScheduleResolver.Resolve(new DateOnly(2026, 10, 5), entries, [], NoHoliday);
+        Assert.False(ArmScheduleResolver.DisarmAllowed(day, new TimeOnly(21, 0), TimeSpan.Zero));
+        Assert.False(ArmScheduleResolver.ArmAllowed(day, new TimeOnly(12, 0), TimeSpan.Zero));
+        Assert.True(ArmScheduleResolver.ArmAllowed(day, new TimeOnly(18, 0), TimeSpan.Zero));
+        Assert.True(ArmScheduleResolver.DisarmAllowed(day, new TimeOnly(18, 0), TimeSpan.Zero));
+    }
+
+    [Fact]
+    public void Unmonitored_and_closed_ignore_must_disarm()
+    {
+        var entries = new List<ArmScheduleEntry>
+        {
+            new() { Kind = ScheduleDayKind.Weekday, DayOfWeek = DayOfWeek.Monday, Mode = ArmWindowMode.Unmonitored, MustDisarmFrom = new TimeOnly(9, 0), MustDisarmUntil = new TimeOnly(17, 0) },
+        };
+        var day = ArmScheduleResolver.Resolve(new DateOnly(2026, 10, 5), entries, [], NoHoliday);
+        Assert.True(ArmScheduleResolver.ArmAllowed(day, new TimeOnly(12, 0), TimeSpan.Zero));
+        Assert.True(ArmScheduleResolver.DisarmAllowed(day, new TimeOnly(12, 0), TimeSpan.Zero));
+    }
+
+    [Theory]
+    [InlineData(null, null, null, null, true)]
+    [InlineData(7, 18, null, null, false)]
+    [InlineData(null, null, 9, 17, false)]
+    [InlineData(7, 18, 9, 17, false)]
+    [InlineData(7, 18, 6, 17, true)]   // Pflichtzeit außerhalb des zulässigen Fensters
+    [InlineData(7, null, null, null, true)]
+    public void Window_validation(int? from, int? to, int? mustFrom, int? mustUntil, bool error)
+    {
+        static TimeOnly? T(int? h) => h is { } v ? new TimeOnly(v, 0) : null;
+        var result = AlarmReceiver.Core.Services.SiteAdminService.ValidateWindow(ArmWindowMode.Window, T(from), T(to), T(mustFrom), T(mustUntil));
+        Assert.Equal(error, result is not null);
+    }
+
     [Theory]
     [InlineData(2026, 4, 5)]
     [InlineData(2027, 3, 28)]

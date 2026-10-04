@@ -32,8 +32,6 @@
                     }
                 </select>
             </label>
-            <label class="check"><input type="checkbox" @bind="_m.ArmMonitoringEnabled" /> Scharf/Unscharf-Zeitfenster überwachen</label>
-            <label>Toleranz (Minuten) <input type="number" min="0" max="240" @bind="_m.ArmMonitoringToleranceMinutes" /></label>
         </div>
         <label>Bemerkungen <textarea rows="3" @bind="_m.Notes" maxlength="2000"></textarea></label>
     </fieldset>
@@ -79,7 +77,6 @@
             Id = Site.Id, Name = Site.Name, SiteNumber = Site.SiteNumber, IdentNumber = Site.IdentNumber, Protocol = Site.Protocol,
             Street = Site.Street, HouseNumber = Site.HouseNumber, PostalCode = Site.PostalCode, City = Site.City,
             Country = Site.Country, Notes = Site.Notes, Enabled = Site.Enabled, HolidayRegion = Site.HolidayRegion,
-            ArmMonitoringEnabled = Site.ArmMonitoringEnabled, ArmMonitoringToleranceMinutes = Site.ArmMonitoringToleranceMinutes,
         };
     }
 

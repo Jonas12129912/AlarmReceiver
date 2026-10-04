@@ -22,16 +22,15 @@
     <tbody>
         @foreach (var s in Filtered)
         {
-            var critical = s.Paths.Any(p => p.Enabled && p.IsFailed) || s.Lines.Any(l => l.Enabled && (l.Type == LineType.ArmState ? l.ArmViolation : l.IsActive));
             <tr class="@(s.Enabled ? "" : "disabled")">
-                <td><span class="lamp @(critical ? "red" : "green")"></span></td>
+                <td><span class="lamp @Format.Color(Format.SiteSeverity(s))"></span></td>
                 <td><a href="/sites/@s.Id">@s.Name</a></td>
                 <td>@s.SiteNumber</td>
                 <td>@(s.Protocol == ReceiverProtocol.VdsSecurIp ? $"SecurIP {s.SecurIpIdentifier:X12}" : $"S2 {s.IdentNumber}")</td>
                 <td>@s.AddressLine</td>
                 <td>@string.Join(", ", s.Paths.Where(p => p.Enabled).OrderBy(p => p.Role).Select(p => $"{Format.Role(p.Role)}: {Format.Mode(p.Mode)}{(p.Encrypted || s.Protocol == ReceiverProtocol.VdsSecurIp ? " 🔒" : "")}"))</td>
                 <td class="num">@s.Lines.Count</td>
-                <td>@(s.ArmMonitoringEnabled ? "überwacht" : "–")</td>
+                <td>@(s.Areas.Any(a => a.ArmMonitoringEnabled) ? $"überwacht ({s.Areas.Count(a => a.ArmMonitoringEnabled)}/{s.Areas.Count} SB)" : "–")</td>
             </tr>
         }
     </tbody>
@@ -50,7 +49,7 @@
     protected override async Task OnInitializedAsync()
     {
         await using var db = await DbFactory.CreateDbContextAsync();
-        _sites = await db.Sites.AsNoTracking().Include(s => s.Paths).Include(s => s.Lines)
+        _sites = await db.Sites.AsNoTracking().Include(s => s.Paths).Include(s => s.Lines).Include(s => s.Areas)
             .AsSplitQuery().OrderBy(s => s.Name).ToListAsync();
     }
 }

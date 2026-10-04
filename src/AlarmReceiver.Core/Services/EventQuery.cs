@@ -40,10 +40,12 @@ public sealed class EventQuery
         q = Category switch
         {
             EventCategory.Lines => q.Where(e => e.Kind == EventKind.LineActivated || e.Kind == EventKind.LineRestored || e.Kind == EventKind.UnknownLine),
-            EventCategory.Critical => q.Where(e => e.IsCritical),
+            EventCategory.Critical => q.Where(e => e.Severity != EventSeverity.Normal),
             EventCategory.ArmState => q.Where(e => e.Kind == EventKind.Armed || e.Kind == EventKind.Disarmed || e.Kind == EventKind.ArmWindowNotArmed
-                                                   || e.Kind == EventKind.DisarmOutsideWindow || e.Kind == EventKind.ArmWindowViolationCleared),
+                                                   || e.Kind == EventKind.DisarmOutsideWindow || e.Kind == EventKind.ArmWindowViolationCleared
+                                                   || e.Kind == EventKind.ArmWindowNotDisarmed || e.Kind == EventKind.ArmedInsideDisarmWindow),
             EventCategory.Paths => q.Where(e => e.Kind == EventKind.PathFailure || e.Kind == EventKind.PathRestored || e.Kind == EventKind.TestMessage
+                                                || e.Kind == EventKind.TotalPathFailure || e.Kind == EventKind.TotalPathRestored
                                                 || e.Kind == EventKind.ConnectionEstablished || e.Kind == EventKind.ConnectionClosed),
             EventCategory.System => q.Where(e => e.Kind == EventKind.System || e.Kind == EventKind.DeviceMessage || e.Kind == EventKind.ProtocolError || e.Kind == EventKind.UnknownTransmitter),
             _ => q,

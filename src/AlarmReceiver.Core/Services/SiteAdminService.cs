@@ -24,6 +24,7 @@ public sealed class SiteAdminService(
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         return await db.Sites.AsNoTracking()
+            .Include(s => s.Areas.OrderBy(a => a.Number))
             .Include(s => s.Contacts.OrderBy(c => c.SortOrder))
             .Include(s => s.Lines.OrderBy(l => l.Number))
             .Include(s => s.Paths.OrderBy(p => p.Role))
@@ -42,8 +43,6 @@ public sealed class SiteAdminService(
             return (0, "Für VdS 2465-S2 ist die Identnummer der AÜE erforderlich.");
         if (input.IdentNumber is { } ident && (ident.Length > 12 || !ident.All(char.IsAsciiDigit)))
             return (0, "Die Identnummer muss aus 1–12 Ziffern bestehen.");
-        if (input.ArmMonitoringToleranceMinutes is < 0 or > 240)
-            return (0, "Die Toleranz muss zwischen 0 und 240 Minuten liegen.");
 
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         if (input.IdentNumber is not null && await db.Sites.AnyAsync(s => s.IdentNumber == input.IdentNumber && s.Id != input.Id, ct))
@@ -54,9 +53,7 @@ public sealed class SiteAdminService(
         {
             site = new Site();
             db.Sites.Add(site);
-            site.Schedule.Add(new ArmScheduleEntry { Kind = ScheduleDayKind.Holiday, Mode = ArmWindowMode.Closed });
-            foreach (var d in Enum.GetValues<DayOfWeek>())
-                site.Schedule.Add(new ArmScheduleEntry { Kind = ScheduleDayKind.Weekday, DayOfWeek = d, Mode = ArmWindowMode.Unmonitored });
+            site.Areas.Add(NewArea(site, 1, "Bereich 1"));
             site.Paths.Add(new TransmissionPath { Role = PathRole.Primary, Mode = ConnectionMode.Standing });
         }
         else
@@ -78,11 +75,62 @@ public sealed class SiteAdminService(
         site.Notes = input.Notes;
         site.Enabled = input.Enabled;
         site.HolidayRegion = string.IsNullOrWhiteSpace(input.HolidayRegion) ? null : input.HolidayRegion;
-        site.ArmMonitoringEnabled = input.ArmMonitoringEnabled;
-        site.ArmMonitoringToleranceMinutes = input.ArmMonitoringToleranceMinutes;
         await db.SaveChangesAsync(ct);
         signal.NotifyTransmittersChanged();
         return (site.Id, null);
+    }
+
+    /// <summary>Neuer Sicherungsbereich mit Standardplan: Feiertag ganztägig scharf, Wochentage ohne Überwachung.</summary>
+    private static ArmArea NewArea(Site site, int number, string name)
+    {
+        var area = new ArmArea { Site = site, Number = number, Name = name };
+        area.Schedule.Add(new ArmScheduleEntry { Site = site, Kind = ScheduleDayKind.Holiday, Mode = ArmWindowMode.Closed });
+        foreach (var d in Enum.GetValues<DayOfWeek>())
+            area.Schedule.Add(new ArmScheduleEntry { Site = site, Kind = ScheduleDayKind.Weekday, DayOfWeek = d, Mode = ArmWindowMode.Unmonitored });
+        return area;
+    }
+
+    /// <summary>
+    /// Speichert die Sicherungsbereiche. Ein entfernter Bereich nimmt Zeitplan, Kalender und Benachrichtigungen mit;
+    /// seine Linien gehören danach zu allen Bereichen.
+    /// </summary>
+    public async Task<string?> SaveAreasAsync(int siteId, IReadOnlyList<ArmArea> input, CancellationToken ct = default)
+    {
+        if (input.Count == 0) return "Ein Objekt benötigt mindestens einen Sicherungsbereich.";
+        if (input.Any(a => a.Number is < 1 or > 99)) return "Bereichsnummern müssen zwischen 1 und 99 liegen.";
+        var dup = input.GroupBy(a => a.Number).FirstOrDefault(g => g.Count() > 1);
+        if (dup is not null) return $"Sicherungsbereich {dup.Key} ist mehrfach vorhanden.";
+        if (input.Any(a => a.ArmMonitoringToleranceMinutes is < 0 or > 240)) return "Die Toleranz muss zwischen 0 und 240 Minuten liegen.";
+
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var site = await db.Sites.FirstAsync(s => s.Id == siteId, ct);
+        var existing = await db.Areas.Where(a => a.SiteId == siteId).ToListAsync(ct);
+        var removed = existing.Where(e => input.All(i => i.Id != e.Id)).Select(e => e.Id).ToList();
+        if (removed.Count > 0)
+        {
+            await db.Lines.Where(l => l.SiteId == siteId && l.ArmViolationAreaId != null && removed.Contains(l.ArmViolationAreaId.Value))
+                .ExecuteUpdateAsync(s => s.SetProperty(l => l.ArmViolation, false).SetProperty(l => l.ArmViolationAreaId, (int?)null), ct);
+            db.Areas.RemoveRange(existing.Where(e => removed.Contains(e.Id)));
+            await db.SaveChangesAsync(ct); // Nummern freigeben, bevor sie neu vergeben werden
+        }
+        foreach (var src in input)
+        {
+            var area = existing.FirstOrDefault(e => e.Id == src.Id && src.Id != 0);
+            if (area is null)
+            {
+                area = NewArea(site, src.Number, "");
+                db.Areas.Add(area);
+            }
+            area.Number = src.Number;
+            area.Name = src.Name?.Trim() ?? "";
+            area.ArmMonitoringEnabled = src.ArmMonitoringEnabled;
+            area.ArmMonitoringToleranceMinutes = src.ArmMonitoringToleranceMinutes;
+            if (!area.ArmMonitoringEnabled && area.Id != 0)
+                await db.Lines.Where(l => l.ArmViolationAreaId == area.Id)
+                    .ExecuteUpdateAsync(s => s.SetProperty(l => l.ArmViolation, false).SetProperty(l => l.ArmViolationAreaId, (int?)null), ct);
+        }
+        await db.SaveChangesAsync(ct);
+        return null;
     }
 
     /// <summary>Größter gültiger Identifikator; FFFFFFFFFFFFH kennzeichnet „unbekannt“ (VdS 2465-2 8.5.1).</summary>
@@ -239,6 +287,8 @@ public sealed class SiteAdminService(
             c.Email = string.IsNullOrWhiteSpace(src.Email) ? null : src.Email.Trim();
             c.MobilePhone = string.IsNullOrWhiteSpace(src.MobilePhone) ? null : src.MobilePhone.Trim();
             c.SortOrder = i;
+            c.Paused = src.Paused;
+            c.PausedUntil = src.Paused ? src.PausedUntil : null;
         }
         await db.SaveChangesAsync(ct);
         return null;
@@ -317,6 +367,10 @@ public sealed class SiteAdminService(
         if (dup is not null) return $"Linie {dup.Key} ist mehrfach vorhanden.";
 
         await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var areaIds = await db.Areas.Where(a => a.SiteId == siteId).Select(a => a.Id).ToListAsync(ct);
+        if (input.FirstOrDefault(l => l.AreaId is { } a && !areaIds.Contains(a)) is { } bad)
+            return $"Linie {bad.Number}: Der Sicherungsbereich existiert nicht mehr.";
+
         var existing = await db.Lines.Where(l => l.SiteId == siteId).ToListAsync(ct);
         db.Lines.RemoveRange(existing.Where(e => input.All(i => i.Id != e.Id)));
         foreach (var src in input)
@@ -331,11 +385,16 @@ public sealed class SiteAdminService(
             {
                 // Typwechsel: Zustand zurücksetzen, er ist im neuen Kontext nicht mehr aussagekräftig.
                 line.IsActive = false;
-                line.ArmViolation = false;
                 line.LastChangeUtc = null;
+            }
+            if (line.Type != src.Type || line.AreaId != src.AreaId)
+            {
+                line.ArmViolation = false;
+                line.ArmViolationAreaId = null;
             }
             line.Number = src.Number;
             line.Type = src.Type;
+            line.AreaId = src.AreaId;
             line.Text = src.Text?.Trim() ?? "";
             line.Enabled = src.Enabled;
         }
@@ -343,60 +402,77 @@ public sealed class SiteAdminService(
         return null;
     }
 
-    public async Task SaveNotificationRulesAsync(int siteId, IReadOnlyList<NotificationRule> input, CancellationToken ct = default)
+    public async Task<string?> SaveNotificationRulesAsync(int siteId, IReadOnlyList<NotificationRule> input, CancellationToken ct = default)
     {
+        if (input.Any(r => r.DelayMinutes is < 0 or > 1440)) return "Die Verzögerung muss zwischen 0 und 1440 Minuten liegen.";
+
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var lineIds = await db.Lines.Where(l => l.SiteId == siteId).Select(l => l.Id).ToListAsync(ct);
+        var areaIds = await db.Areas.Where(a => a.SiteId == siteId).Select(a => a.Id).ToListAsync(ct);
         var contactIds = await db.Contacts.Where(c => c.SiteId == siteId).Select(c => c.Id).ToListAsync(ct);
 
+        bool Valid(NotificationRule r) => r.Category switch
+        {
+            NotificationCategory.Line => r.LineId is { } l && lineIds.Contains(l),
+            NotificationCategory.ArmWindow => r.AreaId is { } a && areaIds.Contains(a),
+            _ => true,
+        };
+
         db.NotificationRules.RemoveRange(db.NotificationRules.Where(r => r.SiteId == siteId));
-        foreach (var r in input.Where(r => (r.OnActivation || r.OnRestore)
-                                            && contactIds.Contains(r.ContactId)
-                                            && (r.LineId is null || lineIds.Contains(r.LineId.Value))))
+        foreach (var r in input.Where(r => (r.OnActivation || r.OnRestore) && contactIds.Contains(r.ContactId) && Valid(r)))
         {
             db.NotificationRules.Add(new NotificationRule
             {
-                SiteId = siteId, LineId = r.LineId, ContactId = r.ContactId, Channel = r.Channel,
-                OnActivation = r.OnActivation, OnRestore = r.OnRestore,
-            });
-        }
-        await db.SaveChangesAsync(ct);
-    }
-
-    public async Task<string?> SaveScheduleAsync(int siteId, IReadOnlyList<ArmScheduleEntry> input, CancellationToken ct = default)
-    {
-        foreach (var e in input)
-        {
-            if (ValidateWindow(e.Mode, e.DisarmFrom, e.ArmBy) is { } err)
-                return (e.Kind == ScheduleDayKind.Holiday ? "Feiertag" : DayName(e.DayOfWeek!.Value)) + ": " + err;
-        }
-
-        await using var db = await dbFactory.CreateDbContextAsync(ct);
-        db.ScheduleEntries.RemoveRange(db.ScheduleEntries.Where(e => e.SiteId == siteId));
-        foreach (var e in input)
-        {
-            db.ScheduleEntries.Add(new ArmScheduleEntry
-            {
-                SiteId = siteId, Kind = e.Kind, DayOfWeek = e.Kind == ScheduleDayKind.Weekday ? e.DayOfWeek : null,
-                Mode = e.Mode, DisarmFrom = e.DisarmFrom, ArmBy = e.ArmBy,
+                SiteId = siteId, Category = r.Category, ContactId = r.ContactId, Channel = r.Channel,
+                LineId = r.Category == NotificationCategory.Line ? r.LineId : null,
+                AreaId = r.Category == NotificationCategory.ArmWindow ? r.AreaId : null,
+                OnActivation = r.OnActivation, OnRestore = r.OnRestore, DelayMinutes = r.DelayMinutes,
             });
         }
         await db.SaveChangesAsync(ct);
         return null;
     }
 
-    public async Task<string?> AddOverrideAsync(int siteId, CalendarOverride input, string? user, CancellationToken ct = default)
+    public async Task<string?> SaveScheduleAsync(int siteId, int areaId, IReadOnlyList<ArmScheduleEntry> input, CancellationToken ct = default)
+    {
+        foreach (var e in input)
+        {
+            if (ValidateWindow(e.Mode, e.DisarmFrom, e.ArmBy, e.MustDisarmFrom, e.MustDisarmUntil) is { } err)
+                return (e.Kind == ScheduleDayKind.Holiday ? "Feiertag" : DayName(e.DayOfWeek!.Value)) + ": " + err;
+        }
+
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        if (!await db.Areas.AnyAsync(a => a.Id == areaId && a.SiteId == siteId, ct)) return "Der Sicherungsbereich existiert nicht mehr.";
+        db.ScheduleEntries.RemoveRange(db.ScheduleEntries.Where(e => e.AreaId == areaId));
+        foreach (var e in input)
+        {
+            bool window = e.Mode == ArmWindowMode.Window;
+            db.ScheduleEntries.Add(new ArmScheduleEntry
+            {
+                SiteId = siteId, AreaId = areaId, Kind = e.Kind, DayOfWeek = e.Kind == ScheduleDayKind.Weekday ? e.DayOfWeek : null,
+                Mode = e.Mode,
+                DisarmFrom = window ? e.DisarmFrom : null, ArmBy = window ? e.ArmBy : null,
+                MustDisarmFrom = window ? e.MustDisarmFrom : null, MustDisarmUntil = window ? e.MustDisarmUntil : null,
+            });
+        }
+        await db.SaveChangesAsync(ct);
+        return null;
+    }
+
+    public async Task<string?> AddOverrideAsync(int siteId, int areaId, CalendarOverride input, string? user, CancellationToken ct = default)
     {
         if (input.EndDate < input.StartDate) return "Das Ende liegt vor dem Beginn.";
         if (input.EndDate.DayNumber - input.StartDate.DayNumber > 366) return "Ein Zeitraum darf höchstens ein Jahr umfassen.";
-        if (ValidateWindow(input.Mode, input.DisarmFrom, input.ArmBy) is { } err) return err;
+        if (ValidateWindow(input.Mode, input.DisarmFrom, input.ArmBy, input.MustDisarmFrom, input.MustDisarmUntil) is { } err) return err;
 
         await using var db = await dbFactory.CreateDbContextAsync(ct);
+        if (!await db.Areas.AnyAsync(a => a.Id == areaId && a.SiteId == siteId, ct)) return "Der Sicherungsbereich existiert nicht mehr.";
+        bool window = input.Mode == ArmWindowMode.Window;
         db.CalendarOverrides.Add(new CalendarOverride
         {
-            SiteId = siteId, StartDate = input.StartDate, EndDate = input.EndDate, Mode = input.Mode,
-            DisarmFrom = input.Mode == ArmWindowMode.Window ? input.DisarmFrom : null,
-            ArmBy = input.Mode == ArmWindowMode.Window ? input.ArmBy : null,
+            SiteId = siteId, AreaId = areaId, StartDate = input.StartDate, EndDate = input.EndDate, Mode = input.Mode,
+            DisarmFrom = window ? input.DisarmFrom : null, ArmBy = window ? input.ArmBy : null,
+            MustDisarmFrom = window ? input.MustDisarmFrom : null, MustDisarmUntil = window ? input.MustDisarmUntil : null,
             Comment = input.Comment?.Trim(), CreatedBy = user, CreatedUtc = time.GetUtcNow().UtcDateTime,
         });
         await db.SaveChangesAsync(ct);
@@ -409,11 +485,22 @@ public sealed class SiteAdminService(
         await db.CalendarOverrides.Where(o => o.Id == overrideId && o.SiteId == siteId).ExecuteDeleteAsync(ct);
     }
 
-    public static string? ValidateWindow(ArmWindowMode mode, TimeOnly? from, TimeOnly? to)
+    /// <summary>
+    /// Zeitfenster: „unscharf zulässig“ und „muss unscharf“ sind optional, mindestens eines ist anzugeben. Sind beide
+    /// angegeben, muss die Pflicht-Unscharfzeit innerhalb des zulässigen Fensters liegen.
+    /// </summary>
+    public static string? ValidateWindow(ArmWindowMode mode, TimeOnly? from, TimeOnly? to, TimeOnly? mustFrom = null, TimeOnly? mustUntil = null)
     {
         if (mode != ArmWindowMode.Window) return null;
-        if (from is null || to is null) return "Bitte Beginn und Ende des Zeitfensters angeben.";
-        if (to <= from) return "Das Ende des Zeitfensters muss nach dem Beginn liegen.";
+        bool allowed = from is not null || to is not null;
+        bool must = mustFrom is not null || mustUntil is not null;
+        if (!allowed && !must) return "Bitte „unscharf zulässig“ und/oder „muss unscharf“ angeben.";
+        if (allowed && (from is null || to is null)) return "Bitte Beginn und Ende von „unscharf zulässig“ angeben.";
+        if (allowed && to <= from) return "Das Ende von „unscharf zulässig“ muss nach dem Beginn liegen.";
+        if (must && (mustFrom is null || mustUntil is null)) return "Bitte Beginn und Ende von „muss unscharf“ angeben.";
+        if (must && mustUntil <= mustFrom) return "Das Ende von „muss unscharf“ muss nach dem Beginn liegen.";
+        if (allowed && must && (mustFrom < from || mustUntil > to))
+            return "„Muss unscharf“ muss innerhalb von „unscharf zulässig“ liegen.";
         return null;
     }
 
