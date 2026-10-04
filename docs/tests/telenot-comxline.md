@@ -132,3 +132,21 @@ Meldungsinhalte), dazu Fotos/Screenshots der compasX-Masken für Identifikator u
 | Linie 0 (Störungen ÜE) | i. O. |
 
 Verbindungsabbrüche während des Tests stammten von Parametrieränderungen (Neustart der ÜE).
+
+## Ergebnisse 04.10.2026 – SecurIP Erst- und Zweitweg (A4), Zweitweg über Mobilfunk
+
+Erstweg Ethernet (Port 4200), Zweitweg LTE über öffentliche IP mit Portweiterleitung (Port 4201).
+
+| Test | Ergebnis |
+|---|---|
+| A4.1 Anmeldung Zweitweg | i. O. Gleicher MASTER_KEY, keine neue Erstinbetriebnahme. 61H: Erstweg `900101` (TCP/IP leitungsgebunden, stehend), Zweitweg `910201` (TCP/IP Funk, stehend) – passt zum Port, keine Warnung. Neue Mobilfunk-IP nach Neustart der ÜE problemlos. |
+| A4.2 Beide Wege stehend | i. O. Beide Verbindungen parallel, keine ersetzt die andere. Testmeldung je Weg (Art 02). |
+| A4.3 Meldung bei zwei stehenden Wegen | **offen** – alle Linienmeldungen wurden bei gestörtem Erstweg ausgelöst. |
+| A4.4 Erstweg gestört | i. O. ÜE meldet über den Zweitweg Adr 0/Erw 10 **Art 34**, Text 54H „Störung Ethernet“ – noch bevor AlarmReceiver den Primärweg als ausgefallen erkennt. Sekundärweg danach mit „Testintervall bei Primärausfall“ (90 s) überwacht. Die ÜE sendet dann Testmeldungen etwa jede Minute über den Zweitweg. |
+| A4.5 Meldungen über Zweitweg | i. O. ML1–8: Einbruch, Sabotage, Überfall, Meldung, Scharf/Unscharf, alle positiv quittiert, Weg „Sekundär“. |
+| A4.6 Erstweg zurück | i. O. Rücksetzung Art B4 „Ethernet okay“ über Zweitweg, danach Neuanmeldung Erstweg. |
+| A4.7 Zweitweg gestört | **offen** – um 09:13:42 brach der Zweitweg ab, 4 s später baute die ÜE auch den Erstweg ab und startete neu. Eine Meldung über den Ausfall des Zweitwegs auf dem Erstweg kam nicht. |
+| A4.8 Gesamtausfall | Meldung „Gesamtausfall“ erzeugt. **Auffällig:** 09:11:08 „Testmeldung ausgeblieben (Intervall 90 s) – Gesamtausfall“, obwohl der Zweitweg stand und jedes Poll beantwortet wurde. Die ÜE sendete in dieser Phase keine Testmeldungen über den Zweitweg (vor der Umparametrierung um 09:13). |
+| Störung Akku | Art 33 „Störung Akku“ über Zweitweg, Rücksetzung B3 über den wiederhergestellten Erstweg. Linie 0 zeigt korrekt „weiterhin 1 Störung(en) aktiv“. |
+
+Art 34 unterscheidet nicht nach Weg; welcher Weg gestört ist, steht nur im Text 54H.
