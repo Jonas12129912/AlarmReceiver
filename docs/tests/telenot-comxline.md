@@ -73,6 +73,32 @@ Fehlerbilder:
 | A3.3 | A2.1–A2.6 wiederholen | wie SecurIP | |
 | A3.4 | Bedeutung der Varianten „-1/-2/-effeff/-NC“ ermitteln | – | |
 
+### A4 SecurIP – Erst- und Zweitweg
+
+AlarmReceiver ordnet den Weg über den **Empfangsport** zu (4200 = Primärweg, 4201 = Sekundärweg). Die ÜE meldet ihren
+Weg zusätzlich in Satz 61H. Passen Port und 61H nicht zusammen, steht im Mitschnitt „ÜE meldet Zweitweg, die Verbindung
+kam aber auf dem Port des Primärwegs an“.
+
+Vorbereitung:
+- Im Objekt Übertragungsweg **Sekundär** aktivieren, stehend, Testintervall und „Testintervall bei Primärausfall“
+  notieren. Port 4201 in der Firewall freigeben.
+- compasX: im selben SecurIP-Teilnehmer Zweitweg mit **derselben Ident.-Nr.** und Zielport 4201 eintragen. Medium des
+  Zweitwegs notieren (Ethernet oder GSM/LTE).
+- Läuft der Zweitweg über Mobilfunk, muss AlarmReceiver aus dem Mobilfunknetz erreichbar sein (öffentliche IP mit
+  Portweiterleitung 4201 oder privater APN). Sonst den Zweitweg zunächst ebenfalls über Ethernet testen.
+
+| # | Schritt | Erwartung | Ergebnis |
+|---|---|---|---|
+| A4.1 | Parametrierung senden | Zweite Verbindung „Sekundärweg“ mit SESSION_KEY, **ohne** neue Erstinbetriebnahme (gleicher MASTER_KEY). 61H = „Zweitweg, stehend“ | |
+| A4.2 | Beide Wege stehen lassen (≥ 2 Überwachungszeiten) | Beide Verbindungen bleiben, keine ersetzt die andere. Testmeldungen je Weg, Weg-Testzeit je Weg aktualisiert | |
+| A4.3 | Linie auslösen | Über welchen Weg kommt die Meldung? Kommt sie doppelt (auf beiden Wegen)? Notieren | |
+| A4.4 | Erstweg unterbrechen (Ethernet ziehen bzw. Port 4200 in der Firewall sperren) | Primärweg gestört nach Überwachungszeit, Sekundärweg nun mit „Testintervall bei Primärausfall“. ÜE meldet Störung Übertragungsweg über den Zweitweg (Adr 0/Erw 10, Art 34?) | |
+| A4.5 | Linie auslösen, während Erstweg gestört | Meldung über Zweitweg, Quittung positiv | |
+| A4.6 | Erstweg wiederherstellen | Primärweg wieder in Betrieb, Rücksetzung Störung (Bit 7), Sekundärweg zurück auf normales Testintervall | |
+| A4.7 | Zweitweg unterbrechen (Port 4201 sperren / Antenne ab) | Sekundärweg gestört. ÜE meldet über den Erstweg „Fehler Übertragung Zweitweg“ bzw. Art 34 – Belegung notieren | |
+| A4.8 | Beide Wege unterbrechen, dann einzeln wiederherstellen | „Gesamtausfall“, danach Wiederherstellung je Weg | |
+| A4.9 | Optional: dasselbe mit S2 (Ports 4100/4101) | wie A4.1–A4.6 | |
+
 ## B – comXline an einer EMA
 
 Die Belegung bestimmt hier die EMZ: Bei Anbindung über **com2BUS** werden die Anwahlfolgen in der EMZ-Parametrierung

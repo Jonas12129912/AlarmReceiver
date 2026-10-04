@@ -60,6 +60,7 @@ internal sealed class SecurIpSession(
     private ConnectionReportKind _closeKind = ConnectionReportKind.Closed;
     private string? _closeDetails;
     private bool _faulted;
+    private bool _pathMismatchReported;
 
     public Guid Id { get; } = Guid.NewGuid();
     public string Remote { get; } = client.Client.RemoteEndPoint?.ToString() ?? "?";
@@ -680,6 +681,9 @@ internal sealed class SecurIpSession(
                 case SecurIpRecordType.DeviceFeatures:
                     features = SecurIpRecords.ParseDeviceFeatures(r.Data);
                     break;
+                case SecurIpRecordType.TransportService:
+                    CheckTransportPath(r.Data);
+                    break;
                 case SecurIpRecordType.Request:
                     result.Replies.Add(AnswerRequest(r));
                     break;
@@ -807,6 +811,19 @@ internal sealed class SecurIpSession(
             body = f.Payload.Length == 0 ? "" : Convert.ToHexString(f.Payload);
         }
         return body.Length == 0 ? head : $"{head} | {body}";
+    }
+
+    /// <summary>Der in 61H gemeldete Verbindungsweg muss zum Empfangsport passen – sonst wird der falsche Weg überwacht.</summary>
+    private void CheckTransportPath(byte[] data)
+    {
+        if (_pathMismatchReported || data.Length < 2 || data[1] is not (0x01 or 0x02)) return;
+        var reported = data[1] == 0x01 ? PathRole.Primary : PathRole.Secondary;
+        if (reported == Role) return;
+        _pathMismatchReported = true;
+        var msg = $"ÜE meldet {(reported == PathRole.Primary ? "Erstweg" : "Zweitweg")}, die Verbindung kam aber auf dem Port des " +
+                  $"{(Role == PathRole.Primary ? "Primärwegs" : "Sekundärwegs")} an – Zielport in der ÜE prüfen.";
+        TraceLine("!!", msg);
+        logger.LogWarning("SecurIP {Remote}: {Message}", Remote, msg);
     }
 
     private static string DescribeRecord(VdsRecord r)
