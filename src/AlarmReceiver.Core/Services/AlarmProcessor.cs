@@ -242,7 +242,8 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
                 device.TransmittedText = Truncate(s.Text, 500);
                 device.Details = Truncate(s.Description, 1000);
                 device.MessageCode = s.MessageCode;
-                device.Severity = s.Active ? EventSeverity.Fault : EventSeverity.Normal;
+                // Information ohne Zustand (Neustart/Wiederanlauf, Rücksetzen) ist keine Störung.
+                device.Severity = s.Active && !s.IsInformation ? EventSeverity.Fault : EventSeverity.Normal;
                 ctx.AddEvent(device);
                 await ctx.NotifyAsync(site, device, NotificationTarget.Device(site.Id, s.DeviceCondition), s.Active);
                 continue;

@@ -178,6 +178,29 @@ public sealed class AlarmProcessorTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Restart_is_neutral_information_not_a_line_0_fault()
+    {
+        await using (var db = _factory.CreateDbContext())
+        {
+            db.Lines.Add(new Line { SiteId = _siteId, Number = 0, Type = LineType.Fault, Text = "Störung ÜE" });
+            await db.SaveChangesAsync();
+        }
+
+        // Wiederanlauf der complex: Zentrale 02H, Adr 0, Art 53 – ohne Rücksetzung
+        await SubmitAsync(new LineSignal(0, true, null, "IP-Verb. 1 aufgebaut", "Zentrale: Neustart", IsDeviceMessage: true,
+            MessageCode: 0x53, IsInformation: true));
+
+        await using (var db = _factory.CreateDbContext())
+        {
+            var line0 = await db.Lines.SingleAsync(l => l.SiteId == _siteId && l.Number == 0);
+            Assert.False(line0.IsActive);
+            Assert.Null(line0.ActiveConditions);
+            var ev = await db.Events.SingleAsync(e => e.Kind == EventKind.DeviceMessage);
+            Assert.Equal(EventSeverity.Normal, ev.Severity);
+        }
+    }
+
+    [Fact]
     public async Task Status_sync_only_records_changes()
     {
         await SubmitAsync(new LineSignal(1, true, null, null, "Blockstatus", StatusOnly: true));

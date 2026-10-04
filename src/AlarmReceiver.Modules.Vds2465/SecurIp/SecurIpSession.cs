@@ -787,11 +787,11 @@ internal sealed class SecurIpSession(
 
     private static LineSignal ToSignal(SecurIpMessage m, bool statusOnly) =>
         new(m.Address, m.Active, m.IsArmStateCode ? m.Active : null, null, m.Describe(), m.IsDeviceMessage, statusOnly, m.MessageCode,
-            DeviceCondition(m), m.Area);
+            DeviceCondition(m), m.Area, m.IsInformation);
 
     /// <summary>Störungen/Zustände der ÜE bzw. Zentrale (Adresserweiterung 10H oder Adresse 0) für Linie 0.</summary>
     private static string? DeviceCondition(SecurIpMessage m) =>
-        m.IsDeviceMessage && (m.AddressExtension == 0x10 || m.Address == 0) && !m.IsArmStateCode
+        m.IsDeviceMessage && (m.AddressExtension == 0x10 || m.Address == 0) && !m.IsArmStateCode && !m.IsInformation
             ? $"{m.AddressExtension:X2}:{m.Address}:{m.BaseCode:X2}"
             : null;
 

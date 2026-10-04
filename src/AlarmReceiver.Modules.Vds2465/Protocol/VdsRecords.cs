@@ -77,6 +77,9 @@ public sealed record VdsMessage(byte Type, int Device, int Area, int Address, in
     /// <summary>Zustandsmeldung Sicherungsbereich scharf/intern scharf (61/62 bzw. E1/E2).</summary>
     public bool IsArmStateCode => BaseCode is 0x61 or 0x62;
 
+    /// <summary>Einmaliges Ereignis ohne Zustand und ohne Rücksetzung: Rücksetzen (52H), Neustart/Wiederanlauf (53H).</summary>
+    public bool IsInformation => BaseCode is 0x52 or 0x53;
+
     /// <summary>Adresserweiterung 10H: Störung des Geräts (S1 8.2.2).</summary>
     public bool IsFault => AddressExtension == 0x10;
 
