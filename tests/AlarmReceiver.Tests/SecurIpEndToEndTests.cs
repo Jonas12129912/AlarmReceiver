@@ -25,6 +25,7 @@ public sealed class SecurIpEndToEndTests : IAsyncLifetime
     private AlarmProcessor _processor = default!;
     private SecurIpModule _module = default!;
     private int _port;
+    private int _port2;
 
     private sealed class DbFactory(string file) : IDbContextFactory<AlarmDbContext>
     {
@@ -42,14 +43,19 @@ public sealed class SecurIpEndToEndTests : IAsyncLifetime
     {
         _factory = new DbFactory(_dbFile);
         var l = new TcpListener(IPAddress.Loopback, 0);
+        var l2 = new TcpListener(IPAddress.Loopback, 0);
         l.Start();
+        l2.Start();
         _port = ((IPEndPoint)l.LocalEndpoint).Port;
+        _port2 = ((IPEndPoint)l2.LocalEndpoint).Port;
         l.Stop();
+        l2.Stop();
 
         await using (var db = _factory.CreateDbContext())
         {
             await db.Database.MigrateAsync();
             db.Endpoints.Add(new ReceiverEndpoint { ModuleId = SecurIpModule.ModuleId, BindAddress = "127.0.0.1", Port = _port, Role = PathRole.Primary });
+            db.Endpoints.Add(new ReceiverEndpoint { ModuleId = SecurIpModule.ModuleId, BindAddress = "127.0.0.1", Port = _port2, Role = PathRole.Secondary });
             await db.SaveChangesAsync();
         }
 
@@ -133,5 +139,57 @@ public sealed class SecurIpEndToEndTests : IAsyncLifetime
         Assert.True(stale.Closed);
         await using (var db = _factory.CreateDbContext())
             Assert.True(await db.Events.AnyAsync(e => e.Kind == EventKind.ProtocolError));
+    }
+
+    [Fact]
+    public async Task Secondary_path_uses_primary_timing_while_primary_is_not_connected()
+    {
+        var admin = new SiteAdminService(_factory, _protector, _signal, TimeProvider.System);
+        var (siteId, error) = await admin.SaveMasterDataAsync(new Site { Name = "Zweiwege", Protocol = ReceiverProtocol.VdsSecurIp });
+        Assert.Null(error);
+        Assert.Null(await admin.SavePathsAsync(siteId,
+        [
+            new TransmissionPath { Role = PathRole.Primary, Mode = ConnectionMode.Standing, TestIntervalSeconds = 3600, PollIntervalSeconds = 1, StandingTimeoutSeconds = 5 },
+            new TransmissionPath { Role = PathRole.Secondary, Mode = ConnectionMode.Standing, TestIntervalSeconds = 3600, PollIntervalSeconds = 2, StandingTimeoutSeconds = 30 },
+        ], new Dictionary<PathRole, string?>()));
+        var (initKeyText, _) = await admin.SetSecurIpInitKeyAsync(siteId, null);
+        await _directory.ReloadAsync();
+        long identifier;
+        await using (var db = _factory.CreateDbContext())
+            identifier = (await db.Sites.SingleAsync(s => s.Id == siteId)).SecurIpIdentifier!.Value;
+
+        Assert.True(SecurIpCrypto.TryParseInitKey(initKeyText, out var initKey));
+        byte[] masterKey;
+        await using (var commissioning = new SecurIpTransmitterSimulator(identifier, initKey, commissioning: true))
+        {
+            await commissioning.ConnectAsync("127.0.0.1", _port);
+            await commissioning.Completion.WaitAsync(TimeSpan.FromSeconds(10));
+            masterKey = commissioning.MasterKey!;
+        }
+
+        // Nur Zweitweg verbunden: Überwachungszeit des Erstwegs (VdS 2465-2 8.6)
+        await using var secondary = new SecurIpTransmitterSimulator(identifier, masterKey);
+        await secondary.ConnectAsync("127.0.0.1", _port2);
+        await WaitForAsync(() => secondary.SupervisionSeconds == 5);
+
+        // Erstweg verbunden: Zweitweg mit eigenen Zeiten
+        var primary = new SecurIpTransmitterSimulator(identifier, masterKey);
+        await primary.ConnectAsync("127.0.0.1", _port);
+        await WaitForAsync(() => primary.SupervisionSeconds == 5);
+        await WaitForAsync(() => secondary.SupervisionSeconds == 30);
+
+        // Erstweg wieder weg
+        await primary.DisposeAsync();
+        await WaitForAsync(() => secondary.SupervisionSeconds == 5);
+    }
+
+    private static async Task WaitForAsync(Func<bool> condition)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(15);
+        while (!condition())
+        {
+            Assert.True(DateTime.UtcNow < deadline, "Bedingung nicht innerhalb von 15 s erfüllt.");
+            await Task.Delay(50);
+        }
     }
 }

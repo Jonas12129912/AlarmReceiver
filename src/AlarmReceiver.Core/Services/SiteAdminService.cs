@@ -294,7 +294,10 @@ public sealed class SiteAdminService(
             target.KeyNumber = src.Encrypted ? src.KeyNumber : null;
             target.ProtectedKey = src.Encrypted ? protectedKey : null;
             target.TestIntervalSeconds = src.TestIntervalSeconds;
-            target.TestIntervalPrimaryFailedSeconds = src.Role == PathRole.Secondary ? src.TestIntervalPrimaryFailedSeconds : null;
+            // SecurIP, stehender Zweitweg: bei Primärausfall ändern sich Polling und Überwachungszeit, nicht die Testmeldungen (VdS 2465-2 8.6)
+            target.TestIntervalPrimaryFailedSeconds = src.Role == PathRole.Secondary && !(securIp && src.Mode == ConnectionMode.Standing)
+                ? src.TestIntervalPrimaryFailedSeconds
+                : null;
             target.TestToleranceSeconds = src.TestToleranceSeconds;
             target.PollIntervalSeconds = src.PollIntervalSeconds;
             target.StandingTimeoutSeconds = src.StandingTimeoutSeconds;

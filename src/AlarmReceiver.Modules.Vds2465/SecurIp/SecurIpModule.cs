@@ -41,5 +41,5 @@ public sealed class SecurIpModule(
     }
 
     protected override ITcpReceiverSession CreateSession(TcpClient client, ReceiverEndpoint endpoint, Action<ITcpReceiverSession> onIdentified) =>
-        new SecurIpSession(client, endpoint, Core, options.Value, _sessionLogger, time, onIdentified, trace);
+        new SecurIpSession(client, endpoint, Core, options.Value, _sessionLogger, time, onIdentified, trace, HasPrimaryConnection);
 }

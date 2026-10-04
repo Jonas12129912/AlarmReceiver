@@ -52,9 +52,13 @@
                         }
                         <label>Testmeldungsintervall (Minuten) <input type="number" min="1" @bind="p.TestIntervalMinutes" /></label>
                         <label>Toleranz (Sekunden) <input type="number" min="0" @bind="p.TestToleranceSeconds" /></label>
-                        @if (p.Role == PathRole.Secondary)
+                        @if (p.Role == PathRole.Secondary && Site.Protocol == ReceiverProtocol.VdsSecurIp && p.Mode == ConnectionMode.Standing)
                         {
-                            <label>Überwachung bei Ausfall des Primärwegs (Sekunden, leer = unverändert)
+                            <div class="small">Bei Ausfall des Erstwegs wird der Zweitweg mit Abfragezyklus und Überwachungszeit des Erstwegs gepollt (VdS 2465-2 8.6); das Testmeldungsintervall bleibt unverändert.</div>
+                        }
+                        else if (p.Role == PathRole.Secondary)
+                        {
+                            <label>Testmeldungsintervall bei Ausfall des Primärwegs (Sekunden, leer = unverändert)
                                 <input type="number" min="10" @bind="p.TestIntervalPrimaryFailedSeconds" />
                             </label>
                         }

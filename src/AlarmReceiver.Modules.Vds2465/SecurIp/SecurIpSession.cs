@@ -30,7 +30,8 @@ internal sealed class SecurIpSession(
     ILogger logger,
     TimeProvider time,
     Action<ITcpReceiverSession> onIdentified,
-    TelegramTrace? trace = null) : ITcpReceiverSession
+    TelegramTrace? trace = null,
+    Func<int, bool>? primaryConnected = null) : ITcpReceiverSession
 {
     private const string ModuleId = SecurIpModule.ModuleId;
 
@@ -61,6 +62,7 @@ internal sealed class SecurIpSession(
     private string? _closeDetails;
     private bool _faulted;
     private bool _pathMismatchReported;
+    private bool _usingPrimaryTiming;
 
     public Guid Id { get; } = Guid.NewGuid();
     public string Remote { get; } = client.Client.RemoteEndPoint?.ToString() ?? "?";
@@ -370,7 +372,7 @@ internal sealed class SecurIpSession(
                     }
 
                     // Ruhephase: die ÜE darf einen Service Request (IK 07H) senden.
-                    var raw = await ReceiveRawAsync(IdleDelay, ct);
+                    var raw = await WaitIdleAsync(ct);
                     if (raw is not null)
                     {
                         frame = Accept(raw) ?? throw new ProtocolViolationException("Telegramm in der Ruhephase nicht entschlüsselbar.");
@@ -399,15 +401,53 @@ internal sealed class SecurIpSession(
         }
     }
 
-    private TimeSpan IdleDelay => Mode == ConnectionMode.Standing && Path is not null
-        ? TimeSpan.FromSeconds(Math.Max(1, Path.PollIntervalSeconds))
+    private TimeSpan IdleDelay => Mode == ConnectionMode.Standing && TimingPath is { } p
+        ? TimeSpan.FromSeconds(Math.Max(1, p.PollIntervalSeconds))
         : TimeSpan.FromMilliseconds(options.OnDemandPollMilliseconds);
+
+    /// <summary>
+    /// Zeiten für Polling und Überwachungszeit. Fehlt der Erstweg, gelten dessen Meldungszeiten für den stehenden
+    /// Zweitweg; die AE pollt ihn dann schneller und teilt das der ÜE mit (VdS 2465-2 8.6).
+    /// </summary>
+    private PathConfig? TimingPath
+    {
+        get
+        {
+            var usePrimary = Role == PathRole.Secondary && Mode == ConnectionMode.Standing && Transmitter is { } t &&
+                             primaryConnected is not null && !primaryConnected(t.SiteId) &&
+                             t.Path(PathRole.Primary) is { Enabled: true, Mode: ConnectionMode.Standing };
+            if (usePrimary != _usingPrimaryTiming)
+            {
+                _usingPrimaryTiming = usePrimary;
+                var p = usePrimary ? Transmitter!.Path(PathRole.Primary)! : Path!;
+                TraceLine("··", usePrimary
+                    ? $"Erstweg nicht verbunden – Zweitweg mit den Zeiten des Erstwegs (Poll {p.PollIntervalSeconds} s, Überwachungszeit {SupervisionSeconds(p)} s)"
+                    : $"Erstweg wieder verbunden – Zweitweg mit eigenen Zeiten (Poll {p.PollIntervalSeconds} s, Überwachungszeit {SupervisionSeconds(p)} s)");
+            }
+            return usePrimary ? Transmitter!.Path(PathRole.Primary) : Path;
+        }
+    }
+
+    /// <summary>Ruhephase in kurzen Abschnitten, damit ein Wechsel auf die Zeiten des Erstwegs sofort greift.</summary>
+    private async Task<SecurIpRaw?> WaitIdleAsync(CancellationToken ct)
+    {
+        var start = time.GetUtcNow();
+        while (true)
+        {
+            var remaining = IdleDelay - (time.GetUtcNow() - start);
+            if (remaining <= TimeSpan.Zero) return null;
+            var raw = await ReceiveRawAsync(remaining < TimeSpan.FromSeconds(1) ? remaining : TimeSpan.FromSeconds(1), ct);
+            if (raw is not null) return raw;
+        }
+    }
+
+    private static int SupervisionSeconds(PathConfig p) => Math.Max(p.StandingTimeoutSeconds, p.PollIntervalSeconds + 2);
 
     /// <summary>Überwachungszeit für die ÜE (IK 03H, 6.3): muss über dem Abfragezyklus liegen.</summary>
     private byte[] PollPayload()
     {
-        int seconds = Mode == ConnectionMode.Standing && Path is not null
-            ? Math.Max(Path.StandingTimeoutSeconds, Path.PollIntervalSeconds + 2)
+        int seconds = Mode == ConnectionMode.Standing && TimingPath is { } p
+            ? SupervisionSeconds(p)
             : 60;
         var payload = new byte[2];
         BinaryPrimitives.WriteUInt16BigEndian(payload, (ushort)Math.Min(seconds, ushort.MaxValue));

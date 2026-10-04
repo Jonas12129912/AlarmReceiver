@@ -27,6 +27,7 @@ public abstract class TcpReceiverModule(IAlarmCore core, ILogger logger, int max
 {
     private readonly ConcurrentDictionary<Guid, ITcpReceiverSession> _sessions = new();
     private readonly ConcurrentDictionary<Guid, Task> _sessionTasks = new();
+    private readonly ConcurrentDictionary<Guid, ITcpReceiverSession> _identified = new();
     private readonly List<TcpListener> _listeners = [];
     private readonly List<Task> _acceptLoops = [];
     private CancellationTokenSource? _cts;
@@ -149,6 +150,7 @@ public abstract class TcpReceiverModule(IAlarmCore core, ILogger logger, int max
                 finally
                 {
                     _sessions.TryRemove(session.Id, out _);
+                    _identified.TryRemove(session.Id, out _);
                     _sessionTasks.TryRemove(session.Id, out _);
                 }
             }, CancellationToken.None);
@@ -156,8 +158,13 @@ public abstract class TcpReceiverModule(IAlarmCore core, ILogger logger, int max
     }
 
     /// <summary>Eine ÜE hat je Weg nur eine Verbindung – ältere Verbindungen werden beendet.</summary>
+    /// <summary>Besteht für das Objekt eine angemeldete Verbindung auf dem Primärweg?</summary>
+    protected bool HasPrimaryConnection(int siteId) =>
+        _identified.Values.Any(s => s.Role == PathRole.Primary && s.Transmitter?.SiteId == siteId);
+
     private void OnIdentified(ITcpReceiverSession session)
     {
+        _identified[session.Id] = session;
         foreach (var other in _sessions.Values)
         {
             if (other.Id != session.Id && other.Role == session.Role && other.Transmitter?.SiteId == session.Transmitter?.SiteId)
