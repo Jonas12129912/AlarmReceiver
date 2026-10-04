@@ -141,7 +141,7 @@ Erstweg Ethernet (Port 4200), Zweitweg LTE über öffentliche IP mit Portweiterl
 |---|---|
 | A4.1 Anmeldung Zweitweg | i. O. Gleicher MASTER_KEY, keine neue Erstinbetriebnahme. 61H: Erstweg `900101` (TCP/IP leitungsgebunden, stehend), Zweitweg `910201` (TCP/IP Funk, stehend) – passt zum Port, keine Warnung. Neue Mobilfunk-IP nach Neustart der ÜE problemlos. |
 | A4.2 Beide Wege stehend | i. O. Beide Verbindungen parallel, keine ersetzt die andere. Testmeldung je Weg (Art 02). |
-| A4.3 Meldung bei zwei stehenden Wegen | **offen** – alle Linienmeldungen wurden bei gestörtem Erstweg ausgelöst. |
+| A4.3 Meldung bei zwei stehenden Wegen | i. O. (09:39–09:41) ML1–8, Scharf/Unscharf, Störung Akku nur über den Erstweg, keine Doppelmeldungen. Ereignisnummern lückenlos (E3–E20). Bei gestörtem Erstweg springt die Ereignisnummer je Meldung um 2 – die ÜE zählt den vergeblichen Versuch auf dem Erstweg mit. Der Zweitweg führt bei stehendem Erstweg nur eigene Testmeldungen. |
 | A4.4 Erstweg gestört | i. O. ÜE meldet über den Zweitweg Adr 0/Erw 10 **Art 34**, Text 54H „Störung Ethernet“ – noch bevor AlarmReceiver den Primärweg als ausgefallen erkennt. Sekundärweg danach mit „Testintervall bei Primärausfall“ (90 s) überwacht. Die ÜE sendet dann Testmeldungen etwa jede Minute über den Zweitweg. |
 | A4.5 Meldungen über Zweitweg | i. O. ML1–8: Einbruch, Sabotage, Überfall, Meldung, Scharf/Unscharf, alle positiv quittiert, Weg „Sekundär“. |
 | A4.6 Erstweg zurück | i. O. Rücksetzung Art B4 „Ethernet okay“ über Zweitweg, danach Neuanmeldung Erstweg. |
