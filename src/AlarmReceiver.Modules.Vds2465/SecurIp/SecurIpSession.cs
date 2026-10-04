@@ -787,7 +787,7 @@ internal sealed class SecurIpSession(
 
     private static LineSignal ToSignal(SecurIpMessage m, bool statusOnly) =>
         new(m.Address, m.Active, m.IsArmStateCode ? m.Active : null, null, m.Describe(), m.IsDeviceMessage, statusOnly, m.MessageCode,
-            DeviceCondition(m));
+            DeviceCondition(m), m.Area);
 
     /// <summary>Störungen/Zustände der ÜE bzw. Zentrale (Adresserweiterung 10H oder Adresse 0) für Linie 0.</summary>
     private static string? DeviceCondition(SecurIpMessage m) =>

@@ -152,3 +152,16 @@ Erstweg Ethernet (Port 4200), Zweitweg LTE über öffentliche IP mit Portweiterl
 | A4.4 erneut mit 1525e29 (09:52), Ausfalltestmeldung der ÜE abgeschaltet | i. O. 0,5 s nach Abbruch des Erstwegs pollt AlarmReceiver den Zweitweg mit den Zeiten des Erstwegs. Kein Wechsel des Testintervalls, kein falscher Gesamtausfall, Zweitweg bleibt stabil. |
 
 Art 34 unterscheidet nicht nach Weg; welcher Weg gestört ist, steht nur im Text 54H.
+
+## Ergebnisse 04.10.2026 – comXline 3516-2 GSM (FW 32.75) an complex, com2BUS, S2 verschlüsselt (Teil B)
+
+| Test | Ergebnis |
+|---|---|
+| Verbindung | i. O. Stehend, Schlüssel 1000, FF bei stehender Verbindung ohne Abbau. Neustart als Zentrale 02H Art 53, Testmeldung 40H. |
+| B2 Ereignisse | i. O. Sabotage (Adr 5, „DK-Zentrale“), Einbruch (Adr 3, „BWM EMZ“), Überfall (Adr 2, „ueFT Tresor“), Brand (Adr 1, „Brandalarm“), Akkustörung Zentrale (Adr 0, Art 33/B3) – jeweils Bereich 1, Erw 01, Klartext 54H aus der EMZ. |
+| Überfall mehrfach | Erwartet: Überfall ist mit Alarmwiederholung parametriert und lässt sich mehrfach auslösen (drei Einzelmeldungen mit eigenem Zähler). Einbruchmelder sind bis zur Rücksetzung „verbrannt“. |
+| Unscharf unter Bedrohung | „US+A“: Unscharf und Überfall in derselben Sekunde mit gleichem Text. |
+| B3 Scharf/Unscharf | **Abweichung zu Teil A:** Bereich = Sicherungsbereich, Adresse = Schaltstelle (Adr 1 Bedienteil „Berechtigung 002“, Adr 7 Transponder „Transp. ECF4A“). Adr 1 überschneidet sich mit Meldergruppe 1 (Brand). Seit dieser Version werden Scharf/Unscharf-Meldungen mit Bereich > 0 der Scharf/Unscharf-Linie des gleichnamigen Sicherungsbereichs (bzw. der bereichsübergreifenden) zugeordnet, nie einer Linie anderer Art. |
+| B6 Blockstatus | **Abweichung zu Teil A:** 24H wird jeder Meldung angehängt; Bits gehören zu Adressen ohne Meldungsart, Brand Adr 1 und Scharf Adr 1 teilen sich ein Bit. Für EMZ-Anbindung in den Stammdaten „Zustandsabgleich (Status/Blockstatus) auswerten“ abschalten. |
+
+Folgerung: Die Linienkonfiguration unterscheidet sich je Anbindungsart – bei der EMZ Scharf/Unscharf je Sicherungsbereich statt je Adresse, Zustandsabgleich aus.

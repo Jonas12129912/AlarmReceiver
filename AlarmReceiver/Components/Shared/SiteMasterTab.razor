@@ -16,6 +16,7 @@
                 <input @bind="_m.IdentNumber" maxlength="12" inputmode="numeric" placeholder="bis 12 Ziffern" />
             </label>
             <label class="check"><input type="checkbox" @bind="_m.Enabled" /> Objekt aktiv</label>
+            <label class="check" title="Status (20H) und Blockstatus (24H/26H) gleichen Linienzustände ab. Bei einer ÜE an einer EMZ (z. B. com2BUS) überschneiden sich darin die Adressen verschiedener Meldungsarten – dann abschalten; es zählen nur Einzelmeldungen."><input type="checkbox" @bind="_m.StatusSyncEnabled" /> Zustandsabgleich (Status/Blockstatus) auswerten</label>
 
             <label>Straße <input @bind="_m.Street" maxlength="200" /></label>
             <label>Hausnummer <input @bind="_m.HouseNumber" maxlength="20" /></label>
@@ -76,7 +77,7 @@
         {
             Id = Site.Id, Name = Site.Name, SiteNumber = Site.SiteNumber, IdentNumber = Site.IdentNumber, Protocol = Site.Protocol,
             Street = Site.Street, HouseNumber = Site.HouseNumber, PostalCode = Site.PostalCode, City = Site.City,
-            Country = Site.Country, Notes = Site.Notes, Enabled = Site.Enabled, HolidayRegion = Site.HolidayRegion,
+            Country = Site.Country, Notes = Site.Notes, Enabled = Site.Enabled, HolidayRegion = Site.HolidayRegion, StatusSyncEnabled = Site.StatusSyncEnabled,
         };
     }
 

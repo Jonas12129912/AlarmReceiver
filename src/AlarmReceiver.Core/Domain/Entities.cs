@@ -55,6 +55,12 @@ public class Site
 
     public bool Enabled { get; set; } = true;
 
+    /// <summary>
+    /// Zustandsabgleich (Status 20H, Blockstatus 24H/26H) auswerten. Bei einer ÜE an einer EMZ (z. B. com2BUS)
+    /// überschneiden sich die Adressen verschiedener Meldungsarten im Blockstatus – dann abschalten.
+    /// </summary>
+    public bool StatusSyncEnabled { get; set; } = true;
+
     /// <summary>Bundesland-Kürzel für gesetzliche Feiertage (z. B. "NW"); null = globale Einstellung.</summary>
     [MaxLength(4)]
     public string? HolidayRegion { get; set; }

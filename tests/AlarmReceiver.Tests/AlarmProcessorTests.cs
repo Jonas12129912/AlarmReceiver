@@ -429,6 +429,47 @@ public sealed class AlarmProcessorTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Emz_arm_message_is_routed_by_area_not_by_address()
+    {
+        // complex über com2BUS: Scharf am Bedienteil kommt mit Adresse 1 (= Meldergruppe 1, hier Einbruch-Linie), Bereich 1
+        await SubmitAsync(new LineSignal(1, true, true, "Berechtigung 002", "scharf", Area: 1));
+        await SubmitAsync(new LineSignal(7, true, true, "Transp. ECF4A", "scharf", Area: 2));
+
+        await using var db = _factory.CreateDbContext();
+        var lines = await db.Lines.Where(l => l.SiteId == _siteId).ToDictionaryAsync(l => l.Number);
+        Assert.False(lines[1].IsActive);
+        Assert.True(lines[2].IsActive);
+        Assert.True(lines[3].IsActive);
+        Assert.Equal(0, await db.Events.CountAsync(e => e.Kind == EventKind.LineActivated));
+        Assert.Equal(new int?[] { 2, 3 }, await db.Events.Where(e => e.Kind == EventKind.Armed).OrderBy(e => e.Id).Select(e => e.LineNumber).ToArrayAsync());
+    }
+
+    [Fact]
+    public async Task Arm_message_never_switches_a_line_of_another_type()
+    {
+        await SubmitAsync(new LineSignal(1, true, true, null, "scharf")); // ohne Bereich, Adresse 1 ist eine Alarmlinie
+        await using var db = _factory.CreateDbContext();
+        Assert.False((await db.Lines.SingleAsync(l => l.SiteId == _siteId && l.Number == 1)).IsActive);
+        Assert.Single(await db.Events.Where(e => e.Kind == EventKind.UnknownLine && e.LineNumber == 1).ToListAsync());
+    }
+
+    [Fact]
+    public async Task Status_sync_can_be_switched_off_per_site()
+    {
+        await using (var db = _factory.CreateDbContext())
+            await db.Sites.Where(s => s.Id == _siteId).ExecuteUpdateAsync(s => s.SetProperty(x => x.StatusSyncEnabled, false));
+
+        await SubmitAsync(new LineSignal(1, true, null, null, "Blockstatus", StatusOnly: true));
+        await SubmitAsync(new LineSignal(4, true, null, null, "Netz"));
+
+        await using (var db = _factory.CreateDbContext())
+        {
+            Assert.False((await db.Lines.SingleAsync(l => l.SiteId == _siteId && l.Number == 1)).IsActive);
+            Assert.Single(await db.Events.Where(e => e.Kind == EventKind.LineActivated).ToListAsync()); // nur die Einzelmeldung
+        }
+    }
+
+    [Fact]
     public async Task Area_wide_arm_line_is_checked_against_all_areas()
     {
         await using (var db = _factory.CreateDbContext())

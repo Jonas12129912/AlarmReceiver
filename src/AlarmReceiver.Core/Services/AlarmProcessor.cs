@@ -226,6 +226,8 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
 
         foreach (var s in msg.Signals)
         {
+            if (s.StatusOnly && !site.StatusSyncEnabled) continue; // Zustandsabgleich für dieses Objekt abgeschaltet
+
             if (s.IsDeviceMessage && s.DeviceCondition is { } condition
                 && site.Lines.FirstOrDefault(l => l.Number == 0 && l.Enabled) is { } line0)
             {
@@ -246,7 +248,7 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
                 continue;
             }
 
-            var line = site.Lines.FirstOrDefault(l => l.Number == s.LineNumber && l.Enabled);
+            var line = FindLine(site, s);
             if (s.StatusOnly)
             {
                 // Zustandsabgleich: unbekannte Linien und unveränderte Zustände nicht protokollieren.
@@ -329,6 +331,29 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
         ctx.AddEvent(ev);
         // Je Störung eigener Zustand: die Rücksetzung einer Störung verwirft nicht die verzögerte Meldung einer anderen.
         await ctx.NotifyAsync(site, ev, NotificationTarget.ForLine(line) with { ConditionKey = $"line:{line.Id}:{condition}" }, s.Active);
+    }
+
+    /// <summary>
+    /// Linie zu einem Signal. Scharf/Unscharf-Meldungen einer EMZ tragen den Sicherungsbereich im Bereichsfeld; die
+    /// Adresse bezeichnet dort die Schaltstelle (Bedienteil, Transponderleser) und überschneidet sich mit Meldergruppen
+    /// (Telenot complex über comXline, 04.10.2026). Sie werden daher über den Bereich der Scharf/Unscharf-Linie
+    /// zugeordnet und nie einer Linie anderer Art. Ohne Bereichsangabe (ÜE allein) gilt die Adresse.
+    /// </summary>
+    internal static Line? FindLine(Site site, LineSignal s)
+    {
+        var byAddress = site.Lines.FirstOrDefault(l => l.Number == s.LineNumber && l.Enabled);
+        if (s.Armed is null) return byAddress;
+
+        if (s.Area > 0)
+        {
+            var armLines = site.Lines.Where(l => l.Enabled && l.Type == LineType.ArmState).ToList();
+            var area = site.Areas.FirstOrDefault(a => a.Number == s.Area);
+            var candidates = armLines.Where(l => area is not null && l.AreaId == area.Id).ToList();
+            if (candidates.Count == 0) candidates = armLines.Where(l => l.AreaId is null).ToList();
+            if (candidates.FirstOrDefault(l => l.Number == s.LineNumber) is { } exact) return exact;
+            if (candidates.Count == 1) return candidates[0];
+        }
+        return byAddress?.Type == LineType.ArmState ? byAddress : null;
     }
 
     /// <summary>Anzeigename des Sicherungsbereichs einer Linie; bereichsübergreifend nur bei mehreren Bereichen benannt.</summary>

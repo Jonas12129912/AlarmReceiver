@@ -661,6 +661,9 @@ namespace AlarmReceiver.Core.Data.Migrations
                         .HasMaxLength(50)
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("StatusSyncEnabled")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("Street")
                         .HasMaxLength(200)
                         .HasColumnType("TEXT");

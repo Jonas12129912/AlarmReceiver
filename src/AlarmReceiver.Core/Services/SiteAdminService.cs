@@ -75,6 +75,7 @@ public sealed class SiteAdminService(
         site.Notes = input.Notes;
         site.Enabled = input.Enabled;
         site.HolidayRegion = string.IsNullOrWhiteSpace(input.HolidayRegion) ? null : input.HolidayRegion;
+        site.StatusSyncEnabled = input.StatusSyncEnabled;
         await db.SaveChangesAsync(ct);
         signal.NotifyTransmittersChanged();
         return (site.Id, null);

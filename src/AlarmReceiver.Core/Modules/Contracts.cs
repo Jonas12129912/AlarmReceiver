@@ -118,7 +118,8 @@ public sealed record PathConfig(
 /// <param name="StatusOnly">Zustandsabgleich (Status/Blockstatus): nur bei tatsächlicher Änderung ein Ereignis erzeugen.</param>
 /// <param name="MessageCode">Meldungsart nach VdS 2465 Teil 1 (Bit 7 = Rücksetzung), sofern bekannt – Schlüssel in die Eventcodetabelle VdS 2465-5.</param>
 /// <param name="DeviceCondition">Störung bzw. Zustand der ÜE/Zentrale als eindeutiger Schlüssel (gleich für Auslösung und Rücksetzung) – wird auf Linie 0 geführt, sofern diese angelegt ist.</param>
-public sealed record LineSignal(int LineNumber, bool Active, bool? Armed, string? Text, string? Description, bool IsDeviceMessage = false, bool StatusOnly = false, byte? MessageCode = null, string? DeviceCondition = null);
+/// <param name="Area">Bereich aus der Meldung (VdS 2465), 0 = ohne Angabe. Bei einer EMZ = Sicherungsbereich der Scharf/Unscharf-Meldung.</param>
+public sealed record LineSignal(int LineNumber, bool Active, bool? Armed, string? Text, string? Description, bool IsDeviceMessage = false, bool StatusOnly = false, byte? MessageCode = null, string? DeviceCondition = null, int Area = 0);
 
 public sealed record IncomingMessage(
     string ModuleId,
