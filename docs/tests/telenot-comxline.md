@@ -146,7 +146,7 @@ Erstweg Ethernet (Port 4200), Zweitweg LTE über öffentliche IP mit Portweiterl
 | A4.5 Meldungen über Zweitweg | i. O. ML1–8: Einbruch, Sabotage, Überfall, Meldung, Scharf/Unscharf, alle positiv quittiert, Weg „Sekundär“. |
 | A4.6 Erstweg zurück | i. O. Rücksetzung Art B4 „Ethernet okay“ über Zweitweg, danach Neuanmeldung Erstweg. |
 | A4.7 Zweitweg gestört | **offen** – um 09:13:42 brach der Zweitweg ab, 4 s später baute die ÜE auch den Erstweg ab und startete neu. Eine Meldung über den Ausfall des Zweitwegs auf dem Erstweg kam nicht. |
-| A4.8 Gesamtausfall | Meldung „Gesamtausfall“ erzeugt. **Auffällig:** 09:11:08 „Testmeldung ausgeblieben (Intervall 90 s) – Gesamtausfall“, obwohl der Zweitweg stand und jedes Poll beantwortet wurde. Die ÜE sendete in dieser Phase keine Testmeldungen über den Zweitweg (vor der Umparametrierung um 09:13). |
+| A4.8 Gesamtausfall | Meldung „Gesamtausfall“ erzeugt. **Auffällig:** 09:11:08 „Testmeldung ausgeblieben (Intervall 90 s) – Gesamtausfall“, obwohl der Zweitweg stand und jedes Poll beantwortet wurde. Die ÜE sendete in dieser Phase keine Testmeldungen über den Zweitweg (vor der Umparametrierung um 09:13). Ursache: Im Objekt war das S2-Verhalten eingestellt (Testintervall 90 s bei Primärausfall). Bei SecurIP gelten stattdessen Abfragezyklus und Überwachungszeit des Erstwegs für den Zweitweg (VdS 2465-2 8.6), die Testmeldungen bleiben unverändert – seit 1525e29 so umgesetzt. |
 | Störung Akku | Art 33 „Störung Akku“ über Zweitweg, Rücksetzung B3 über den wiederhergestellten Erstweg. Linie 0 zeigt korrekt „weiterhin 1 Störung(en) aktiv“. |
 
 Art 34 unterscheidet nicht nach Weg; welcher Weg gestört ist, steht nur im Text 54H.
