@@ -149,4 +149,6 @@ Erstweg Ethernet (Port 4200), Zweitweg LTE über öffentliche IP mit Portweiterl
 | A4.8 Gesamtausfall | Meldung „Gesamtausfall“ erzeugt. **Auffällig:** 09:11:08 „Testmeldung ausgeblieben (Intervall 90 s) – Gesamtausfall“, obwohl der Zweitweg stand und jedes Poll beantwortet wurde. Die ÜE sendete in dieser Phase keine Testmeldungen über den Zweitweg (vor der Umparametrierung um 09:13). Ursache: Im Objekt war das S2-Verhalten eingestellt (Testintervall 90 s bei Primärausfall). Bei SecurIP gelten stattdessen Abfragezyklus und Überwachungszeit des Erstwegs für den Zweitweg (VdS 2465-2 8.6), die Testmeldungen bleiben unverändert – seit 1525e29 so umgesetzt. |
 | Störung Akku | Art 33 „Störung Akku“ über Zweitweg, Rücksetzung B3 über den wiederhergestellten Erstweg. Linie 0 zeigt korrekt „weiterhin 1 Störung(en) aktiv“. |
 
+| A4.4 erneut mit 1525e29 (09:52), Ausfalltestmeldung der ÜE abgeschaltet | i. O. 0,5 s nach Abbruch des Erstwegs pollt AlarmReceiver den Zweitweg mit den Zeiten des Erstwegs. Kein Wechsel des Testintervalls, kein falscher Gesamtausfall, Zweitweg bleibt stabil. |
+
 Art 34 unterscheidet nicht nach Weg; welcher Weg gestört ist, steht nur im Text 54H.
