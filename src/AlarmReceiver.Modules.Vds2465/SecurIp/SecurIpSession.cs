@@ -63,6 +63,7 @@ internal sealed class SecurIpSession(
     private bool _faulted;
     private bool _pathMismatchReported;
     private bool _usingPrimaryTiming;
+    private string? _deviceId, _uuid, _features;
 
     public Guid Id { get; } = Guid.NewGuid();
     public string Remote { get; } = client.Client.RemoteEndPoint?.ToString() ?? "?";
@@ -751,8 +752,12 @@ internal sealed class SecurIpSession(
         }
         if (deviceId is not null || uuid is not null || features is not null || clockOffset is not null)
         {
-            var parts = new[] { deviceId, uuid is null ? null : $"UUID {uuid}", features }.OfType<string>().ToList();
-            var info = deviceId is null && features is null ? null : string.Join(", ", parts);
+            // Die ÜE verteilt 57H/58H und 59H auf verschiedene Telegramme (hiplex, comXline) – je Verbindung sammeln.
+            _deviceId = deviceId ?? _deviceId;
+            _uuid = uuid ?? _uuid;
+            _features = features ?? _features;
+            var parts = new[] { _deviceId, _uuid is null ? null : $"UUID {_uuid}", _features }.OfType<string>().ToList();
+            var info = _deviceId is null && _features is null ? null : string.Join(", ", parts);
             await core.ReportDeviceInfoAsync(t.SiteId, info, clockOffset, ct);
         }
 
