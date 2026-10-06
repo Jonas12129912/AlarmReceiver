@@ -493,6 +493,43 @@ public class NotificationOutbox
     public bool Abandoned { get; set; }
 }
 
+/// <summary>
+/// Zugang eines externen Systems (z. B. Kundenportal) zur REST-API unter /api/v1. Authentifizierung mit einem
+/// zufälligen Schlüssel als Bearer-Token; gespeichert wird nur dessen SHA-256-Hash.
+/// </summary>
+public class ApiClient
+{
+    public int Id { get; set; }
+
+    [Required, MaxLength(100)]
+    public string Name { get; set; } = "";
+
+    [MaxLength(500)]
+    public string? Description { get; set; }
+
+    /// <summary>SHA-256 des Schlüssels (hex).</summary>
+    [Required, MaxLength(64)]
+    public string TokenHash { get; set; } = "";
+
+    /// <summary>Anfang des Schlüssels zur Wiedererkennung in der Oberfläche.</summary>
+    [MaxLength(16)]
+    public string TokenPrefix { get; set; } = "";
+
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>Zugriff auf alle Objekte; sonst nur auf <see cref="Sites"/>.</summary>
+    public bool AllSites { get; set; }
+    public List<Site> Sites { get; set; } = [];
+
+    public DateTime CreatedUtc { get; set; }
+
+    /// <summary>Schlüssel gilt bis zu diesem Zeitpunkt (null = unbefristet).</summary>
+    public DateTime? ExpiresUtc { get; set; }
+
+    public DateTime? LastUsedUtc { get; set; }
+    [MaxLength(100)] public string? LastUsedFrom { get; set; }
+}
+
 /// <summary>Globale Einstellung als Schlüssel/Wert.</summary>
 public class AppSetting
 {

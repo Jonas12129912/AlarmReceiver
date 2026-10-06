@@ -498,6 +498,7 @@ public sealed class SiteAdminService(
         return null;
     }
 
+    /// <summary>Legt eine Kalenderänderung an; die neue Id steht anschließend in <paramref name="input"/>.</summary>
     public async Task<string?> AddOverrideAsync(int siteId, int areaId, CalendarOverride input, string? user, CancellationToken ct = default)
     {
         if (input.EndDate < input.StartDate) return "Das Ende liegt vor dem Beginn.";
@@ -507,14 +508,16 @@ public sealed class SiteAdminService(
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         if (!await db.Areas.AnyAsync(a => a.Id == areaId && a.SiteId == siteId, ct)) return "Der Sicherungsbereich existiert nicht mehr.";
         bool window = input.Mode == ArmWindowMode.Window;
-        db.CalendarOverrides.Add(new CalendarOverride
+        var entity = new CalendarOverride
         {
             SiteId = siteId, AreaId = areaId, StartDate = input.StartDate, EndDate = input.EndDate, Mode = input.Mode,
             DisarmFrom = window ? input.DisarmFrom : null, ArmBy = window ? input.ArmBy : null,
             MustDisarmFrom = window ? input.MustDisarmFrom : null, MustDisarmUntil = window ? input.MustDisarmUntil : null,
             Comment = input.Comment?.Trim(), CreatedBy = user, CreatedUtc = time.GetUtcNow().UtcDateTime,
-        });
+        };
+        db.CalendarOverrides.Add(entity);
         await db.SaveChangesAsync(ct);
+        input.Id = entity.Id;
         return null;
     }
 

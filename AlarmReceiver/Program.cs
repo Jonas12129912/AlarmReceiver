@@ -1,3 +1,4 @@
+using AlarmReceiver.Api;
 using AlarmReceiver.Components;
 using AlarmReceiver.Core;
 using AlarmReceiver.Core.Data;
@@ -51,6 +52,7 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
         o.Events.OnValidatePrincipal = UserPrincipal.ValidateAsync;
     });
 builder.Services.AddAuthorization();
+builder.Services.AddPortalApi();
 builder.Services.AddCascadingAuthenticationState();
 builder.Services.AddHttpContextAccessor();
 
@@ -71,6 +73,8 @@ if (!app.Environment.IsDevelopment())
     app.UseExceptionHandler("/error", createScopeForErrors: true);
 }
 
+// vor der Anmeldung, damit auch Versuche mit ungültigem Schlüssel begrenzt werden
+app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseAntiforgery();
@@ -82,6 +86,7 @@ app.MapPost("/account/logout", async (HttpContext ctx, IAntiforgery antiforgery)
     return Results.Redirect("/login");
 });
 
+app.MapPortalApi();
 app.MapGet("/api/events.csv", EventExport.ExportCsvAsync).RequireAuthorization();
 app.MapGet("/api/events.xlsx", EventExport.ExportXlsxAsync).RequireAuthorization();
 app.MapGet("/api/events.pdf", EventExport.ExportPdfAsync).RequireAuthorization();

@@ -144,6 +144,19 @@ VdS-SecurIP (VdS 2465 Teile 2–5) vorgeschrieben.
 
 Erstanmeldung: `admin` / Passwort aus `AlarmReceiver:InitialAdminPassword` (Standard `admin`) – sofort unter „Mein Konto“ ändern.
 
+## Kundenportal-API
+
+REST-API unter `/api/v1` für ein externes Kundenportal. Freigegeben sind nur folgende Daten der freigegebenen Objekte:
+
+- Ansprechpartner (Name, Funktion, E-Mail, Rufnummer)
+- Benachrichtigung je Ereignis (Auslösung, Rücksetzung, Alarme sammeln)
+- Pause mit optionalem Enddatum
+- Wochenplan und Kalenderänderungen je Sicherungsbereich
+
+Zugänge legt ein Administrator unter „API“ an. Pro Zugang gibt es einen Schlüssel `ar_…` als Bearer-Token (nur der SHA-256-Hash wird gespeichert), die Freigabe für einzelne oder alle Objekte, ein optionales Ablaufdatum und eine Sperre. Je IP-Adresse sind 300 Anfragen pro Minute erlaubt. Jede Änderung wird mit dem Namen des Zugangs protokolliert. Die API nur über HTTPS bereitstellen.
+
+Dokumentation für die Portalentwicklung: [`docs/api/kundenportal-api.md`](docs/api/kundenportal-api.md), OpenAPI unter `/api/v1/openapi.json`.
+
 ## Meldelinien und Einstufung
 
 Linienarten: Einbruch, Überfall, Sabotage, Brand, Wasser, Gas, Alarm (rot); Störung, technische Meldung, Abschaltung

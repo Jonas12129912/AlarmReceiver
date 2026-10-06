@@ -19,6 +19,8 @@ public static class CoreServiceCollectionExtensions
         services.AddSingleton<TransmitterDirectory>();
         services.AddSingleton<UserService>();
         services.AddSingleton<SiteAdminService>();
+        services.AddSingleton<ApiClientService>();
+        services.AddSingleton<Portal.PortalService>();
         services.AddSingleton(new EventCodeOptions { DataDirectory = dataDirectory });
         services.AddSingleton<EventCodeCatalog>();
         services.AddSingleton(new TelegramTraceOptions { Directory = Path.Combine(dataDirectory, "traces") });

@@ -1,0 +1,142 @@
+@page "/admin/api"
+@attribute [Authorize(Roles = Roles.Administrator)]
+@inject IDbContextFactory<AlarmDbContext> DbFactory
+@inject ApiClientService Clients
+
+<PageTitle>API-Zugänge – AlarmReceiver</PageTitle>
+<h1>API-Zugänge</h1>
+
+<div class="cols">
+    <div class="card grow">
+        <table class="grid">
+            <thead><tr><th>Name</th><th>Schlüssel</th><th>Objekte</th><th>Status</th><th>Gültig bis</th><th>Letzte Nutzung</th><th></th></tr></thead>
+            <tbody>
+                @foreach (var c in _clients)
+                {
+                    <tr class="@(Active(c) ? "" : "disabled")">
+                        <td>@c.Name @if (c.Description is not null) { <div class="muted small">@c.Description</div> }</td>
+                        <td class="mono">@c.TokenPrefix…</td>
+                        <td>@(c.AllSites ? "alle" : string.Join(", ", c.Sites.OrderBy(s => s.Name).Select(s => s.Name)))</td>
+                        <td>@(!c.Enabled ? "gesperrt" : c.ExpiresUtc <= DateTime.UtcNow ? "abgelaufen" : "aktiv")</td>
+                        <td>@(c.ExpiresUtc is { } x ? Format.Local(x).ToString("dd.MM.yyyy") : "unbefristet")</td>
+                        <td>@Format.LocalTime(c.LastUsedUtc)@(c.LastUsedFrom is null ? "" : $" ({c.LastUsedFrom})")</td>
+                        <td><button class="btn small" @onclick="() => Edit(c)">Bearbeiten</button></td>
+                    </tr>
+                }
+                @if (_clients.Count == 0)
+                {
+                    <tr><td colspan="7" class="muted">Noch kein API-Zugang angelegt.</td></tr>
+                }
+            </tbody>
+        </table>
+        <button class="btn" @onclick="() => Edit(new ApiClient())">Neuer API-Zugang</button>
+        <p class="muted small">
+            Ein API-Zugang erlaubt einem externen System (z. B. dem Kundenportal) ausschließlich, für die freigegebenen Objekte
+            Ansprechpartner mit Benachrichtigung, Sammeln und Pause sowie Wochenplan und Kalenderänderungen der Sicherungsbereiche
+            zu lesen und zu ändern – keine Linien, Übertragungswege, Schlüssel oder Benutzer. Authentifizierung mit dem Schlüssel als
+            <span class="mono">Authorization: Bearer …</span> unter <span class="mono">/api/v1</span>; Dokumentation in
+            <span class="mono">docs/api/kundenportal-api.md</span>, OpenAPI unter <span class="mono">/api/v1/openapi.json</span>.
+        </p>
+    </div>
+
+    @if (_token is not null)
+    {
+        <div class="card">
+            <h3>Neuer Schlüssel für @_tokenFor</h3>
+            <div class="alert warn">Der Schlüssel wird nur jetzt angezeigt. Bitte sicher an das Portal übergeben; verloren gegangene Schlüssel werden neu erzeugt.</div>
+            <input class="mono" readonly value="@_token" style="width: 100%" onclick="this.select()" />
+            <div class="actions"><button class="btn" @onclick="() => _token = null">Ausblenden</button></div>
+        </div>
+    }
+
+    @if (_edit is not null)
+    {
+        <div class="card">
+            <h3>@(_edit.Id == 0 ? "Neuer API-Zugang" : $"API-Zugang {_edit.Name}")</h3>
+            <label>Name <input @bind="_edit.Name" maxlength="100" placeholder="z. B. Kundenportal" /></label>
+            <label>Beschreibung <input @bind="_edit.Description" maxlength="500" /></label>
+            <label class="check"><input type="checkbox" @bind="_edit.Enabled" /> aktiv</label>
+            <label>Gültig bis (leer = unbefristet) <input type="date" @bind="_expires" /></label>
+            <label class="check"><input type="checkbox" @bind="_edit.AllSites" /> alle Objekte (auch künftig angelegte)</label>
+            @if (!_edit.AllSites)
+            {
+                <div class="sitepick">
+                    @foreach (var s in _sites)
+                    {
+                        <label class="check">
+                            <input type="checkbox" checked="@_selected.Contains(s.Id)"
+                                   @onchange="e => { if (e.Value is true) _selected.Add(s.Id); else _selected.Remove(s.Id); }" />
+                            @s.Name
+                        </label>
+                    }
+                </div>
+            }
+            @if (_error is not null) { <div class="alert error">@_error</div> }
+            <div class="actions">
+                <button class="btn primary" @onclick="SaveAsync">Speichern</button>
+                <button class="btn" @onclick="() => _edit = null">Abbrechen</button>
+                @if (_edit.Id != 0)
+                {
+                    <button class="btn" @onclick="RenewAsync" title="Der bisherige Schlüssel ist sofort ungültig">Neuen Schlüssel erzeugen</button>
+                    <button class="btn danger" @onclick="DeleteAsync">Löschen</button>
+                }
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private List<ApiClient> _clients = [];
+    private List<Site> _sites = [];
+    private ApiClient? _edit;
+    private HashSet<int> _selected = [];
+    private DateOnly? _expires;
+    private string? _error, _token, _tokenFor;
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        _clients = await db.ApiClients.AsNoTracking().Include(c => c.Sites).OrderBy(c => c.Name).ToListAsync();
+        _sites = await db.Sites.AsNoTracking().OrderBy(s => s.Name).ToListAsync();
+    }
+
+    private static bool Active(ApiClient c) => c.Enabled && !(c.ExpiresUtc <= DateTime.UtcNow);
+
+    private void Edit(ApiClient c)
+    {
+        _error = null;
+        _edit = new ApiClient { Id = c.Id, Name = c.Name, Description = c.Description, Enabled = c.Enabled, AllSites = c.AllSites };
+        _selected = c.Sites.Select(s => s.Id).ToHashSet();
+        _expires = c.ExpiresUtc is { } x ? DateOnly.FromDateTime(Format.Local(x)) : null;
+    }
+
+    private async Task SaveAsync()
+    {
+        var e = _edit!;
+        // gültig bis einschließlich des gewählten Tages (Ortszeit)
+        e.ExpiresUtc = _expires is { } d ? TimeZoneInfo.ConvertTimeToUtc(d.AddDays(1).ToDateTime(TimeOnly.MinValue), TimeZoneInfo.Local) : null;
+        var (_, token, error) = await Clients.SaveAsync(e, _selected, default);
+        _error = error;
+        if (error is not null) return;
+        if (token is not null) { _token = token; _tokenFor = e.Name.Trim(); }
+        _edit = null;
+        await LoadAsync();
+    }
+
+    private async Task RenewAsync()
+    {
+        _token = await Clients.RenewTokenAsync(_edit!.Id);
+        _tokenFor = _edit.Name;
+        _edit = null;
+        await LoadAsync();
+    }
+
+    private async Task DeleteAsync()
+    {
+        await Clients.DeleteAsync(_edit!.Id);
+        _edit = null;
+        await LoadAsync();
+    }
+}

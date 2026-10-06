@@ -91,6 +91,58 @@ namespace AlarmReceiver.Core.Data.Migrations
                     b.ToTable("Events");
                 });
 
+            modelBuilder.Entity("AlarmReceiver.Core.Domain.ApiClient", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("AllSites")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("CreatedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("Enabled")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("ExpiresUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("LastUsedFrom")
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("LastUsedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("TokenHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("TokenPrefix")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TokenHash")
+                        .IsUnique();
+
+                    b.ToTable("ApiClients");
+                });
+
             modelBuilder.Entity("AlarmReceiver.Core.Domain.AppSetting", b =>
                 {
                     b.Property<string>("Key")
@@ -812,6 +864,21 @@ namespace AlarmReceiver.Core.Data.Migrations
                     b.ToTable("Paths");
                 });
 
+            modelBuilder.Entity("ApiClientSites", b =>
+                {
+                    b.Property<int>("ApiClientId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("SitesId")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("ApiClientId", "SitesId");
+
+                    b.HasIndex("SitesId");
+
+                    b.ToTable("ApiClientSites");
+                });
+
             modelBuilder.Entity("AlarmReceiver.Core.Domain.AlarmEvent", b =>
                 {
                     b.HasOne("AlarmReceiver.Core.Domain.Site", "Site")
@@ -988,6 +1055,21 @@ namespace AlarmReceiver.Core.Data.Migrations
                         .IsRequired();
 
                     b.Navigation("Site");
+                });
+
+            modelBuilder.Entity("ApiClientSites", b =>
+                {
+                    b.HasOne("AlarmReceiver.Core.Domain.ApiClient", null)
+                        .WithMany()
+                        .HasForeignKey("ApiClientId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("AlarmReceiver.Core.Domain.Site", null)
+                        .WithMany()
+                        .HasForeignKey("SitesId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("AlarmReceiver.Core.Domain.ArmArea", b =>

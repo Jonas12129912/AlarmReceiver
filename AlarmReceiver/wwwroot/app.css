@@ -204,3 +204,4 @@ table.matrix .cell.unavailable { opacity: 0.45; }
 .mono { font-family: Consolas, "Cascadia Mono", monospace; }
 input.key { width: 46ch; max-width: 100%; }
 pre.trace { max-height: 28rem; overflow: auto; font-size: 0.75rem; background: #0f172a; color: #e2e8f0; padding: 0.6rem; border-radius: 6px; white-space: pre; }
+.sitepick { display: flex; flex-direction: column; gap: 2px; max-height: 240px; overflow-y: auto; border: 1px solid var(--border); border-radius: 4px; padding: 6px 8px; margin-bottom: 8px; }

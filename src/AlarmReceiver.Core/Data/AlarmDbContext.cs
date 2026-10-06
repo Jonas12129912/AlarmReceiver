@@ -23,6 +23,7 @@ public class AlarmDbContext(DbContextOptions<AlarmDbContext> options) : DbContex
     public DbSet<SmtpSettings> SmtpSettings => Set<SmtpSettings>();
     public DbSet<NotificationOutbox> Outbox => Set<NotificationOutbox>();
     public DbSet<AppSetting> Settings => Set<AppSetting>();
+    public DbSet<ApiClient> ApiClients => Set<ApiClient>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -60,6 +61,12 @@ public class AlarmDbContext(DbContextOptions<AlarmDbContext> options) : DbContex
         {
             e.HasIndex(x => new { x.SiteId, x.Role }).IsUnique();
             e.HasIndex(x => x.KeyNumber);
+        });
+
+        b.Entity<ApiClient>(e =>
+        {
+            e.HasIndex(x => x.TokenHash).IsUnique();
+            e.HasMany(x => x.Sites).WithMany().UsingEntity("ApiClientSites");
         });
 
         b.Entity<NotificationRule>(e =>
