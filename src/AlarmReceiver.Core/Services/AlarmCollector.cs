@@ -89,6 +89,7 @@ public static class AlarmCollector
         bool truncated = open.NextAttemptUtc >= open.CollectStartUtc!.Value + MaxWait;
         open.CollectedItems = JsonSerializer.Serialize(items);
         (open.Subject, open.Body) = templates.Render(channel, NotificationTemplateKind.CollectedAlarms, Values(site, contact, items, truncated, tz));
+        open.IsHtml = NotificationTemplates.IsHtml(channel);
     }
 
     private static bool Open(NotificationOutbox o, string key, string recipient, NotificationChannel channel, DateTime limit) =>
@@ -101,31 +102,48 @@ public static class AlarmCollector
     private static string LineLabel(Item i) =>
         !string.IsNullOrWhiteSpace(i.LineText) ? i.LineText : i.LineNumber is { } n ? $"Linie {n}" : "ohne Linientext";
 
-    /// <summary>Werte für die Vorlage „Sammelbenachrichtigung Alarme“.</summary>
-    public static Dictionary<string, string?> Values(Site site, Contact contact, IReadOnlyList<Item> items, bool truncated, TimeZoneInfo tz)
+    public static readonly string TruncatedHint =
+        $"Hinweis: Die maximale Sammelzeit von {MaxWait.TotalSeconds:0} Sekunden wurde erreicht. Es können weitere Meldungen vorhanden sein, die in dieser Benachrichtigung nicht enthalten sind.";
+
+    private static List<IGrouping<string, Item>> Summary(IReadOnlyList<Item> items) =>
+        [.. items.GroupBy(LineLabel).OrderByDescending(g => g.Count()).ThenBy(g => g.Min(i => i.ReceivedUtc))];
+
+    /// <summary>Anzahl je Linientext als HTML-Tabelle.</summary>
+    public static string SummaryHtml(IReadOnlyList<Item> items)
     {
-        string Local(DateTime utc) => TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utc, DateTimeKind.Utc), tz).ToString("dd.MM.yyyy HH:mm:ss");
+        var sb = new StringBuilder("<table cellpadding=\"3\" cellspacing=\"0\">\n");
+        foreach (var g in Summary(items))
+            sb.Append($"<tr><td align=\"right\">{g.Count()} ×</td><td>{HtmlText.Encode(g.Key)}</td></tr>\n");
+        return sb.Append("</table>").ToString();
+    }
 
-        var summary = items.GroupBy(LineLabel).OrderByDescending(g => g.Count()).ThenBy(g => g.Min(i => i.ReceivedUtc)).ToList();
-        int lineWidth = Math.Max("ML-Text".Length, items.Max(i => LineLabel(i).Length));
-        var list = new StringBuilder();
-        list.Append($"  {"Empfangen",-19}  {"ML-Text".PadRight(lineWidth)}  Übertragener Text");
+    /// <summary>Alle Meldungen als HTML-Tabelle (Eingang, ML-Text, übertragener Text).</summary>
+    public static string ListHtml(IReadOnlyList<Item> items, TimeZoneInfo tz)
+    {
+        var sb = new StringBuilder("<table cellpadding=\"3\" cellspacing=\"0\">\n<tr><th align=\"left\">Empfangen</th><th align=\"left\">ML-Text</th><th align=\"left\">Übertragener Text</th></tr>\n");
         foreach (var i in items)
-            list.Append('\n').Append($"  {Local(i.ReceivedUtc),-19}  {LineLabel(i).PadRight(lineWidth)}  {i.TransmittedText}".TrimEnd());
+            sb.Append($"<tr><td>{Local(i.ReceivedUtc, tz)}</td><td>{HtmlText.Encode(LineLabel(i))}</td><td>{HtmlText.Encode(i.TransmittedText)}</td></tr>\n");
+        return sb.Append("</table>").ToString();
+    }
 
+    private static string Local(DateTime utc, TimeZoneInfo tz) =>
+        TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utc, DateTimeKind.Utc), tz).ToString("dd.MM.yyyy HH:mm:ss");
+
+    /// <summary>Werte für die Vorlage „Sammelbenachrichtigung Alarme“.</summary>
+    public static TemplateValues Values(Site site, Contact contact, IReadOnlyList<Item> items, bool truncated, TimeZoneInfo tz)
+    {
+        var summary = Summary(items);
         var v = NotificationTemplates.SiteValues(site, contact);
         v["Anzahl"] = items.Count.ToString();
         v["AnzahlText"] = items.Count == 1 ? "wurde folgende Alarmmeldung" : $"wurden {items.Count} Alarmmeldungen";
         v["Inhalt"] = items.Count == 1
             ? $"{(items[0].LineNumber is { } n ? $"Linie {n} " : "")}{items[0].LineText}".TrimEnd()
             : $"{items.Count} Meldungen";
-        v["Zeitraum"] = items.Count == 1 ? null : $"{Local(items[0].ReceivedUtc)} bis {Local(items[^1].ReceivedUtc)}";
-        v["Zusammenfassung"] = string.Join('\n', summary.Select(g => $"  {g.Count(),4} ×  {g.Key}"));
+        v["Zeitraum"] = items.Count == 1 ? null : $"{Local(items[0].ReceivedUtc, tz)} bis {Local(items[^1].ReceivedUtc, tz)}";
+        v.SetHtml("Zusammenfassung", SummaryHtml(items));
         v["ZusammenfassungKurz"] = string.Join(", ", summary.Select(g => $"{g.Count()}× {g.Key}"));
-        v["Meldungen"] = list.ToString();
-        v["Hinweis"] = truncated
-            ? $"Hinweis: Die maximale Sammelzeit von {MaxWait.TotalSeconds:0} Sekunden wurde erreicht. Es können weitere\nMeldungen vorhanden sein, die in dieser Benachrichtigung nicht enthalten sind."
-            : null;
+        v.SetHtml("Meldungen", ListHtml(items, tz));
+        v["Hinweis"] = truncated ? TruncatedHint : null;
         return v;
     }
 }

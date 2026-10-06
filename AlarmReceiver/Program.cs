@@ -87,6 +87,14 @@ app.MapPost("/account/logout", async (HttpContext ctx, IAntiforgery antiforgery)
 });
 
 app.MapPortalApi();
+// Logo (Administration → Darstellung); öffentlich für die Anmeldeseite, Versionsparameter ?v= für den Browser-Cache
+app.MapGet("/branding/logo", async (BrandingService branding, HttpContext ctx) =>
+{
+    var b = await branding.GetAsync(ctx.RequestAborted);
+    ctx.Response.Headers.CacheControl = ctx.Request.Query.ContainsKey("v") ? "public, max-age=31536000, immutable" : "no-cache";
+    ctx.Response.Headers.XContentTypeOptions = "nosniff";
+    return Results.File(b.Logo, b.LogoContentType);
+}).AllowAnonymous();
 app.MapGet("/api/events.csv", EventExport.ExportCsvAsync).RequireAuthorization();
 app.MapGet("/api/events.xlsx", EventExport.ExportXlsxAsync).RequireAuthorization();
 app.MapGet("/api/events.pdf", EventExport.ExportPdfAsync).RequireAuthorization();

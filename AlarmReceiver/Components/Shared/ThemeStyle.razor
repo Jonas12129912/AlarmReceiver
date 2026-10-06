@@ -1,0 +1,23 @@
+@* Farben der Darstellung als CSS-Variablen (Administration → Darstellung). Werte sind geprüfte #RRGGBB-Angaben. *@
+@inject BrandingService Branding
+
+@if (_b is { } b)
+{
+    <style>
+        :root {
+            --accent: @b.Accent;
+            --accent-hover: @b.AccentHover;
+            --accent-soft: @b.AccentSoft;
+            --accent-focus: @b.AccentFocus;
+            --header: @b.Header;
+            --header-text: @b.HeaderText;
+            --header-hover: @b.HeaderHover;
+        }
+    </style>
+}
+
+@code {
+    private BrandingInfo? _b;
+
+    protected override async Task OnInitializedAsync() => _b = await Branding.GetAsync();
+}

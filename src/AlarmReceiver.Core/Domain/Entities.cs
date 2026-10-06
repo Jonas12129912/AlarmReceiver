@@ -457,6 +457,12 @@ public class SmtpSettings
     [MaxLength(254)] public string? FromAddress { get; set; }
     [MaxLength(200)] public string? FromName { get; set; } = "AlarmReceiver";
     [MaxLength(200)] public string? SubjectPrefix { get; set; } = "[Alarm]";
+
+    /// <summary>HTML-Mail (mit automatisch erzeugter Textfassung) statt reiner Textmail.</summary>
+    public bool HtmlMail { get; set; } = true;
+
+    /// <summary>Signatur als HTML, wird an jede E-Mail angehängt; die Textfassung entsteht automatisch.</summary>
+    [MaxLength(4000)] public string? SignatureHtml { get; set; }
 }
 
 /// <summary>Ausgangswarteschlange für Benachrichtigungen (mit Wiederholung).</summary>
@@ -469,6 +475,10 @@ public class NotificationOutbox
     [MaxLength(254)] public string Recipient { get; set; } = "";
     [MaxLength(500)] public string Subject { get; set; } = "";
     public string Body { get; set; } = "";
+
+    /// <summary>Body ist HTML (E-Mail); sonst reiner Text (SMS, ältere Einträge).</summary>
+    public bool IsHtml { get; set; }
+
     public DateTime CreatedUtc { get; set; }
     public DateTime? SentUtc { get; set; }
     public DateTime? NextAttemptUtc { get; set; }
@@ -544,6 +554,28 @@ public class NotificationTemplate
 
     public DateTime UpdatedUtc { get; set; }
     [MaxLength(100)] public string? UpdatedBy { get; set; }
+}
+
+/// <summary>Darstellung: Logo und Farben der Oberfläche und der HTML-Mails (eine Zeile).</summary>
+public class BrandingSettings
+{
+    public const string DefaultAccent = "#164194";
+
+    public int Id { get; set; }
+
+    /// <summary>Akzentfarbe (#RRGGBB): Schaltflächen, Links, Auswahl, Kopfzeile der HTML-Mails.</summary>
+    [MaxLength(7)] public string AccentColor { get; set; } = DefaultAccent;
+
+    /// <summary>Hintergrund der Kopfzeile der Oberfläche.</summary>
+    [MaxLength(7)] public string HeaderColor { get; set; } = DefaultAccent;
+
+    /// <summary>Schrift der Kopfzeile.</summary>
+    [MaxLength(7)] public string HeaderTextColor { get; set; } = "#ffffff";
+
+    /// <summary>Eigenes Logo (PNG, JPEG, GIF oder WebP); null = Platzhalterlogo.</summary>
+    public byte[]? LogoData { get; set; }
+    [MaxLength(50)] public string? LogoContentType { get; set; }
+    public DateTime? LogoUpdatedUtc { get; set; }
 }
 
 /// <summary>Globale Einstellung als Schlüssel/Wert.</summary>

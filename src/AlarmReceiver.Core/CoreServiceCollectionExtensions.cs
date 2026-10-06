@@ -20,6 +20,7 @@ public static class CoreServiceCollectionExtensions
         services.AddSingleton<UserService>();
         services.AddSingleton<SiteAdminService>();
         services.AddSingleton<ApiClientService>();
+        services.AddSingleton<BrandingService>();
         services.AddSingleton<Portal.PortalService>();
         services.AddSingleton(new EventCodeOptions { DataDirectory = dataDirectory });
         services.AddSingleton<EventCodeCatalog>();

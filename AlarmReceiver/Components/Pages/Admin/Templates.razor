@@ -2,6 +2,7 @@
 @attribute [Authorize(Roles = Roles.Administrator)]
 @inject IDbContextFactory<AlarmDbContext> DbFactory
 @inject AuthenticationStateProvider Auth
+@inject BrandingService Branding
 
 <PageTitle>Vorlagen – AlarmReceiver</PageTitle>
 <AdminNav />
@@ -43,7 +44,7 @@
         {
             <label>Betreff <input @bind="_subject" @bind:event="oninput" class="mono wide" /></label>
         }
-        <label>Text
+        <label>@(_channel == NotificationChannel.Email ? "Text (HTML – die Textfassung entsteht automatisch)" : "Text")
             <textarea @bind="_body" @bind:event="oninput" class="mono" rows="@(_channel == NotificationChannel.Email ? 22 : 5)" spellcheck="false"></textarea>
         </label>
         @if (_channel == NotificationChannel.Sms)
@@ -70,7 +71,16 @@
         {
             <div class="mono small"><strong>Betreff:</strong> @_previewSubject</div>
         }
-        <pre class="mailbody">@_previewBody</pre>
+        @if (_channel == NotificationChannel.Email && _brand is not null)
+        {
+            <iframe class="mailpreview tall" sandbox="" srcdoc="@EmailSender.MailLayout(_previewBody, _signature, _brand, $"/branding/logo?v={_brand.Version}")"></iframe>
+            <h4>Automatische Textfassung</h4>
+            <pre class="mailbody">@PreviewText</pre>
+        }
+        else
+        {
+            <pre class="mailbody">@_previewBody</pre>
+        }
     </div>
 
     <div class="card">
@@ -102,9 +112,17 @@
     private string? _body { get => _bodyValue; set { _bodyValue = value; Changed(); } }
 
     private string _previewSubject = "", _previewBody = "";
+    private BrandingInfo? _brand;
+    private string? _signature;
+
+    /// <summary>Textfassung der E-Mail, wie sie automatisch erzeugt wird (inkl. Signatur).</summary>
+    private string PreviewText => HtmlText.ToText(_previewBody) + (_signature is null ? "" : "\n\n-- \n" + HtmlText.ToText(_signature));
 
     protected override async Task OnInitializedAsync()
     {
+        _brand = await Branding.GetAsync();
+        await using (var db = await DbFactory.CreateDbContextAsync())
+            _signature = EmailSender.SignatureAsHtml((await db.SmtpSettings.AsNoTracking().FirstOrDefaultAsync())?.SignatureHtml);
         await LoadAsync();
         Select(_channel, _kind);
     }

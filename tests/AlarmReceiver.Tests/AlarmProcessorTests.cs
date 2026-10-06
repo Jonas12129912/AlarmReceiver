@@ -439,7 +439,8 @@ public sealed class AlarmProcessorTests : IAsyncLifetime
             Assert.All(restores, r => Assert.Equal(collected.Id, r.HeldByOutboxId));
             Assert.Equal(start.AddSeconds(90 + 15 + 15), collected.NextAttemptUtc);
             Assert.Contains("3 Meldungen", collected.Subject);
-            Assert.Contains("   3 ×  Einbruch Halle", collected.Body);
+            Assert.True(collected.IsHtml);
+            Assert.Contains("3 ×  Einbruch Halle", HtmlText.ToText(collected.Body));
             Assert.Contains("BWM 1", collected.Body);
             Assert.Contains("BWM 3", collected.Body);
             Assert.DoesNotContain("weitere", collected.Body);
@@ -462,7 +463,7 @@ public sealed class AlarmProcessorTests : IAsyncLifetime
         {
             var collected = await db.Outbox.SingleAsync(o => o.CollectStartUtc != null);
             Assert.Equal(start.AddSeconds(240), collected.NextAttemptUtc);
-            Assert.Contains("  12 ×  Einbruch Halle", collected.Body);
+            Assert.Contains("12 ×  Einbruch Halle", HtmlText.ToText(collected.Body));
             Assert.Contains("weitere", collected.Body);
             Assert.Contains("Meldungen vorhanden sein", collected.Body);
         }
@@ -561,7 +562,7 @@ public sealed class AlarmProcessorTests : IAsyncLifetime
         {
             var mails = await db.Outbox.OrderBy(o => o.Id).ToListAsync();
             Assert.Equal("ALARM Lager Nord Einbruch Halle", mails[0].Subject);
-            Assert.Equal("Alarm – BWM 1 (SB 1 Lager)", mails[0].Body);
+            Assert.Equal("Alarm – BWM 1 (SB 1 Lager)", HtmlText.ToText(mails[0].Body));
             Assert.StartsWith("Zurückgesetzt: Lager Nord", mails[1].Subject); // Rücksetzung: Standardvorlage
         }
     }

@@ -25,6 +25,7 @@ public class AlarmDbContext(DbContextOptions<AlarmDbContext> options) : DbContex
     public DbSet<AppSetting> Settings => Set<AppSetting>();
     public DbSet<ApiClient> ApiClients => Set<ApiClient>();
     public DbSet<NotificationTemplate> NotificationTemplates => Set<NotificationTemplate>();
+    public DbSet<BrandingSettings> Branding => Set<BrandingSettings>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {

@@ -270,6 +270,42 @@ namespace AlarmReceiver.Core.Data.Migrations
                     b.ToTable("ScheduleEntries");
                 });
 
+            modelBuilder.Entity("AlarmReceiver.Core.Domain.BrandingSettings", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("AccentColor")
+                        .IsRequired()
+                        .HasMaxLength(7)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("HeaderColor")
+                        .IsRequired()
+                        .HasMaxLength(7)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("HeaderTextColor")
+                        .IsRequired()
+                        .HasMaxLength(7)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("LogoContentType")
+                        .HasMaxLength(50)
+                        .HasColumnType("TEXT");
+
+                    b.Property<byte[]>("LogoData")
+                        .HasColumnType("BLOB");
+
+                    b.Property<DateTime?>("LogoUpdatedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("Branding");
+                });
+
             modelBuilder.Entity("AlarmReceiver.Core.Domain.CalendarOverride", b =>
                 {
                     b.Property<int>("Id")
@@ -540,6 +576,9 @@ namespace AlarmReceiver.Core.Data.Migrations
                     b.Property<long?>("HeldByOutboxId")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("IsHtml")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("LastError")
                         .HasMaxLength(1000)
                         .HasColumnType("TEXT");
@@ -802,6 +841,9 @@ namespace AlarmReceiver.Core.Data.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("HtmlMail")
+                        .HasColumnType("INTEGER");
+
                     b.Property<int>("Port")
                         .HasColumnType("INTEGER");
 
@@ -811,6 +853,10 @@ namespace AlarmReceiver.Core.Data.Migrations
 
                     b.Property<int>("Security")
                         .HasColumnType("INTEGER");
+
+                    b.Property<string>("SignatureHtml")
+                        .HasMaxLength(4000)
+                        .HasColumnType("TEXT");
 
                     b.Property<string>("SubjectPrefix")
                         .HasMaxLength(200)

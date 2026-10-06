@@ -15,6 +15,7 @@ public sealed class EmailSender(
     ISecretProtector protector,
     TimeProvider time,
     LiveUpdates live,
+    BrandingService branding,
     ILogger<EmailSender> logger) : BackgroundService
 {
     public const int MaxAttempts = 10;
@@ -95,11 +96,12 @@ public sealed class EmailSender(
             return;
         }
 
+        var brand = await branding.GetAsync(ct);
         foreach (var o in due)
         {
             try
             {
-                await client.SendAsync(BuildMessage(settings, o.Recipient, o.Subject, o.Body), ct);
+                await client.SendAsync(BuildMessage(settings, brand, o.Recipient, o.Subject, o.Body, o.IsHtml), ct);
                 o.SentUtc = time.GetUtcNow().UtcDateTime;
                 o.Attempts++;
                 o.LastError = null;
@@ -137,8 +139,8 @@ public sealed class EmailSender(
     {
         using var client = new SmtpClient();
         await ConnectAsync(client, settings, ct);
-        await client.SendAsync(BuildMessage(settings, recipient, "Test-E-Mail",
-            $"Dies ist eine Test-E-Mail des AlarmReceivers ({time.GetLocalNow():dd.MM.yyyy HH:mm:ss})."), ct);
+        await client.SendAsync(BuildMessage(settings, await branding.GetAsync(ct), recipient, "Test-E-Mail",
+            $"<p>Dies ist eine Test-E-Mail des AlarmReceivers ({time.GetLocalNow():dd.MM.yyyy HH:mm:ss}).</p><p>Format: {(settings.HtmlMail ? "HTML mit Textfassung" : "nur Text")}.</p>", true), ct);
         await client.DisconnectAsync(true, ct);
     }
 
@@ -160,13 +162,70 @@ public sealed class EmailSender(
         }
     }
 
-    private static MimeMessage BuildMessage(SmtpSettings s, string recipient, string subject, string body)
+
+    /// <summary>
+    /// Erzeugt die Nachricht: HTML-Mail (Rahmen mit eingebettetem Logo, Akzentfarbe, Signatur) mit automatisch erzeugter
+    /// Textfassung, bzw. reine Textmail, je nach <see cref="SmtpSettings.HtmlMail"/>.
+    /// </summary>
+    /// <param name="isHtml"><paramref name="body"/> ist HTML (Vorlage); sonst Text (ältere Einträge).</param>
+    public static MimeMessage BuildMessage(SmtpSettings s, BrandingInfo brand, string recipient, string subject, string body, bool isHtml)
     {
         var msg = new MimeMessage();
         msg.From.Add(new MailboxAddress(s.FromName ?? "AlarmReceiver", s.FromAddress ?? throw new InvalidOperationException("Absenderadresse fehlt.")));
         msg.To.Add(MailboxAddress.Parse(recipient));
         msg.Subject = string.IsNullOrWhiteSpace(s.SubjectPrefix) ? subject : $"{s.SubjectPrefix} {subject}";
-        msg.Body = new TextPart("plain") { Text = body };
+
+        var html = isHtml ? body : HtmlText.FromText(body.TrimEnd());
+        var text = isHtml ? HtmlText.ToText(body) : body.TrimEnd();
+        var signature = SignatureAsHtml(s.SignatureHtml);
+        if (signature is not null) text += "\n\n-- \n" + HtmlText.ToText(signature);
+
+        if (!s.HtmlMail)
+        {
+            msg.Body = new TextPart("plain") { Text = text + "\n" };
+            return msg;
+        }
+
+        var builder = new BodyBuilder { TextBody = text + "\n" };
+        var logo = builder.LinkedResources.Add("logo" + (brand.LogoContentType switch { "image/jpeg" => ".jpg", "image/gif" => ".gif", _ => ".png" }),
+            brand.Logo, ContentType.Parse(brand.LogoContentType));
+        logo.ContentId = MimeKit.Utils.MimeUtils.GenerateMessageId();
+        builder.HtmlBody = MailLayout(html, signature, brand, "cid:" + logo.ContentId);
+        msg.Body = builder.ToMessageBody();
         return msg;
+    }
+
+    /// <summary>Signatur als HTML: ohne HTML-Auszeichnung gilt sie als Text, Zeilenumbrüche bleiben erhalten; leer = keine.</summary>
+    public static string? SignatureAsHtml(string? signature) =>
+        string.IsNullOrWhiteSpace(signature) ? null
+        : HtmlText.LooksLikeHtml(signature) ? signature.Trim()
+        : HtmlText.FromText(signature.Trim());
+
+    /// <summary>Rahmen der HTML-Mail (Tabellenlayout mit Inline-Styles für Mailprogramme).</summary>
+    public static string MailLayout(string bodyHtml, string? signatureHtml, BrandingInfo brand, string logoSrc)
+    {
+        const int logoHeight = 48;
+        var size = brand.LogoHeight > 0
+            ? $"width=\"{Math.Max(1, (int)Math.Round(brand.LogoWidth * (double)logoHeight / brand.LogoHeight))}\" height=\"{logoHeight}\""
+            : $"height=\"{logoHeight}\"";
+        var linkStyle = $"<style>a {{ color: {brand.Accent}; }}</style>";
+        var signatureRow = signatureHtml is null
+            ? ""
+            : $"<tr><td style=\"padding:12px 24px 16px;border-top:1px solid #e5e7eb;color:#4b5563;font-size:13px;\">\n{signatureHtml}\n</td></tr>";
+        return $"""
+            <!DOCTYPE html>
+            <html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">{linkStyle}</head>
+            <body style="margin:0;padding:0;background:#f3f4f6;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f3f4f6;"><tr><td align="center" style="padding:16px 8px;">
+            <table role="presentation" width="640" cellpadding="0" cellspacing="0" style="max-width:640px;width:100%;background:#ffffff;border-top:4px solid {brand.Accent};font-family:'Segoe UI',Arial,sans-serif;font-size:14px;line-height:1.45;color:#1f2933;">
+            <tr><td style="padding:16px 24px 8px;"><img src="{logoSrc}" alt="Logo" {size} style="display:block;border:0;"></td></tr>
+            <tr><td style="padding:8px 24px 16px;">
+            {bodyHtml}
+            </td></tr>
+            {signatureRow}
+            </table>
+            </td></tr></table>
+            </body></html>
+            """;
     }
 }

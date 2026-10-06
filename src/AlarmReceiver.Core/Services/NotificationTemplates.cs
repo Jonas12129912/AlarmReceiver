@@ -8,16 +8,35 @@ using Microsoft.EntityFrameworkCore;
 namespace AlarmReceiver.Core.Services;
 
 /// <summary>Platzhalter einer Vorlage mit Beschreibung und Beispielwert für die Vorschau.</summary>
-public sealed record TemplatePlaceholder(string Name, string Description, string Sample);
+/// <param name="SampleHtml">Beispiel für HTML-Werte (Tabellen); null = Text.</param>
+public sealed record TemplatePlaceholder(string Name, string Description, string Sample, string? SampleHtml = null);
 
 /// <summary>
-/// Benachrichtigungsvorlagen je Versandweg und Meldungstyp. Syntax:
+/// Werte für eine Vorlage. Werte sind Text und werden in HTML-Vorlagen maskiert; mit <see cref="SetHtml"/> gesetzte
+/// Werte sind bereits HTML (z. B. Tabellen) und werden in Textvorlagen in Text umgewandelt.
+/// </summary>
+public sealed class TemplateValues() : Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
+{
+    private readonly HashSet<string> _html = new(StringComparer.OrdinalIgnoreCase);
+
+    public void SetHtml(string name, string? html)
+    {
+        this[name] = html;
+        _html.Add(name);
+    }
+
+    public bool IsHtml(string name) => _html.Contains(name);
+}
+
+/// <summary>
+/// Benachrichtigungsvorlagen je Versandweg und Meldungstyp. E-Mail-Texte sind HTML (die Textfassung entsteht
+/// automatisch, <see cref="HtmlText"/>), SMS-Texte sind reiner Text. Syntax:
 /// <list type="bullet">
 /// <item><c>{{Name}}</c> – Platzhalter.</item>
 /// <item><c>[[ … ]]</c> – optionaler Abschnitt, entfällt, wenn ein darin enthaltener Platzhalter leer ist.</item>
 /// <item>Eine Zeile mit Platzhaltern, die alle leer sind, entfällt ganz; mehrere Leerzeilen werden zu einer.</item>
 /// </list>
-/// Die Standardvorlagen entsprechen den bisher fest eingebauten Texten.
+/// Die Standardvorlagen entsprechen inhaltlich den bisher fest eingebauten Texten.
 /// </summary>
 public static partial class NotificationTemplates
 {
@@ -45,6 +64,9 @@ public static partial class NotificationTemplates
     };
 
     public static string ChannelName(NotificationChannel c) => c == NotificationChannel.Email ? "E-Mail" : "SMS";
+
+    /// <summary>E-Mail-Vorlagen sind HTML.</summary>
+    public static bool IsHtml(NotificationChannel c) => c == NotificationChannel.Email;
 
     /// <summary>Meldungstyp eines Ereignisses für die Auswahl der Vorlage.</summary>
     public static NotificationTemplateKind KindOf(NotificationCategory category, AlarmEvent ev, bool activation) => category switch
@@ -89,6 +111,14 @@ public static partial class NotificationTemplates
         new("Verzoegerung", "eingestellte Verzögerung, leer ohne Verzögerung", "5 min"),
     ];
 
+    private static readonly AlarmCollector.Item[] SampleItems =
+    [
+        new(new DateTime(2026, 10, 6, 6, 12, 3, DateTimeKind.Utc), 3, "Einbruch Halle", "BWM 1"),
+        new(new DateTime(2026, 10, 6, 6, 12, 17, DateTimeKind.Utc), 3, "Einbruch Halle", "BWM 2"),
+        new(new DateTime(2026, 10, 6, 6, 12, 34, DateTimeKind.Utc), 6, "Sabotage Zentrale", "Deckelkontakt"),
+        new(new DateTime(2026, 10, 6, 6, 13, 1, DateTimeKind.Utc), 3, "Einbruch Halle", "BWM 4"),
+    ];
+
     private static readonly TemplatePlaceholder[] CollectedPlaceholders =
     [
         .. Common,
@@ -96,73 +126,75 @@ public static partial class NotificationTemplates
         new("AnzahlText", "„wurde folgende Alarmmeldung“ bzw. „wurden 4 Alarmmeldungen“", "wurden 4 Alarmmeldungen"),
         new("Inhalt", "Kurzinhalt für den Betreff: „Linie 3 Einbruch Halle“ bzw. „4 Meldungen“", "4 Meldungen"),
         new("Zeitraum", "erste bis letzte Meldung, leer bei nur einer Meldung", "06.10.2026 06:12:03 bis 06.10.2026 06:13:01"),
-        new("Zusammenfassung", "Anzahl je Linientext (mehrzeilig)", "     3 ×  Einbruch Halle\n     1 ×  Sabotage Zentrale"),
+        new("Zusammenfassung", "Anzahl je Linientext (Tabelle)", "", AlarmCollector.SummaryHtml(SampleItems)),
         new("ZusammenfassungKurz", "Anzahl je Linientext in einer Zeile", "3× Einbruch Halle, 1× Sabotage Zentrale"),
-        new("Meldungen", "Liste aller Meldungen mit Eingang, ML-Text und übertragenem Text (mehrzeilig)",
-            "  Empfangen            ML-Text            Übertragener Text\n  06.10.2026 06:12:03  Einbruch Halle     BWM 1\n  06.10.2026 06:12:17  Einbruch Halle     BWM 2\n  06.10.2026 06:12:34  Sabotage Zentrale  Deckelkontakt\n  06.10.2026 06:13:01  Einbruch Halle     BWM 4"),
+        new("Meldungen", "Liste aller Meldungen mit Eingang, ML-Text und übertragenem Text (Tabelle)", "",
+            AlarmCollector.ListHtml(SampleItems, TimeZoneInfo.Utc)),
         new("Hinweis", "Hinweis auf möglicherweise weitere Meldungen, leer wenn die Sammelzeit nicht ausgeschöpft wurde",
-            "Hinweis: Die maximale Sammelzeit von 240 Sekunden wurde erreicht. Es können weitere\nMeldungen vorhanden sein, die in dieser Benachrichtigung nicht enthalten sind."),
+            AlarmCollector.TruncatedHint),
     ];
 
     public static IReadOnlyList<TemplatePlaceholder> Placeholders(NotificationTemplateKind kind) =>
         kind == NotificationTemplateKind.CollectedAlarms ? CollectedPlaceholders : EventPlaceholders;
 
-    public static IReadOnlyDictionary<string, string?> SampleValues(NotificationTemplateKind kind) =>
-        Placeholders(kind).ToDictionary(p => p.Name, p => (string?)p.Sample, StringComparer.OrdinalIgnoreCase);
+    public static TemplateValues SampleValues(NotificationTemplateKind kind)
+    {
+        var v = new TemplateValues();
+        foreach (var p in Placeholders(kind))
+        {
+            if (p.SampleHtml is not null) v.SetHtml(p.Name, p.SampleHtml);
+            else v[p.Name] = p.Sample;
+        }
+        return v;
+    }
 
     // ---------------------------------------------------------------- Standardvorlagen
 
-    private const string EventBody = """
-        Hallo {{Ansprechpartner}},
-
-        für das Objekt "{{Objekt}}" wurde folgendes Ereignis empfangen:
-
-        Ereignis:          {{Ereignis}}
-        Sicherungsbereich: {{Bereich}}
-        Linie:             {{Linie}}
-        Linientext:        {{Linientext}}
-        Übertragener Text: {{Text}}
-        Meldungsart:       {{Meldungsart}}
-        Details:           {{Details}}
-        Übertragungsweg:   {{Weg}}
-        Empfangen:         {{Empfangen}}
-        Zeit laut AÜE:     {{ZeitAUE}}
-        Verzögerung:       {{Verzoegerung}} – der Zustand besteht seitdem unverändert.
-
-        Objekt:
-          {{Objekt}}[[ ({{Objektnummer}})]]
-          {{Adresse}}
-
-        Diese Nachricht wurde automatisch vom AlarmReceiver erzeugt.
+    private const string EventBodyHtml = """
+        <p>Hallo {{Ansprechpartner}},</p>
+        <p>für das Objekt „{{Objekt}}“ wurde folgendes Ereignis empfangen:</p>
+        <table cellpadding="3" cellspacing="0">
+        <tr><td>Ereignis:</td><td><strong>{{Ereignis}}</strong></td></tr>
+        <tr><td>Sicherungsbereich:</td><td>{{Bereich}}</td></tr>
+        <tr><td>Linie:</td><td>{{Linie}}</td></tr>
+        <tr><td>Linientext:</td><td>{{Linientext}}</td></tr>
+        <tr><td>Übertragener Text:</td><td>{{Text}}</td></tr>
+        <tr><td>Meldungsart:</td><td>{{Meldungsart}}</td></tr>
+        <tr><td>Details:</td><td>{{Details}}</td></tr>
+        <tr><td>Übertragungsweg:</td><td>{{Weg}}</td></tr>
+        <tr><td>Empfangen:</td><td>{{Empfangen}}</td></tr>
+        <tr><td>Zeit laut AÜE:</td><td>{{ZeitAUE}}</td></tr>
+        <tr><td>Verzögerung:</td><td>{{Verzoegerung}} – der Zustand besteht seitdem unverändert.</td></tr>
+        </table>
+        <p>Objekt:<br>
+        {{Objekt}}[[ ({{Objektnummer}})]]<br>
+        [[{{Adresse}}]]
+        </p>
+        <p><small>Diese Nachricht wurde automatisch vom AlarmReceiver erzeugt.</small></p>
         """;
 
     private const string EventSubject = "{{Ereignis}}: {{Objekt}}[[ – {{Bereich}}]][[ – Linie {{Linie}}]][[ {{Linientext}}]]";
 
-    private const string CollectedBody = """
-        Hallo {{Ansprechpartner}},
-
-        für das Objekt "{{Objekt}}" {{AnzahlText}} empfangen[[ ({{Zeitraum}})]]:
-
-        Zusammenfassung:
+    private const string CollectedBodyHtml = """
+        <p>Hallo {{Ansprechpartner}},</p>
+        <p>für das Objekt „{{Objekt}}“ {{AnzahlText}} empfangen[[ ({{Zeitraum}})]]:</p>
+        <p><strong>Zusammenfassung:</strong></p>
         {{Zusammenfassung}}
-
-        Meldungen:
+        <p><strong>Meldungen:</strong></p>
         {{Meldungen}}
-
-        {{Hinweis}}
-
-        Objekt:
-          {{Objekt}}[[ ({{Objektnummer}})]]
-          {{Adresse}}
-
-        Diese Nachricht wurde automatisch vom AlarmReceiver erzeugt.
+        [[<p><strong>{{Hinweis}}</strong></p>]]
+        <p>Objekt:<br>
+        {{Objekt}}[[ ({{Objektnummer}})]]<br>
+        [[{{Adresse}}]]
+        </p>
+        <p><small>Diese Nachricht wurde automatisch vom AlarmReceiver erzeugt.</small></p>
         """;
 
     public static (string? Subject, string Body) Default(NotificationChannel channel, NotificationTemplateKind kind) =>
         (channel, kind) switch
         {
-            (NotificationChannel.Email, NotificationTemplateKind.CollectedAlarms) => ("Alarm: {{Objekt}} – {{Inhalt}}", CollectedBody),
-            (NotificationChannel.Email, _) => (EventSubject, EventBody),
+            (NotificationChannel.Email, NotificationTemplateKind.CollectedAlarms) => ("Alarm: {{Objekt}} – {{Inhalt}}", CollectedBodyHtml),
+            (NotificationChannel.Email, _) => (EventSubject, EventBodyHtml),
             (_, NotificationTemplateKind.CollectedAlarms) => (null, "Alarm {{Objekt}}: {{Anzahl}} Meldungen – {{ZusammenfassungKurz}}"),
             _ => (null, "{{Ereignis}}: {{Objekt}}[[ – Linie {{Linie}}]][[ {{Linientext}}]][[ ({{Text}})]] {{Empfangen}}"),
         };
@@ -175,19 +207,29 @@ public static partial class NotificationTemplates
     [GeneratedRegex(@"\[\[(.*?)\]\]", RegexOptions.Singleline)]
     private static partial Regex OptionalPattern();
 
-    /// <summary>Setzt die Werte ein. Unbekannte Platzhalter bleiben leer.</summary>
-    public static string Render(string template, IReadOnlyDictionary<string, string?> values)
+    /// <summary>
+    /// Setzt die Werte ein. <paramref name="html"/>: Vorlage ist HTML – Textwerte werden maskiert, HTML-Werte direkt
+    /// eingesetzt; sonst werden HTML-Werte in Text umgewandelt. Unbekannte Platzhalter bleiben leer.
+    /// </summary>
+    public static string Render(string template, IReadOnlyDictionary<string, string?> values, bool html = false)
     {
-        string? Value(string name) => values.TryGetValue(name, out var v) && !string.IsNullOrWhiteSpace(v) ? v : null;
+        string? Raw(string name) => values.TryGetValue(name, out var v) && !string.IsNullOrWhiteSpace(v) ? v : null;
+        bool IsHtmlValue(string name) => values is TemplateValues tv && tv.IsHtml(name);
+        string? Value(string name)
+        {
+            if (Raw(name) is not { } v) return null;
+            if (html) return IsHtmlValue(name) ? v : HtmlText.FromText(v);
+            return IsHtmlValue(name) ? HtmlText.ToText(v) : v;
+        }
 
         var lines = new List<string>();
         foreach (var raw in template.Replace("\r\n", "\n").Split('\n'))
         {
             // optionale Abschnitte: entfallen, wenn ein Platzhalter darin leer ist
             var line = OptionalPattern().Replace(raw, m =>
-                PlaceholderPattern().Matches(m.Groups[1].Value).Any(p => Value(p.Groups[1].Value) is null) ? "" : m.Groups[1].Value);
+                PlaceholderPattern().Matches(m.Groups[1].Value).Any(p => Raw(p.Groups[1].Value) is null) ? "" : m.Groups[1].Value);
             var names = PlaceholderPattern().Matches(line).Select(m => m.Groups[1].Value).ToList();
-            if (names.Count > 0 && names.All(n => Value(n) is null)) continue;
+            if (names.Count > 0 && names.All(n => Raw(n) is null)) continue;
             lines.Add(PlaceholderPattern().Replace(line, m => Value(m.Groups[1].Value) ?? "").TrimEnd());
         }
 
@@ -203,9 +245,12 @@ public static partial class NotificationTemplates
         return sb.ToString().TrimEnd('\n') + (lines.Count > 1 ? "\n" : "");
     }
 
-    /// <summary>Betreff: eine Zeile.</summary>
+    /// <summary>Betreff: eine Zeile Text.</summary>
     public static string RenderLine(string template, IReadOnlyDictionary<string, string?> values) =>
         string.Join(' ', Render(template, values).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+
+    /// <summary>E-Mail-Vorlage als HTML; ältere, als Text gespeicherte Vorlagen werden übernommen.</summary>
+    public static string AsHtmlTemplate(string body) => HtmlText.LooksLikeHtml(body) ? body : HtmlText.FromText(body);
 
     /// <summary>Prüft eine Vorlage; null = in Ordnung.</summary>
     public static string? Validate(NotificationChannel channel, NotificationTemplateKind kind, string? subject, string? body)
@@ -223,12 +268,14 @@ public static partial class NotificationTemplates
             var stripped = PlaceholderPattern().Replace(text, "");
             if (stripped.Contains("{{") || stripped.Contains("}}")) return $"{label}: ungültiger Platzhalter – Schreibweise {{{{Name}}}}.";
         }
+        if (channel == NotificationChannel.Email && body.Contains("<script", StringComparison.OrdinalIgnoreCase))
+            return "Skripte sind in E-Mail-Vorlagen nicht zulässig.";
         return null;
     }
 
     // ---------------------------------------------------------------- Werte
 
-    public static Dictionary<string, string?> SiteValues(Site site, Contact contact) => new(StringComparer.OrdinalIgnoreCase)
+    public static TemplateValues SiteValues(Site site, Contact contact) => new()
     {
         ["Ansprechpartner"] = contact.Name,
         ["Objekt"] = site.Name,
@@ -236,7 +283,7 @@ public static partial class NotificationTemplates
         ["Adresse"] = string.IsNullOrWhiteSpace(site.AddressLine) ? null : site.AddressLine,
     };
 
-    public static Dictionary<string, string?> EventValues(Site site, AlarmEvent ev, Contact contact, TimeZoneInfo tz, EventCodeTable? eventCodes, int delayMinutes)
+    public static TemplateValues EventValues(Site site, AlarmEvent ev, Contact contact, TimeZoneInfo tz, EventCodeTable? eventCodes, int delayMinutes)
     {
         var v = SiteValues(site, contact);
         v["Ereignis"] = NotificationPlanner.KindText(ev.Kind, ev.LineType);
@@ -270,11 +317,13 @@ public static partial class NotificationTemplates
         public (string? Subject, string Body) Get(NotificationChannel channel, NotificationTemplateKind kind) =>
             _custom.TryGetValue((channel, kind), out var t) ? (t.Subject, t.Body) : Default(channel, kind);
 
-        /// <summary>Betreff und Text für den Versand.</summary>
+        /// <summary>Betreff (Text) und Inhalt für den Versand: E-Mail als HTML, SMS als Text.</summary>
         public (string Subject, string Body) Render(NotificationChannel channel, NotificationTemplateKind kind, IReadOnlyDictionary<string, string?> values)
         {
             var (subject, body) = Get(channel, kind);
-            return (subject is null ? "" : RenderLine(subject, values), NotificationTemplates.Render(body, values));
+            bool html = IsHtml(channel);
+            return (subject is null ? "" : RenderLine(subject, values),
+                NotificationTemplates.Render(html ? AsHtmlTemplate(body) : body, values, html));
         }
     }
 }

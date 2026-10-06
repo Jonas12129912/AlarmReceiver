@@ -92,6 +92,7 @@ public static class NotificationPlanner
                 DelayedUntilUtc = delay > 0 ? due : null,
                 ConditionKey = target.ConditionKey,
                 HeldBy = activation ? null : await AlarmCollector.HoldingBatchAsync(db, site, ev, rule.Channel, recipient, ct),
+                IsHtml = NotificationTemplates.IsHtml(rule.Channel),
             });
         }
     }

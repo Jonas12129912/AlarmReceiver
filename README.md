@@ -202,6 +202,18 @@ Regeln für die Vorlagen:
 
 Versendete und wartende Benachrichtigungen aller Versandwege listet die Seite „Benachrichtigungen“.
 
+**E-Mail-Format** (Administration → E-Mail-Versand): E-Mail-Vorlagen und Signatur werden als **HTML** gepflegt, die Textfassung entsteht automatisch (`HtmlText`).
+
+- Wahlweise als HTML-Mail (multipart/alternative mit Textfassung) oder als reine Textmail.
+- Die HTML-Mail hat einen Rahmen in der Akzentfarbe, das Logo als eingebettetes Bild (CID, kein externer Abruf) und die Signatur am Ende.
+- Werte in Vorlagen werden für HTML maskiert. Ältere, als Text gespeicherte Vorlagen werden automatisch als HTML übernommen.
+
+**Darstellung** (Administration → Darstellung): Logo (PNG, JPEG oder GIF, höchstens 1 MB) sowie Akzentfarbe, Hintergrund und Schrift der Kopfzeile, Standard jeweils `#164194` bzw. weiß.
+
+- Das Logo erscheint in der Kopfzeile, auf der Anmeldeseite und in HTML-Mails.
+- Ohne eigenes Logo gilt das Platzhalterlogo (`src/AlarmReceiver.Core/Branding/logo-placeholder.png`, Quelle `.svg`).
+- Gespeichert wird beides in der Datenbank. Das Logo ist unter `/branding/logo` abrufbar.
+
 **Alarmmeldungen sammeln** (je Ansprechpartner, `AlarmCollector`): Nach der ersten Auslösung einer Alarmlinie ohne Verzögerung wird 90 s gewartet. Jede weitere Alarmmeldung verlängert um 15 s, höchstens bis 240 s nach der ersten.
 
 - Danach geht an den Empfänger eine Nachricht mit Zusammenfassung je Linientext (Anzahl) und Liste aller Meldungen (Eingang, ML-Text, übertragener Text).

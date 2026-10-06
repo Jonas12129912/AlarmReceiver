@@ -3,6 +3,7 @@
 @inject IDbContextFactory<AlarmDbContext> DbFactory
 @inject ISecretProtector Protector
 @inject EmailSender Sender
+@inject BrandingService Branding
 
 <PageTitle>E-Mail – AlarmReceiver</PageTitle>
 <AdminNav />
@@ -37,17 +38,69 @@
             <button class="btn" @onclick="TestAsync" disabled="@_testing">Test-E-Mail senden</button>
         </div>
     </div>
+
+    <div class="card grow">
+        <h3>Format und Signatur</h3>
+        <div class="formgrid">
+            <label class="check"><input type="radio" name="mailformat" checked="@_s.HtmlMail" @onchange="() => _s.HtmlMail = true" /> HTML-Mail mit Logo (Textfassung wird automatisch mitgeschickt)</label>
+            <label class="check"><input type="radio" name="mailformat" checked="@(!_s.HtmlMail)" @onchange="() => _s.HtmlMail = false" /> reine Textmail (automatisch aus der HTML-Vorlage erzeugt)</label>
+        </div>
+        <label>Signatur <span class="muted small">(wird an jede E-Mail angehängt; leer = keine Signatur)</span>
+            <textarea class="mono" rows="7" @bind="_s.SignatureHtml" @bind:event="oninput" spellcheck="false" placeholder="@SignaturePlaceholder"></textarea>
+        </label>
+        <p class="muted small">
+            Einfacher Text genügt – jede Zeile bleibt eine Zeile. Für Hervorhebungen und Links ist HTML möglich, z. B.
+            <span class="mono">&lt;strong&gt;fett&lt;/strong&gt;</span> oder <span class="mono">&lt;a href="https://…"&gt;Link&lt;/a&gt;</span>.
+            Die Textfassung wird automatisch erzeugt.
+        </p>
+        <div class="actions">
+            <button class="btn small" @onclick="InsertExample">Beispiel einfügen</button>
+        </div>
+        @if (SignatureError() is { } sigError) { <div class="alert error">@sigError</div> }
+
+        <h4>Vorschau @(_s.HtmlMail ? "HTML-Mail" : "Textmail")</h4>
+        @if (_s.HtmlMail && _brand is not null)
+        {
+            <iframe class="mailpreview" sandbox="" srcdoc="@EmailSender.MailLayout(SampleBody, Signature, _brand, $"/branding/logo?v={_brand.Version}")"></iframe>
+            <h4>Automatische Textfassung</h4>
+        }
+        <pre class="mailbody">@PreviewText</pre>
+    </div>
 </div>
 
 @code {
     private SmtpSettings _s = new();
     private string? _password, _message, _testRecipient;
     private bool _ok, _testing;
+    private BrandingInfo? _brand;
+
+    private const string SampleBody = "<p>Hallo Wache,</p><p>für das Objekt „Lager Nord“ wurde folgendes Ereignis empfangen: <strong>Einbruch</strong> – Linie 3 Einbruch Halle.</p>";
+
+    private const string SignaturePlaceholder = "Beispiel:\nLeitstelle Nord\nTelefon 0203 123456\nleitstelle@beispiel.de";
+
+    private const string SignatureExample = """
+        <p><strong>Leitstelle Nord</strong><br>
+        Musterfirma GmbH · Hafenstraße 12 · 47051 Duisburg<br>
+        Telefon 0203 123456 · <a href="mailto:leitstelle@beispiel.de">leitstelle@beispiel.de</a><br>
+        <a href="https://www.beispiel.de">www.beispiel.de</a></p>
+        """;
+
+    private void InsertExample() => _s.SignatureHtml = SignatureExample;
+
+    private string? Signature => SignatureError() is not null ? null : EmailSender.SignatureAsHtml(_s.SignatureHtml);
+
+    private string PreviewText => HtmlText.ToText(SampleBody) + (Signature is { } sig ? "\n\n-- \n" + HtmlText.ToText(sig) : "");
+
+    private string? SignatureError() =>
+        _s.SignatureHtml is { Length: > 4000 } ? "Die Signatur darf höchstens 4000 Zeichen lang sein."
+        : _s.SignatureHtml?.Contains("<script", StringComparison.OrdinalIgnoreCase) == true ? "Skripte sind in der Signatur nicht zulässig."
+        : null;
 
     protected override async Task OnInitializedAsync()
     {
         await using var db = await DbFactory.CreateDbContextAsync();
         _s = await db.SmtpSettings.AsNoTracking().FirstOrDefaultAsync() ?? new SmtpSettings();
+        _brand = await Branding.GetAsync();
     }
 
     private SmtpSettings Effective()
@@ -56,6 +109,7 @@
         {
             Id = _s.Id, Enabled = _s.Enabled, Host = _s.Host?.Trim(), Port = _s.Port, Security = _s.Security, UserName = _s.UserName?.Trim(),
             ProtectedPassword = _s.ProtectedPassword, FromAddress = _s.FromAddress?.Trim(), FromName = _s.FromName, SubjectPrefix = _s.SubjectPrefix,
+            HtmlMail = _s.HtmlMail, SignatureHtml = string.IsNullOrWhiteSpace(_s.SignatureHtml) ? null : _s.SignatureHtml.Trim(),
         };
         if (!string.IsNullOrEmpty(_password)) copy.ProtectedPassword = Protector.Protect(_password);
         return copy;
@@ -63,6 +117,7 @@
 
     private async Task SaveAsync()
     {
+        if (SignatureError() is { } sigError) { _ok = false; _message = sigError; return; }
         var eff = Effective();
         await using var db = await DbFactory.CreateDbContextAsync();
         var row = await db.SmtpSettings.FirstOrDefaultAsync();

@@ -6,11 +6,13 @@
 @inject UserService Users
 @inject NavigationManager Navigation
 @inject ILogger<Login> Logger
+@inject BrandingService Branding
 
 <PageTitle>Anmeldung – AlarmReceiver</PageTitle>
 
 <div class="login">
-    <h1>AlarmReceiver</h1>
+    <img class="loginlogo" src="/branding/logo?v=@_logoVersion" alt="AlarmReceiver" />
+    <h1>Anmeldung</h1>
     <EditForm Model="Input" FormName="login" OnValidSubmit="SignInAsync" method="post">
         <DataAnnotationsValidator />
         @if (_error is not null)
@@ -32,11 +34,17 @@
 
     [SupplyParameterFromForm] private LoginModel Input { get; set; } = default!;
 
+    private string _logoVersion = "p";
+
     [SupplyParameterFromQuery] private string? ReturnUrl { get; set; }
 
     private string? _error;
 
-    protected override void OnInitialized() => Input ??= new();
+    protected override async Task OnInitializedAsync()
+    {
+        Input ??= new();
+        _logoVersion = (await Branding.GetAsync()).Version;
+    }
 
     private sealed class LoginModel
     {

@@ -40,7 +40,7 @@
                             <td class="nowrap">@Format.LocalTime(o.CreatedUtc)</td>
                             <td>@NotificationTemplates.ChannelName(o.Channel)</td>
                             <td>@o.Recipient</td>
-                            <td>@(string.IsNullOrEmpty(o.Subject) ? Shorten(o.Body) : o.Subject)</td>
+                            <td>@(string.IsNullOrEmpty(o.Subject) ? Shorten(o) : o.Subject)</td>
                             <td>@Status(o)</td>
                         </tr>
                     }
@@ -63,7 +63,20 @@
                 @if (s.Attempts > 0) { <span> · @s.Attempts Versuch(e)</span> }
             </div>
             @if (s.LastError is not null) { <div class="alert error">@s.LastError</div> }
-            <pre class="mailbody">@s.Body</pre>
+            @if (s.IsHtml)
+            {
+                <div class="actions">
+                    <label class="check"><input type="checkbox" @bind="_showHtml" /> HTML-Ansicht</label>
+                </div>
+            }
+            @if (s.IsHtml && _showHtml)
+            {
+                <iframe class="mailpreview tall" sandbox="" srcdoc="@s.Body"></iframe>
+            }
+            else
+            {
+                <pre class="mailbody">@(s.IsHtml ? HtmlText.ToText(s.Body) : s.Body)</pre>
+            }
             <div class="actions"><button class="btn" @onclick="() => _selected = null">Schließen</button></div>
         </div>
     }
@@ -78,6 +91,7 @@
     private List<NotificationOutbox> _items = [];
     private Dictionary<long, NotificationOutbox> _batches = [];
     private NotificationOutbox? _selected;
+    private bool _showHtml;
     private int _pending;
     private DateTime _refreshed;
     private readonly CancellationTokenSource _cts = new();
@@ -139,7 +153,11 @@
     private static string RowCss(NotificationOutbox o) =>
         o.Abandoned ? "ev-critical" : o.SentUtc is null && o.LastError is not null ? "ev-warn" : o.SentUtc is null ? "ev-info" : "";
 
-    private static string Shorten(string s) => s.Length > 80 ? s[..80] + " …" : s;
+    private static string Shorten(NotificationOutbox o)
+    {
+        var s = o.IsHtml ? HtmlText.ToText(o.Body).ReplaceLineEndings(" ") : o.Body;
+        return s.Length > 80 ? s[..80] + " …" : s;
+    }
 
     public void Dispose()
     {

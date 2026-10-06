@@ -1,0 +1,127 @@
+@page "/admin/appearance"
+@attribute [Authorize(Roles = Roles.Administrator)]
+@inject BrandingService Branding
+@inject NavigationManager Navigation
+
+<PageTitle>Darstellung – AlarmReceiver</PageTitle>
+<AdminNav />
+<h2>Darstellung</h2>
+
+<div class="cols">
+    <div class="card">
+        <h3>Logo</h3>
+        <div class="logopreview">
+            <img src="/branding/logo?v=@_info?.Version" alt="Logo" />
+        </div>
+        <p class="muted small">
+            @(_info?.CustomLogo == true ? $"Eigenes Logo ({_info.LogoWidth} × {_info.LogoHeight} Pixel)." : "Platzhalterlogo.")
+            Das Logo erscheint in der Kopfzeile der Oberfläche, auf der Anmeldeseite und in HTML-Mails (Höhe 48 Pixel).
+            Empfohlen: PNG mit transparentem Hintergrund, etwa 4:1 und mindestens 192 Pixel hoch; höchstens 1 MB.
+        </p>
+        <label>Neues Logo (PNG, JPEG oder GIF)
+            <InputFile OnChange="UploadAsync" accept="image/png,image/jpeg,image/gif" />
+        </label>
+        @if (_logoMessage is not null) { <div class="alert @(_logoOk ? "ok" : "error")">@_logoMessage</div> }
+        @if (_info?.CustomLogo == true)
+        {
+            <div class="actions"><button class="btn danger" @onclick="RemoveLogoAsync">Logo entfernen (Platzhalter verwenden)</button></div>
+        }
+    </div>
+
+    <div class="card">
+        <h3>Farben</h3>
+        <div class="formgrid">
+            <label>Akzentfarbe <span class="muted small">(Schaltflächen, Links, Auswahl, Rahmen der HTML-Mails)</span>
+                <span class="colorpick"><input type="color" @bind="_accent" @bind:event="oninput" /><input class="mono short" @bind="_accent" @bind:event="oninput" maxlength="7" /></span>
+            </label>
+            <label>Kopfzeile Hintergrund
+                <span class="colorpick"><input type="color" @bind="_header" @bind:event="oninput" /><input class="mono short" @bind="_header" @bind:event="oninput" maxlength="7" /></span>
+            </label>
+            <label>Kopfzeile Schrift
+                <span class="colorpick"><input type="color" @bind="_headerText" @bind:event="oninput" /><input class="mono short" @bind="_headerText" @bind:event="oninput" maxlength="7" /></span>
+            </label>
+        </div>
+
+        <h4>Vorschau</h4>
+        @if (Preview() is { } p)
+        {
+            <div class="themepreview">
+                <div class="tp-header" style="background:@p.Header;color:@p.HeaderText">
+                    <span class="tp-logo"><img src="/branding/logo?v=@_info?.Version" alt="" /></span>
+                    <span class="tp-nav" style="background:@p.HeaderHover">Übersicht</span><span>Meldungen</span><span>Objekte</span>
+                </div>
+                <div class="tp-body">
+                    <a style="color:@p.Accent">Link</a>
+                    <span class="tp-btn" style="background:@p.Accent">Speichern</span>
+                    <span class="tp-btn" style="background:@p.AccentHover">Speichern (Maus darüber)</span>
+                    <span class="tp-sel" style="background:@p.AccentSoft">ausgewählt</span>
+                </div>
+            </div>
+        }
+        else
+        {
+            <div class="alert error">Bitte Farben im Format #RRGGBB angeben.</div>
+        }
+
+        @if (_colorMessage is not null) { <div class="alert @(_colorOk ? "ok" : "error")">@_colorMessage</div> }
+        <div class="actions">
+            <button class="btn primary" @onclick="SaveColorsAsync">Speichern</button>
+            <button class="btn" @onclick="Defaults">Standardfarben</button>
+        </div>
+        <p class="muted small">Gespeicherte Farben gelten nach dem Neuladen der Seite; die Seite lädt dazu automatisch neu.</p>
+    </div>
+</div>
+
+@code {
+    private BrandingInfo? _info;
+    private string? _accent, _header, _headerText;
+    private string? _logoMessage, _colorMessage;
+    private bool _logoOk, _colorOk;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _info = await Branding.GetAsync();
+        (_accent, _header, _headerText) = (_info.Accent, _info.Header, _info.HeaderText);
+    }
+
+    private BrandingInfo? Preview()
+    {
+        if (BrandingService.NormalizeColor(_accent) is not { } a || BrandingService.NormalizeColor(_header) is not { } h
+            || BrandingService.NormalizeColor(_headerText) is not { } t) return null;
+        return BrandingService.Build(new BrandingSettings { AccentColor = a, HeaderColor = h, HeaderTextColor = t });
+    }
+
+    private void Defaults()
+    {
+        var d = new BrandingSettings();
+        (_accent, _header, _headerText) = (d.AccentColor, d.HeaderColor, d.HeaderTextColor);
+    }
+
+    private async Task SaveColorsAsync()
+    {
+        var error = await Branding.SaveColorsAsync(_accent, _header, _headerText);
+        _colorOk = error is null;
+        _colorMessage = error ?? "Gespeichert.";
+        if (error is null) Navigation.Refresh(forceReload: true);
+    }
+
+    private async Task UploadAsync(InputFileChangeEventArgs e)
+    {
+        _logoMessage = null;
+        if (e.File.Size > BrandingService.MaxLogoBytes) { _logoOk = false; _logoMessage = "Das Logo darf höchstens 1 MB groß sein."; return; }
+        using var ms = new MemoryStream();
+        await e.File.OpenReadStream(BrandingService.MaxLogoBytes).CopyToAsync(ms);
+        var error = await Branding.SetLogoAsync(ms.ToArray());
+        _logoOk = error is null;
+        _logoMessage = error ?? "Logo gespeichert.";
+        _info = await Branding.GetAsync();
+    }
+
+    private async Task RemoveLogoAsync()
+    {
+        await Branding.RemoveLogoAsync();
+        _info = await Branding.GetAsync();
+        _logoOk = true;
+        _logoMessage = "Logo entfernt; es gilt wieder das Platzhalterlogo.";
+    }
+}
