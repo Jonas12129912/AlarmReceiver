@@ -438,7 +438,8 @@ public sealed class SiteAdminService(
         return null;
     }
 
-    public async Task<string?> SaveNotificationRulesAsync(int siteId, IReadOnlyList<NotificationRule> input, CancellationToken ct = default)
+    public async Task<string?> SaveNotificationRulesAsync(int siteId, IReadOnlyList<NotificationRule> input,
+        IReadOnlyDictionary<int, bool> collectAlarms, CancellationToken ct = default)
     {
         if (input.Any(r => r.DelayMinutes is < 0 or > 1440)) return "Die Verzögerung muss zwischen 0 und 1440 Minuten liegen.";
 
@@ -454,6 +455,8 @@ public sealed class SiteAdminService(
             _ => true,
         };
 
+        foreach (var c in await db.Contacts.Where(c => c.SiteId == siteId).ToListAsync(ct))
+            c.CollectAlarms = collectAlarms.GetValueOrDefault(c.Id);
         db.NotificationRules.RemoveRange(db.NotificationRules.Where(r => r.SiteId == siteId));
         foreach (var r in input.Where(r => (r.OnActivation || r.OnRestore) && contactIds.Contains(r.ContactId) && Valid(r)))
         {

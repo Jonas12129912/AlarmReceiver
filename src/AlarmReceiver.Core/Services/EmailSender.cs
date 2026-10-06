@@ -39,18 +39,35 @@ public sealed class EmailSender(
             {
                 logger.LogError(ex, "Fehler beim E-Mail-Versand");
             }
-            await _wake.WaitAsync(TimeSpan.FromSeconds(10), stoppingToken);
+            await _wake.WaitAsync(await NextWaitAsync(stoppingToken), stoppingToken);
         }
+    }
+
+    /// <summary>Bis zum nächsten fälligen Eintrag warten (Sammel- und Verzögerungszeiten sekundengenau), höchstens 10 s.</summary>
+    private async Task<TimeSpan> NextWaitAsync(CancellationToken ct)
+    {
+        var max = TimeSpan.FromSeconds(10);
+        try
+        {
+            await using var db = await dbFactory.CreateDbContextAsync(ct);
+            var now = time.GetUtcNow().UtcDateTime;
+            var next = await db.Outbox
+                .Where(o => o.Channel == NotificationChannel.Email && o.SentUtc == null && !o.Abandoned && o.NextAttemptUtc > now)
+                .MinAsync(o => o.NextAttemptUtc, ct);
+            if (next is { } n && n - now < max) return n - now + TimeSpan.FromMilliseconds(50);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogDebug(ex, "Nächster Versandzeitpunkt nicht ermittelbar");
+        }
+        return max;
     }
 
     private async Task ProcessOutboxAsync(CancellationToken ct)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var now = time.GetUtcNow().UtcDateTime;
-        var due = await db.Outbox
-            .Where(o => o.Channel == NotificationChannel.Email && o.SentUtc == null && !o.Abandoned
-                        && (o.NextAttemptUtc == null || o.NextAttemptUtc <= now))
-            .OrderBy(o => o.Id).Take(50).ToListAsync(ct);
+        var due = await Due(db, now).Take(50).ToListAsync(ct);
         if (due.Count == 0) return;
 
         var settings = await db.SmtpSettings.AsNoTracking().FirstOrDefaultAsync(ct);
@@ -96,7 +113,16 @@ public sealed class EmailSender(
             await db.SaveChangesAsync(ct);
         }
         await client.DisconnectAsync(true, ct);
+        // zurückgehaltene Rücksetzungen der eben versendeten Sammelbenachrichtigungen sofort nachsenden
+        if (due.Any(o => o.SentUtc != null && o.CollectStartUtc != null)) Wake();
     }
+
+    /// <summary>Fällige E-Mails; zurückgehaltene Rücksetzungen erst nach Versand bzw. Aufgabe der Sammelbenachrichtigung.</summary>
+    public static IQueryable<NotificationOutbox> Due(AlarmDbContext db, DateTime now) => db.Outbox
+        .Where(o => o.Channel == NotificationChannel.Email && o.SentUtc == null && !o.Abandoned
+                    && (o.NextAttemptUtc == null || o.NextAttemptUtc <= now)
+                    && (o.HeldBy == null || o.HeldBy.SentUtc != null || o.HeldBy.Abandoned))
+        .OrderBy(o => o.Id);
 
     private static void Fail(NotificationOutbox o, string error, DateTime now)
     {

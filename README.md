@@ -109,11 +109,26 @@ Ergebnis in der Fehlermeldung. Testplan für reale Geräte: `docs/tests/telenot-
 Optional. Unter „Eventcodes“ (Administrator) wird die vom VdS-Verlag veröffentlichte Datei
 „VdS 2465-5 Eventcodetabelle.csv“ (oder das ZIP-Archiv, in dem sie veröffentlicht wird) unverändert hochgeladen; sie wird geprüft und kompakt als `eventcodes.json` im
 Datenverzeichnis abgelegt (die Datei selbst ist nicht Teil des Repositorys). Damit erscheinen zu jeder übertragenen
-Meldungsart (VdS 2465 Teil 1, beide Module) Klartext, Zustand und Kategorie in Meldungsliste, E-Mail und CSV-Export;
+Meldungsart (VdS 2465 Teil 1, beide Module) Klartext, Zustand und Kategorie in Meldungsliste, E-Mail und Export (CSV/XLSX/PDF);
 die Meldungsart wird je Ereignis gespeichert, sodass auch ältere Meldungen nach dem Einlesen Klartexte zeigen.
 Im Reiter „Meldelinien“ werden gemeldete, aber nicht angelegte Linien mit Typ- und Textvorschlag angeboten
 (Brand → Brand, Überfall bzw. Einbruch, Sabotage bzw. Störung, Wasser/Gas/Technik, Gerät → Störung,
 Sicherungs-/Internbereich → Scharf/Unscharf bzw. Abschaltung, Medizin → Alarm, sonst allgemeine Meldung). Teil 5 ändert das Übertragungsprotokoll nicht.
+
+## Meldungsliste
+
+Filter nach Objekt, Zeitraum, Art, Text und Testmeldungen; Export der gefilterten Liste als CSV, XLSX (bis 100.000
+Meldungen, mit Autofilter und Blatt „Filter“) oder PDF (A4 quer, bis 5.000 Meldungen).
+
+Unter „Art“ zeigen zwei Filter atypische Schaltfolgen je Objekt und Scharf/Unscharf-Linie (Empfangszeit; wiederholte
+Meldungen desselben Zustands zählen nicht als Wechsel):
+
+| Filter | Folge |
+|---|---|
+| atypische Scharfschaltung | scharf → nach mehr als 1 und weniger als 60 min unscharf → nach weniger als 30 min erneut scharf |
+| atypische Unscharfschaltung | unscharf → nach mehr als 1 und weniger als 60 min scharf → nach weniger als 60 min erneut unscharf |
+
+Angezeigt werden die drei Meldungen jeder Folge; Folgen über die Grenze des Zeitraums werden mit erkannt.
 
 ## Einsatzzweck
 
@@ -157,6 +172,12 @@ Gerätemeldungen, jede Meldelinie) und Ansprechpartnern, je Kanal bei Auslösung
 eine Verzögerung einstellbar: Ist das Ereignis vor Ablauf zurückgesetzt, entfallen beide Nachrichten. Ansprechpartner
 lassen sich pausieren (optional bis zu einem Datum). SMS ist im Datenmodell und in der Matrix vorbereitet
 (`NotificationChannel.Sms`, Mobilnummer), der Versand ist noch nicht implementiert.
+
+**Alarmmeldungen sammeln** (Schalter je Objekt, `AlarmCollector`): Nach der ersten Auslösung einer Alarmlinie (ohne
+Verzögerung) wird 90 s gewartet; jede weitere Alarmmeldung verlängert um 15 s, höchstens bis 240 s nach der ersten.
+Dann geht je Empfänger eine Nachricht mit Zusammenfassung je Linientext (Anzahl) und Liste aller Meldungen (Eingang,
+ML-Text, übertragener Text). Ist die Höchstdauer erreicht, weist die Nachricht auf möglicherweise weitere Meldungen hin;
+spätere Meldungen beginnen eine neue Sammlung. Rücksetzungen und andere Ereignisse werden weiterhin einzeln gemeldet.
 
 ## Betrieb
 

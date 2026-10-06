@@ -101,6 +101,12 @@ public class Contact
     /// <summary>Pause endet nach diesem Tag automatisch (null = bis zur Aufhebung).</summary>
     public DateOnly? PausedUntil { get; set; }
 
+    /// <summary>
+    /// Alarmmeldungen sammeln (<see cref="Services.AlarmCollector"/>): Nach der ersten Auslösung wird gewartet, ob weitere
+    /// folgen, dann geht eine Sammelbenachrichtigung hinaus. Rücksetzungen dieser Meldungen werden bis dahin zurückgehalten.
+    /// </summary>
+    public bool CollectAlarms { get; set; }
+
     public bool IsPausedOn(DateOnly date) => Paused && (PausedUntil is null || date <= PausedUntil);
 }
 
@@ -472,6 +478,16 @@ public class NotificationOutbox
 
     /// <summary>Zustand, auf den sich die Benachrichtigung bezieht (z. B. „line:12“) – verknüpft Auslösung und Rücksetzung.</summary>
     [MaxLength(100)] public string? ConditionKey { get; set; }
+
+    /// <summary>Sammelbenachrichtigung: Beginn der Sammelzeit (erste Auslösung); null = Einzelbenachrichtigung.</summary>
+    public DateTime? CollectStartUtc { get; set; }
+
+    /// <summary>Sammelbenachrichtigung: gesammelte Meldungen (JSON), daraus werden Betreff und Text erzeugt.</summary>
+    public string? CollectedItems { get; set; }
+
+    /// <summary>Rücksetzung, die bis zum Versand dieser Sammelbenachrichtigung zurückgehalten wird.</summary>
+    public long? HeldByOutboxId { get; set; }
+    public NotificationOutbox? HeldBy { get; set; }
     public int Attempts { get; set; }
     [MaxLength(1000)] public string? LastError { get; set; }
     public bool Abandoned { get; set; }

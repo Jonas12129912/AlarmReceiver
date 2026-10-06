@@ -95,6 +95,7 @@ public class AlarmDbContext(DbContextOptions<AlarmDbContext> options) : DbContex
             e.HasIndex(x => new { x.SentUtc, x.Abandoned });
             e.HasIndex(x => x.ConditionKey);
             e.HasOne(x => x.Event).WithMany().HasForeignKey(x => x.EventId).OnDelete(DeleteBehavior.SetNull);
+            e.HasOne(x => x.HeldBy).WithMany().HasForeignKey(x => x.HeldByOutboxId).OnDelete(DeleteBehavior.SetNull);
         });
 
         // Alle DateTime-Werte sind UTC; SQLite liefert sie ohne Kind zurück.

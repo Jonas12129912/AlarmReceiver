@@ -405,6 +405,143 @@ public sealed class AlarmProcessorTests : IAsyncLifetime
         }
     }
 
+    private async Task EnableCollectAsync()
+    {
+        await using var db = _factory.CreateDbContext();
+        await db.Contacts.ExecuteUpdateAsync(s => s.SetProperty(x => x.CollectAlarms, true));
+    }
+
+    [Fact]
+    public async Task Collected_alarms_extend_wait_and_list_all_messages()
+    {
+        await EnableCollectAsync();
+        var start = _time.GetUtcNow().UtcDateTime;
+        await SubmitAsync(new LineSignal(1, true, null, "BWM 1", "Einbruch"));
+        await using (var db = _factory.CreateDbContext())
+        {
+            var mail = await db.Outbox.SingleAsync();
+            Assert.Equal(start.AddSeconds(90), mail.NextAttemptUtc);
+            Assert.Equal(start, mail.CollectStartUtc);
+        }
+
+        _time.Advance(TimeSpan.FromSeconds(30));
+        await SubmitAsync(new LineSignal(1, false, null, "BWM 1", "Einbruch")); // Rücksetzung: eigene Benachrichtigung
+        await SubmitAsync(new LineSignal(1, true, null, "BWM 2", "Einbruch"));
+        _time.Advance(TimeSpan.FromSeconds(30));
+        await SubmitAsync(new LineSignal(1, false, null, "BWM 2", "Einbruch"), new LineSignal(1, true, null, "BWM 3", "Einbruch"));
+
+        await using (var db = _factory.CreateDbContext())
+        {
+            var mails = await db.Outbox.OrderBy(o => o.Id).ToListAsync();
+            var collected = Assert.Single(mails, o => o.CollectStartUtc is not null);
+            var restores = mails.Where(o => o.CollectStartUtc is null).ToList();
+            Assert.Equal(2, restores.Count); // Rücksetzungen einzeln, bis zum Versand der Sammelbenachrichtigung zurückgehalten
+            Assert.All(restores, r => Assert.Equal(collected.Id, r.HeldByOutboxId));
+            Assert.Equal(start.AddSeconds(90 + 15 + 15), collected.NextAttemptUtc);
+            Assert.Contains("3 Meldungen", collected.Subject);
+            Assert.Contains("   3 ×  Einbruch Halle", collected.Body);
+            Assert.Contains("BWM 1", collected.Body);
+            Assert.Contains("BWM 3", collected.Body);
+            Assert.DoesNotContain("weitere", collected.Body);
+            Assert.True(collected.Body.IndexOf("Zusammenfassung") < collected.Body.IndexOf("BWM 1"));
+        }
+    }
+
+    [Fact]
+    public async Task Collection_stops_at_240_seconds_with_hint_and_then_starts_anew()
+    {
+        await EnableCollectAsync();
+        var start = _time.GetUtcNow().UtcDateTime;
+        for (int i = 0; i < 12; i++)
+        {
+            await SubmitAsync(new LineSignal(1, true, null, $"BWM {i}", "Einbruch"));
+            await SubmitAsync(new LineSignal(1, false, null, $"BWM {i}", "Einbruch"));
+            _time.Advance(TimeSpan.FromSeconds(5));
+        }
+        await using (var db = _factory.CreateDbContext())
+        {
+            var collected = await db.Outbox.SingleAsync(o => o.CollectStartUtc != null);
+            Assert.Equal(start.AddSeconds(240), collected.NextAttemptUtc);
+            Assert.Contains("  12 ×  Einbruch Halle", collected.Body);
+            Assert.Contains("weitere", collected.Body);
+            Assert.Contains("Meldungen vorhanden sein", collected.Body);
+        }
+
+        // kurz vor dem Versand: neue Sammlung
+        _time.Advance(start.AddSeconds(239) - _time.GetUtcNow().UtcDateTime);
+        await SubmitAsync(new LineSignal(1, true, null, "BWM 99", "Einbruch"));
+        await using (var db = _factory.CreateDbContext())
+        {
+            var batches = await db.Outbox.Where(o => o.CollectStartUtc != null).OrderBy(o => o.Id).ToListAsync();
+            Assert.Equal(2, batches.Count);
+            Assert.DoesNotContain("BWM 99", batches[0].Body);
+            Assert.Equal(_time.GetUtcNow().UtcDateTime.AddSeconds(90), batches[1].NextAttemptUtc);
+            Assert.Contains("folgende Alarmmeldung", batches[1].Body);
+        }
+    }
+
+    [Fact]
+    public async Task Restore_is_held_only_for_collecting_contact_until_batch_is_sent()
+    {
+        await using (var db = _factory.CreateDbContext())
+        {
+            var direct = new Contact { SiteId = _siteId, Name = "Leitung", Email = "leitung@example.org", SortOrder = 1 };
+            db.Contacts.Add(direct);
+            await db.SaveChangesAsync();
+            var line1 = await db.Lines.SingleAsync(l => l.SiteId == _siteId && l.Number == 1);
+            db.NotificationRules.Add(new NotificationRule { SiteId = _siteId, Category = NotificationCategory.Line, LineId = line1.Id, ContactId = direct.Id, OnActivation = true, OnRestore = true });
+            await db.SaveChangesAsync();
+            await db.Contacts.Where(c => c.Id == _contactId).ExecuteUpdateAsync(s => s.SetProperty(x => x.CollectAlarms, true));
+        }
+
+        await SubmitAsync(new LineSignal(1, true, null, "BWM 1", "Einbruch"));
+        _time.Advance(TimeSpan.FromSeconds(10));
+        await SubmitAsync(new LineSignal(1, false, null, "BWM 1", "Einbruch"));
+
+        await using (var db = _factory.CreateDbContext())
+        {
+            var now = _time.GetUtcNow().UtcDateTime;
+            var leitung = await db.Outbox.Where(o => o.Recipient == "leitung@example.org").ToListAsync();
+            Assert.Equal(2, leitung.Count);
+            Assert.All(leitung, o => Assert.Null(o.HeldByOutboxId)); // Direktbenachrichtigung wartet nicht
+            var batch = await db.Outbox.SingleAsync(o => o.Recipient == "wache@example.org" && o.CollectStartUtc != null);
+            var held = await db.Outbox.SingleAsync(o => o.Recipient == "wache@example.org" && o.CollectStartUtc == null);
+            Assert.Equal(batch.Id, held.HeldByOutboxId);
+
+            // fällig: Direktbenachrichtigungen ja, Sammelbenachrichtigung noch nicht, Rücksetzung zurückgehalten
+            var due = await EmailSender.Due(db, now).Select(o => o.Id).ToListAsync();
+            Assert.Equal(leitung.Select(o => o.Id).Order(), due.Order());
+
+            batch.SentUtc = now.AddSeconds(80);
+            await db.SaveChangesAsync();
+            Assert.Contains(held.Id, await EmailSender.Due(db, now).Select(o => o.Id).ToListAsync());
+        }
+
+        // nach Versand der Sammelbenachrichtigung: Rücksetzung sofort
+        await SubmitAsync(new LineSignal(1, true, null, "BWM 1", "Einbruch"));
+        await using (var db = _factory.CreateDbContext())
+        {
+            var batches = await db.Outbox.Where(o => o.CollectStartUtc != null).ToListAsync();
+            Assert.Equal(2, batches.Count);
+            await db.Outbox.Where(o => o.CollectStartUtc != null).ExecuteUpdateAsync(s => s.SetProperty(x => x.SentUtc, DateTime.UtcNow));
+        }
+        await SubmitAsync(new LineSignal(1, false, null, "BWM 1", "Einbruch"));
+        await using (var db = _factory.CreateDbContext())
+        {
+            var last = await db.Outbox.Where(o => o.Recipient == "wache@example.org").OrderByDescending(o => o.Id).FirstAsync();
+            Assert.Null(last.HeldByOutboxId);
+        }
+    }
+
+    [Fact]
+    public async Task Without_collect_option_each_alarm_is_notified()
+    {
+        await SubmitAsync(new LineSignal(1, true, null, "BWM 1", "Einbruch"), new LineSignal(1, false, null, "BWM 1", "Einbruch"),
+            new LineSignal(1, true, null, "BWM 2", "Einbruch"));
+        await using var db = _factory.CreateDbContext();
+        Assert.Equal(3, await db.Outbox.CountAsync(o => o.CollectStartUtc == null));
+    }
+
     [Fact]
     public async Task Paused_contact_is_not_notified()
     {

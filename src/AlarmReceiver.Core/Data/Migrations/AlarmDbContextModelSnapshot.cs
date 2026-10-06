@@ -277,6 +277,9 @@ namespace AlarmReceiver.Core.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("CollectAlarms")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("Email")
                         .HasMaxLength(254)
                         .HasColumnType("TEXT");
@@ -463,6 +466,12 @@ namespace AlarmReceiver.Core.Data.Migrations
                     b.Property<int>("Channel")
                         .HasColumnType("INTEGER");
 
+                    b.Property<DateTime?>("CollectStartUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("CollectedItems")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("ConditionKey")
                         .HasMaxLength(100)
                         .HasColumnType("TEXT");
@@ -474,6 +483,9 @@ namespace AlarmReceiver.Core.Data.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<long?>("EventId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("HeldByOutboxId")
                         .HasColumnType("INTEGER");
 
                     b.Property<string>("LastError")
@@ -501,6 +513,8 @@ namespace AlarmReceiver.Core.Data.Migrations
                     b.HasIndex("ConditionKey");
 
                     b.HasIndex("EventId");
+
+                    b.HasIndex("HeldByOutboxId");
 
                     b.HasIndex("SentUtc", "Abandoned");
 
@@ -922,7 +936,14 @@ namespace AlarmReceiver.Core.Data.Migrations
                         .HasForeignKey("EventId")
                         .OnDelete(DeleteBehavior.SetNull);
 
+                    b.HasOne("AlarmReceiver.Core.Domain.NotificationOutbox", "HeldBy")
+                        .WithMany()
+                        .HasForeignKey("HeldByOutboxId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.Navigation("Event");
+
+                    b.Navigation("HeldBy");
                 });
 
             modelBuilder.Entity("AlarmReceiver.Core.Domain.NotificationRule", b =>

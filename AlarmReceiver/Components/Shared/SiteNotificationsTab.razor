@@ -17,6 +17,14 @@
             („Gesamtausfall“); bei nur einem Weg ist der Ausfall immer ein Alarm.
             SMS ist vorbereitet, der Versand aber noch nicht verfügbar.
         </p>
+        <p class="muted">
+            <strong>Alarme sammeln</strong> (je Ansprechpartner): Nach der ersten Alarmauslösung wird 90 Sekunden gewartet, ob
+            weitere Alarmmeldungen eingehen; jede weitere verlängert um 15 Sekunden, höchstens bis 240 Sekunden nach der ersten.
+            Die Benachrichtigung enthält eine Zusammenfassung je Linientext mit Anzahl und die Liste aller Meldungen. Gilt für
+            Auslösungen von Alarmlinien (Einbruch, Überfall, Sabotage, Brand, Wasser, Gas, Alarm) ohne Verzögerung;
+            Rücksetzungen dieser Meldungen werden bis zum Versand der Sammelbenachrichtigung zurückgehalten. Ansprechpartner
+            ohne Sammeln werden unverändert sofort benachrichtigt.
+        </p>
         <fieldset disabled="@(!CanEdit)">
             <div class="tablewrap">
                 <table class="grid compact matrix">
@@ -32,6 +40,11 @@
                                     {
                                         <div class="small">pausiert@(c.PausedUntil is { } u ? $" bis {u:dd.MM.}" : "")</div>
                                     }
+                                    <label class="check small" title="Alarmmeldungen sammeln (90–240 s) und gemeinsam melden">
+                                        <input type="checkbox" checked="@_collect.GetValueOrDefault(c.Id)"
+                                               @onchange="e => _collect[c.Id] = e.Value is true" />
+                                        Alarme sammeln
+                                    </label>
                                 </th>
                             }
                         </tr>
@@ -80,6 +93,7 @@
 
     private Dictionary<(RowKey, int, NotificationChannel), NotificationRule> _rules = [];
     private Dictionary<RowKey, int> _delays = [];
+    private Dictionary<int, bool> _collect = [];
     private string? _error;
     private bool _saved;
 
@@ -92,6 +106,7 @@
                 OnActivation = r.OnActivation, OnRestore = r.OnRestore,
             });
         _delays = Site.NotificationRules.GroupBy(Key).ToDictionary(g => g.Key, g => g.Max(r => r.DelayMinutes));
+        _collect = Site.Contacts.ToDictionary(c => c.Id, c => c.CollectAlarms);
     }
 
     private static RowKey Key(NotificationRule r) => new(r.Category, r.LineId, r.AreaId);
@@ -174,7 +189,7 @@
         _saved = false;
         foreach (var ((key, _, _), r) in _rules)
             r.DelayMinutes = _delays.GetValueOrDefault(key);
-        _error = await Admin.SaveNotificationRulesAsync(Site.Id, _rules.Values.ToList());
+        _error = await Admin.SaveNotificationRulesAsync(Site.Id, _rules.Values.ToList(), _collect);
         if (_error is null)
         {
             _saved = true;

@@ -71,6 +71,11 @@ public static class NotificationPlanner
             if (string.IsNullOrWhiteSpace(recipient) || suppressed.Contains(recipient)) continue;
 
             int delay = activation ? Math.Max(0, rule.DelayMinutes) : 0;
+            if (AlarmCollector.Applies(contact, ev, target, activation, delay))
+            {
+                await AlarmCollector.AddAsync(db, site, ev, contact, rule.Channel, recipient, tz, nowUtc, ct);
+                continue;
+            }
             var due = nowUtc.AddMinutes(delay);
             db.Outbox.Add(new NotificationOutbox
             {
@@ -83,6 +88,7 @@ public static class NotificationPlanner
                 NextAttemptUtc = due,
                 DelayedUntilUtc = delay > 0 ? due : null,
                 ConditionKey = target.ConditionKey,
+                HeldBy = activation ? null : await AlarmCollector.HoldingBatchAsync(db, site, ev, rule.Channel, recipient, ct),
             });
         }
     }

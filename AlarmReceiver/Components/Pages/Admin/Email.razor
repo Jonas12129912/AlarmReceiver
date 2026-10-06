@@ -48,7 +48,7 @@
                         <td class="nowrap">@Format.LocalTime(o.CreatedUtc)</td>
                         <td>@o.Recipient</td>
                         <td>@o.Subject</td>
-                        <td>@(o.SentUtc is { } s ? $"versendet {Format.LocalTime(s)}" : o.Abandoned ? $"aufgegeben: {o.LastError}" : $"ausstehend ({o.Attempts} Versuche) {o.LastError}")</td>
+                        <td>@Status(o)</td>
                     </tr>
                 }
             </tbody>
@@ -67,6 +67,16 @@
         await using var db = await DbFactory.CreateDbContextAsync();
         _s = await db.SmtpSettings.AsNoTracking().FirstOrDefaultAsync() ?? new SmtpSettings();
         _outbox = await db.Outbox.AsNoTracking().OrderByDescending(o => o.Id).Take(200).ToListAsync();
+    }
+
+    private string Status(NotificationOutbox o)
+    {
+        if (o.SentUtc is { } s) return $"versendet {Format.LocalTime(s)}";
+        if (o.Abandoned) return $"aufgegeben: {o.LastError}";
+        if (o.Attempts == 0 && o.CollectStartUtc is not null && o.NextAttemptUtc is { } until) return $"sammelt bis {Format.LocalTime(until)}";
+        if (o.HeldByOutboxId is { } id && _outbox.FirstOrDefault(b => b.Id == id) is { SentUtc: null, Abandoned: false })
+            return "zurückgehalten bis zum Versand der Sammelbenachrichtigung";
+        return $"ausstehend ({o.Attempts} Versuche) {o.LastError}";
     }
 
     private SmtpSettings Effective()
