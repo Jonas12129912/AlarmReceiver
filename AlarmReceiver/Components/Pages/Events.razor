@@ -27,12 +27,16 @@
             <option value="@EventCategory.ArmState">Scharf/Unscharf</option>
             <option value="@EventCategory.Paths">Übertragungswege</option>
             <option value="@EventCategory.System">System</option>
+            <option value="@EventCategory.AtypicalArm" title="scharf, nach 1–60 min unscharf, nach < 30 min erneut scharf">atypische Scharfschaltung</option>
+            <option value="@EventCategory.AtypicalDisarm" title="unscharf, nach 1–60 min scharf, nach < 60 min erneut unscharf">atypische Unscharfschaltung</option>
         </select>
     </label>
     <label>Text <input @bind="_query.Text" placeholder="Suche …" /></label>
     <label class="check"><input type="checkbox" @bind="_query.IncludeTests" /> Testmeldungen</label>
     <button class="btn primary" @onclick="SearchAsync">Suchen</button>
-    <a class="btn" href="@CsvUrl" target="_blank">CSV-Export</a>
+    <a class="btn" href="@ExportUrl("csv")" target="_blank">CSV</a>
+    <a class="btn" href="@ExportUrl("xlsx")" target="_blank">XLSX</a>
+    <a class="btn" href="@ExportUrl("pdf")" target="_blank">PDF</a>
 </div>
 
 <EventTable Events="_events" />
@@ -98,24 +102,21 @@
     {
         _query.SiteId = int.TryParse(_siteId, out var id) ? id : null;
         await using var db = await DbFactory.CreateDbContextAsync();
-        var q = _query.Apply(db.Events.AsNoTracking(), TimeZoneInfo.Local);
+        var q = await _query.ApplyAsync(db.Events.AsNoTracking(), TimeZoneInfo.Local);
         _total = await q.CountAsync();
         _events = await q.Skip(_page * PageSize).Take(PageSize).ToListAsync();
     }
 
-    private string CsvUrl
+    private string ExportUrl(string format)
     {
-        get
-        {
-            var p = new List<string>();
-            if (int.TryParse(_siteId, out var id)) p.Add($"site={id}");
-            if (_query.From is { } f) p.Add($"from={f:yyyy-MM-dd}");
-            if (_query.To is { } t) p.Add($"to={t:yyyy-MM-dd}");
-            p.Add($"category={_query.Category}");
-            if (_query.IncludeTests) p.Add("tests=true");
-            if (!string.IsNullOrWhiteSpace(_query.Text)) p.Add($"text={Uri.EscapeDataString(_query.Text)}");
-            return "/api/events.csv?" + string.Join("&", p);
-        }
+        var p = new List<string>();
+        if (int.TryParse(_siteId, out var id)) p.Add($"site={id}");
+        if (_query.From is { } f) p.Add($"from={f:yyyy-MM-dd}");
+        if (_query.To is { } t) p.Add($"to={t:yyyy-MM-dd}");
+        p.Add($"category={_query.Category}");
+        if (_query.IncludeTests) p.Add("tests=true");
+        if (!string.IsNullOrWhiteSpace(_query.Text)) p.Add($"text={Uri.EscapeDataString(_query.Text)}");
+        return $"/api/events.{format}?" + string.Join("&", p);
     }
 
     public void Dispose()

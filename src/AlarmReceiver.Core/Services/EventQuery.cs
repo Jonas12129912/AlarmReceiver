@@ -1,4 +1,5 @@
 using AlarmReceiver.Core.Domain;
+using Microsoft.EntityFrameworkCore;
 
 namespace AlarmReceiver.Core.Services;
 
@@ -10,9 +11,15 @@ public enum EventCategory
     ArmState,
     Paths,
     System,
+
+    /// <summary>Atypische Scharfschaltung, siehe <see cref="AtypicalArmDetector"/>.</summary>
+    AtypicalArm,
+
+    /// <summary>Atypische Unscharfschaltung, siehe <see cref="AtypicalArmDetector"/>.</summary>
+    AtypicalDisarm,
 }
 
-/// <summary>Filter für die Meldungshistorie (Oberfläche und CSV-Export).</summary>
+/// <summary>Filter für die Meldungshistorie (Oberfläche und Export).</summary>
 public sealed class EventQuery
 {
     public int? SiteId { get; set; }
@@ -22,19 +29,35 @@ public sealed class EventQuery
     public bool IncludeTests { get; set; }
     public string? Text { get; set; }
 
-    public IQueryable<AlarmEvent> Apply(IQueryable<AlarmEvent> q, TimeZoneInfo tz)
+    public async Task<IQueryable<AlarmEvent>> ApplyAsync(IQueryable<AlarmEvent> q, TimeZoneInfo tz, CancellationToken ct = default)
     {
         if (SiteId is { } siteId) q = q.Where(e => e.SiteId == siteId);
-        if (From is { } from)
+        DateTime? fromUtc = From is { } from ? TimeZoneInfo.ConvertTimeToUtc(from.ToDateTime(TimeOnly.MinValue), tz) : null;
+        DateTime? toUtc = To is { } to ? TimeZoneInfo.ConvertTimeToUtc(to.AddDays(1).ToDateTime(TimeOnly.MinValue), tz) : null;
+
+        if (Category is EventCategory.AtypicalArm or EventCategory.AtypicalDisarm)
         {
-            var utc = TimeZoneInfo.ConvertTimeToUtc(from.ToDateTime(TimeOnly.MinValue), tz);
-            q = q.Where(e => e.ReceivedUtc >= utc);
+            // Schaltfolgen über die Grenzen des Zeitraums hinaus laden, damit Folgen am Rand vollständig erkannt werden.
+            var arm = q.Where(e => e.Kind == EventKind.Armed || e.Kind == EventKind.Disarmed);
+            if (fromUtc is { } f)
+            {
+                var start = f - AtypicalArmDetector.MaxSpan;
+                arm = arm.Where(e => e.ReceivedUtc >= start);
+            }
+            if (toUtc is { } t)
+            {
+                var end = t + AtypicalArmDetector.MaxSpan;
+                arm = arm.Where(e => e.ReceivedUtc < end);
+            }
+            var events = await arm
+                .Select(e => new AtypicalArmDetector.ArmEvent(e.Id, e.SiteId, e.LineNumber, e.Kind == EventKind.Armed, e.ReceivedUtc))
+                .ToListAsync(ct);
+            var ids = AtypicalArmDetector.Find(events, arm: Category == EventCategory.AtypicalArm).ToList();
+            q = q.Where(e => ids.Contains(e.Id));
         }
-        if (To is { } to)
-        {
-            var utc = TimeZoneInfo.ConvertTimeToUtc(to.AddDays(1).ToDateTime(TimeOnly.MinValue), tz);
-            q = q.Where(e => e.ReceivedUtc < utc);
-        }
+
+        if (fromUtc is { } fu) q = q.Where(e => e.ReceivedUtc >= fu);
+        if (toUtc is { } tu) q = q.Where(e => e.ReceivedUtc < tu);
         if (!IncludeTests) q = q.Where(e => e.Kind != EventKind.TestMessage);
 
         q = Category switch
@@ -61,4 +84,17 @@ public sealed class EventQuery
         }
         return q.OrderByDescending(e => e.ReceivedUtc).ThenByDescending(e => e.Id);
     }
+
+    /// <summary>Kurzbeschreibung der Kategorie für Oberfläche und Export.</summary>
+    public static string CategoryName(EventCategory c) => c switch
+    {
+        EventCategory.Critical => "nur kritische",
+        EventCategory.Lines => "Linienmeldungen",
+        EventCategory.ArmState => "Scharf/Unscharf",
+        EventCategory.Paths => "Übertragungswege",
+        EventCategory.System => "System",
+        EventCategory.AtypicalArm => "atypische Scharfschaltung",
+        EventCategory.AtypicalDisarm => "atypische Unscharfschaltung",
+        _ => "alle",
+    };
 }

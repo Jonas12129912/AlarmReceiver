@@ -83,6 +83,8 @@ app.MapPost("/account/logout", async (HttpContext ctx, IAntiforgery antiforgery)
 });
 
 app.MapGet("/api/events.csv", EventExport.ExportCsvAsync).RequireAuthorization();
+app.MapGet("/api/events.xlsx", EventExport.ExportXlsxAsync).RequireAuthorization();
+app.MapGet("/api/events.pdf", EventExport.ExportPdfAsync).RequireAuthorization();
 app.MapGet("/api/traces/{name}", (string name, TelegramTrace trace) =>
 {
     // nur Dateien des Mitschnittverzeichnisses, keine Pfadangaben
