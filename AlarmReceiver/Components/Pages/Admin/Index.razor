@@ -1,0 +1,15 @@
+@page "/admin"
+@attribute [Authorize(Roles = Roles.Administrator)]
+
+<PageTitle>Administration – AlarmReceiver</PageTitle>
+<AdminNav />
+
+<div class="admingrid">
+    <a class="card admincard" href="/admin/receivers"><h3>Empfang</h3><p class="muted">Empfangsmodule, Ports und Telegrammmitschnitt.</p></a>
+    <a class="card admincard" href="/admin/email"><h3>E-Mail-Versand</h3><p class="muted">SMTP-Server, Absender und Test-E-Mail.</p></a>
+    <a class="card admincard" href="/admin/sms"><h3>SMS-Versand</h3><p class="muted">In Vorbereitung.</p></a>
+    <a class="card admincard" href="/admin/templates"><h3>Vorlagen</h3><p class="muted">Texte der Benachrichtigungen je Versandweg und Meldungstyp.</p></a>
+    <a class="card admincard" href="/admin/eventcodes"><h3>Eventcodes</h3><p class="muted">Eventcodetabelle VdS 2465-5.</p></a>
+    <a class="card admincard" href="/admin/users"><h3>Benutzer</h3><p class="muted">Anmeldungen und Rollen der Weboberfläche.</p></a>
+    <a class="card admincard" href="/admin/api"><h3>API</h3><p class="muted">Zugänge für das Kundenportal.</p></a>
+</div>

@@ -1,0 +1,149 @@
+@page "/notifications"
+@attribute [Authorize(Roles = Roles.Operator)]
+@implements IDisposable
+@inject IDbContextFactory<AlarmDbContext> DbFactory
+
+<PageTitle>Benachrichtigungen – AlarmReceiver</PageTitle>
+<h1>Benachrichtigungen</h1>
+
+<div class="card filters">
+    <label>Status
+        <select @bind="_status" @bind:after="LoadAsync">
+            <option value="@StatusFilter.All">alle</option>
+            <option value="@StatusFilter.Pending">in der Warteschlange</option>
+            <option value="@StatusFilter.Sent">versendet</option>
+            <option value="@StatusFilter.Failed">fehlgeschlagen / aufgegeben</option>
+        </select>
+    </label>
+    <label>Versandweg
+        <select @bind="_channel" @bind:after="LoadAsync">
+            <option value="">alle</option>
+            @foreach (var ch in Enum.GetValues<NotificationChannel>())
+            {
+                <option value="@ch">@NotificationTemplates.ChannelName(ch)</option>
+            }
+        </select>
+    </label>
+    <label>Suche <input @bind="_text" @bind:after="LoadAsync" placeholder="Empfänger, Betreff …" /></label>
+    <span class="muted small">@_pending in der Warteschlange · Stand @_refreshed.ToString("HH:mm:ss")</span>
+</div>
+
+<div class="cols">
+    <div class="card grow">
+        <div class="tablewrap">
+            <table class="grid compact">
+                <thead><tr><th>Erstellt</th><th>Weg</th><th>Empfänger</th><th>Betreff / Text</th><th>Status</th></tr></thead>
+                <tbody>
+                    @foreach (var o in _items)
+                    {
+                        <tr class="@RowCss(o) clickable @(o.Id == _selected?.Id ? "selected" : "")" @onclick="() => _selected = o" @key="o.Id">
+                            <td class="nowrap">@Format.LocalTime(o.CreatedUtc)</td>
+                            <td>@NotificationTemplates.ChannelName(o.Channel)</td>
+                            <td>@o.Recipient</td>
+                            <td>@(string.IsNullOrEmpty(o.Subject) ? Shorten(o.Body) : o.Subject)</td>
+                            <td>@Status(o)</td>
+                        </tr>
+                    }
+                    @if (_items.Count == 0)
+                    {
+                        <tr><td colspan="5" class="muted">Keine Benachrichtigungen.</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <p class="muted small">Angezeigt werden die letzten @MaxRows Einträge.</p>
+    </div>
+
+    @if (_selected is { } s)
+    {
+        <div class="card">
+            <h3>@(string.IsNullOrEmpty(s.Subject) ? NotificationTemplates.ChannelName(s.Channel) : s.Subject)</h3>
+            <div class="muted small">
+                an @s.Recipient · erstellt @Format.LocalTime(s.CreatedUtc) · @Status(s)
+                @if (s.Attempts > 0) { <span> · @s.Attempts Versuch(e)</span> }
+            </div>
+            @if (s.LastError is not null) { <div class="alert error">@s.LastError</div> }
+            <pre class="mailbody">@s.Body</pre>
+            <div class="actions"><button class="btn" @onclick="() => _selected = null">Schließen</button></div>
+        </div>
+    }
+</div>
+
+@code {
+    private enum StatusFilter { All, Pending, Sent, Failed }
+
+    private const int MaxRows = 300;
+    private StatusFilter _status = StatusFilter.All;
+    private string? _channel, _text;
+    private List<NotificationOutbox> _items = [];
+    private Dictionary<long, NotificationOutbox> _batches = [];
+    private NotificationOutbox? _selected;
+    private int _pending;
+    private DateTime _refreshed;
+    private readonly CancellationTokenSource _cts = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync();
+        _ = RefreshLoopAsync();
+    }
+
+    private async Task RefreshLoopAsync()
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(10));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(_cts.Token))
+                await InvokeAsync(async () => { await LoadAsync(); StateHasChanged(); });
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    private async Task LoadAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var q = db.Outbox.AsNoTracking();
+        q = _status switch
+        {
+            StatusFilter.Pending => q.Where(o => o.SentUtc == null && !o.Abandoned),
+            StatusFilter.Sent => q.Where(o => o.SentUtc != null),
+            StatusFilter.Failed => q.Where(o => o.Abandoned || (o.SentUtc == null && o.LastError != null)),
+            _ => q,
+        };
+        if (Enum.TryParse<NotificationChannel>(_channel, out var ch)) q = q.Where(o => o.Channel == ch);
+        if (!string.IsNullOrWhiteSpace(_text))
+        {
+            var t = _text.Trim();
+            q = q.Where(o => o.Recipient.Contains(t) || o.Subject.Contains(t) || o.Body.Contains(t));
+        }
+        _items = await q.OrderByDescending(o => o.Id).Take(MaxRows).ToListAsync();
+        var held = _items.Where(o => o.HeldByOutboxId is not null).Select(o => o.HeldByOutboxId!.Value).Distinct().ToList();
+        _batches = await db.Outbox.AsNoTracking().Where(o => held.Contains(o.Id)).ToDictionaryAsync(o => o.Id);
+        _pending = await db.Outbox.CountAsync(o => o.SentUtc == null && !o.Abandoned);
+        if (_selected is not null) _selected = _items.FirstOrDefault(o => o.Id == _selected.Id) ?? _selected;
+        _refreshed = DateTime.Now;
+    }
+
+    private string Status(NotificationOutbox o)
+    {
+        if (o.SentUtc is { } s) return $"versendet {Format.LocalTime(s)}";
+        if (o.Abandoned) return $"aufgegeben{(o.LastError is null ? "" : $": {o.LastError}")}";
+        if (!NotificationPlanner.IsAvailable(o.Channel)) return "Versandweg noch nicht verfügbar";
+        if (o.Attempts == 0 && o.CollectStartUtc is not null && o.NextAttemptUtc is { } until) return $"sammelt bis {Format.LocalTime(until)}";
+        if (o.HeldByOutboxId is { } id && _batches.GetValueOrDefault(id) is { SentUtc: null, Abandoned: false })
+            return "zurückgehalten bis zum Versand der Sammelbenachrichtigung";
+        if (o.DelayedUntilUtc is { } d && o.Attempts == 0 && d > DateTime.UtcNow) return $"verzögert bis {Format.LocalTime(d)}";
+        return o.Attempts == 0 ? "in der Warteschlange" : $"Wiederholung geplant ({o.Attempts} Versuch(e)) – {o.LastError}";
+    }
+
+    private static string RowCss(NotificationOutbox o) =>
+        o.Abandoned ? "ev-critical" : o.SentUtc is null && o.LastError is not null ? "ev-warn" : o.SentUtc is null ? "ev-info" : "";
+
+    private static string Shorten(string s) => s.Length > 80 ? s[..80] + " …" : s;
+
+    public void Dispose()
+    {
+        _cts.Cancel();
+        _cts.Dispose();
+    }
+}

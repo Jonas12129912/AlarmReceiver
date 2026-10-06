@@ -530,6 +530,22 @@ public class ApiClient
     [MaxLength(100)] public string? LastUsedFrom { get; set; }
 }
 
+/// <summary>Angepasste Benachrichtigungsvorlage; ohne Eintrag gilt die eingebaute Standardvorlage.</summary>
+public class NotificationTemplate
+{
+    public int Id { get; set; }
+    public NotificationChannel Channel { get; set; }
+    public NotificationTemplateKind Kind { get; set; }
+
+    /// <summary>Betreff (nur E-Mail).</summary>
+    [MaxLength(500)] public string? Subject { get; set; }
+
+    [MaxLength(8000)] public string Body { get; set; } = "";
+
+    public DateTime UpdatedUtc { get; set; }
+    [MaxLength(100)] public string? UpdatedBy { get; set; }
+}
+
 /// <summary>Globale Einstellung als Schlüssel/Wert.</summary>
 public class AppSetting
 {

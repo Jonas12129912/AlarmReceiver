@@ -52,7 +52,7 @@ public static class AlarmCollector
     }
 
     public static async Task AddAsync(AlarmDbContext db, Site site, AlarmEvent ev, Contact contact, NotificationChannel channel,
-        string recipient, TimeZoneInfo tz, DateTime nowUtc, CancellationToken ct)
+        string recipient, NotificationTemplates.TemplateSet templates, TimeZoneInfo tz, DateTime nowUtc, CancellationToken ct)
     {
         var key = Key(site.Id);
         var limit = nowUtc + SendMargin;
@@ -88,8 +88,7 @@ public static class AlarmCollector
 
         bool truncated = open.NextAttemptUtc >= open.CollectStartUtc!.Value + MaxWait;
         open.CollectedItems = JsonSerializer.Serialize(items);
-        open.Subject = Subject(site, items);
-        open.Body = Body(site, contact, items, truncated, tz);
+        (open.Subject, open.Body) = templates.Render(channel, NotificationTemplateKind.CollectedAlarms, Values(site, contact, items, truncated, tz));
     }
 
     private static bool Open(NotificationOutbox o, string key, string recipient, NotificationChannel channel, DateTime limit) =>
@@ -102,48 +101,31 @@ public static class AlarmCollector
     private static string LineLabel(Item i) =>
         !string.IsNullOrWhiteSpace(i.LineText) ? i.LineText : i.LineNumber is { } n ? $"Linie {n}" : "ohne Linientext";
 
-    public static string Subject(Site site, IReadOnlyList<Item> items) =>
-        items.Count == 1
-            ? $"Alarm: {site.Name} – {(items[0].LineNumber is { } n ? $"Linie {n} " : "")}{items[0].LineText}".TrimEnd()
-            : $"Alarm: {site.Name} – {items.Count} Meldungen";
-
-    public static string Body(Site site, Contact contact, IReadOnlyList<Item> items, bool truncated, TimeZoneInfo tz)
+    /// <summary>Werte für die Vorlage „Sammelbenachrichtigung Alarme“.</summary>
+    public static Dictionary<string, string?> Values(Site site, Contact contact, IReadOnlyList<Item> items, bool truncated, TimeZoneInfo tz)
     {
         string Local(DateTime utc) => TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utc, DateTimeKind.Utc), tz).ToString("dd.MM.yyyy HH:mm:ss");
 
-        var sb = new StringBuilder();
-        sb.AppendLine($"Hallo {contact.Name},");
-        sb.AppendLine();
-        sb.AppendLine(items.Count == 1
-            ? $"für das Objekt \"{site.Name}\" wurde folgende Alarmmeldung empfangen:"
-            : $"für das Objekt \"{site.Name}\" wurden {items.Count} Alarmmeldungen empfangen ({Local(items[0].ReceivedUtc)} bis {Local(items[^1].ReceivedUtc)}):");
-        sb.AppendLine();
-
-        sb.AppendLine("Zusammenfassung:");
-        var summary = items.GroupBy(LineLabel).OrderByDescending(g => g.Count()).ThenBy(g => g.Min(i => i.ReceivedUtc));
-        foreach (var g in summary)
-            sb.AppendLine($"  {g.Count(),4} ×  {g.Key}");
-        sb.AppendLine();
-
-        sb.AppendLine("Meldungen:");
+        var summary = items.GroupBy(LineLabel).OrderByDescending(g => g.Count()).ThenBy(g => g.Min(i => i.ReceivedUtc)).ToList();
         int lineWidth = Math.Max("ML-Text".Length, items.Max(i => LineLabel(i).Length));
-        sb.AppendLine($"  {"Empfangen",-19}  {"ML-Text".PadRight(lineWidth)}  Übertragener Text");
+        var list = new StringBuilder();
+        list.Append($"  {"Empfangen",-19}  {"ML-Text".PadRight(lineWidth)}  Übertragener Text");
         foreach (var i in items)
-            sb.AppendLine($"  {Local(i.ReceivedUtc),-19}  {LineLabel(i).PadRight(lineWidth)}  {i.TransmittedText}".TrimEnd());
-        sb.AppendLine();
+            list.Append('\n').Append($"  {Local(i.ReceivedUtc),-19}  {LineLabel(i).PadRight(lineWidth)}  {i.TransmittedText}".TrimEnd());
 
-        if (truncated)
-        {
-            sb.AppendLine($"Hinweis: Die maximale Sammelzeit von {MaxWait.TotalSeconds:0} Sekunden wurde erreicht. Es können weitere");
-            sb.AppendLine("Meldungen vorhanden sein, die in dieser Benachrichtigung nicht enthalten sind.");
-            sb.AppendLine();
-        }
-
-        sb.AppendLine("Objekt:");
-        sb.AppendLine($"  {site.Name}{(string.IsNullOrWhiteSpace(site.SiteNumber) ? "" : $" ({site.SiteNumber})")}");
-        if (!string.IsNullOrWhiteSpace(site.AddressLine)) sb.AppendLine($"  {site.AddressLine}");
-        sb.AppendLine();
-        sb.AppendLine("Diese Nachricht wurde automatisch vom AlarmReceiver erzeugt.");
-        return sb.ToString();
+        var v = NotificationTemplates.SiteValues(site, contact);
+        v["Anzahl"] = items.Count.ToString();
+        v["AnzahlText"] = items.Count == 1 ? "wurde folgende Alarmmeldung" : $"wurden {items.Count} Alarmmeldungen";
+        v["Inhalt"] = items.Count == 1
+            ? $"{(items[0].LineNumber is { } n ? $"Linie {n} " : "")}{items[0].LineText}".TrimEnd()
+            : $"{items.Count} Meldungen";
+        v["Zeitraum"] = items.Count == 1 ? null : $"{Local(items[0].ReceivedUtc)} bis {Local(items[^1].ReceivedUtc)}";
+        v["Zusammenfassung"] = string.Join('\n', summary.Select(g => $"  {g.Count(),4} ×  {g.Key}"));
+        v["ZusammenfassungKurz"] = string.Join(", ", summary.Select(g => $"{g.Count()}× {g.Key}"));
+        v["Meldungen"] = list.ToString();
+        v["Hinweis"] = truncated
+            ? $"Hinweis: Die maximale Sammelzeit von {MaxWait.TotalSeconds:0} Sekunden wurde erreicht. Es können weitere\nMeldungen vorhanden sein, die in dieser Benachrichtigung nicht enthalten sind."
+            : null;
+        return v;
     }
 }

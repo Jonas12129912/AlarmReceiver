@@ -14,6 +14,9 @@
     }
     <span class="spacer"></span>
     <span class="muted small">Stand: @_refreshed.ToString("HH:mm:ss")</span>
+    <AuthorizeView Roles="@Roles.Operator" Context="op">
+        <a class="tab manage" href="@(_current is null ? "/dashboards" : $"/dashboards?id={_current.Id}")" title="Ansichten anlegen, bearbeiten und Objekte zuordnen">⚙ Ansichten verwalten</a>
+    </AuthorizeView>
 </div>
 
 @if (_current is null)
@@ -27,7 +30,7 @@ else
             @if (_sites.Count == 0)
             {
                 <div class="card muted">Dieser Ansicht sind noch keine Objekte zugeordnet.
-                    <AuthorizeView Roles="@Roles.Operator"><a href="/dashboards">Objekte hinzufügen</a></AuthorizeView>
+                    <AuthorizeView Roles="@Roles.Operator"><a href="/dashboards?id=@_current.Id">Objekte hinzufügen</a></AuthorizeView>
                 </div>
             }
             @foreach (var s in _sites)

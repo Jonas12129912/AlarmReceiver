@@ -1,0 +1,180 @@
+@page "/admin/templates"
+@attribute [Authorize(Roles = Roles.Administrator)]
+@inject IDbContextFactory<AlarmDbContext> DbFactory
+@inject AuthenticationStateProvider Auth
+
+<PageTitle>Vorlagen – AlarmReceiver</PageTitle>
+<AdminNav />
+<h2>Benachrichtigungsvorlagen</h2>
+
+<div class="tabs">
+    @foreach (var ch in Enum.GetValues<NotificationChannel>())
+    {
+        <a class="tab @(ch == _channel ? "active" : "")" href="javascript:void(0)" @onclick="() => Select(ch, _kind)">@NotificationTemplates.ChannelName(ch)</a>
+    }
+</div>
+@if (!NotificationPlanner.IsAvailable(_channel))
+{
+    <div class="alert warn">Der Versand per @NotificationTemplates.ChannelName(_channel) ist noch nicht verfügbar; die Vorlagen werden bereits gespeichert.</div>
+}
+
+<div class="cols">
+    <div class="card">
+        <h3>Meldungstyp</h3>
+        <ul class="selectlist">
+            @foreach (var k in Enum.GetValues<NotificationTemplateKind>())
+            {
+                <li class="@(k == _kind ? "active" : "")" @onclick="() => Select(_channel, k)">
+                    @NotificationTemplates.KindName(k)
+                    @if (_custom.ContainsKey((_channel, k))) { <span class="badge">angepasst</span> }
+                </li>
+            }
+        </ul>
+    </div>
+
+    <div class="card grow">
+        <h3>@NotificationTemplates.KindName(_kind) – @NotificationTemplates.ChannelName(_channel)</h3>
+        <p class="muted small">
+            @(_custom.TryGetValue((_channel, _kind), out var cur)
+                ? $"Angepasst am {Format.LocalTime(cur.UpdatedUtc)}{(cur.UpdatedBy is null ? "" : $" von {cur.UpdatedBy}")}."
+                : "Standardvorlage.")
+        </p>
+        @if (_channel == NotificationChannel.Email)
+        {
+            <label>Betreff <input @bind="_subject" @bind:event="oninput" class="mono wide" /></label>
+        }
+        <label>Text
+            <textarea @bind="_body" @bind:event="oninput" class="mono" rows="@(_channel == NotificationChannel.Email ? 22 : 5)" spellcheck="false"></textarea>
+        </label>
+        @if (_channel == NotificationChannel.Sms)
+        {
+            <p class="muted small">Vorschau: @_previewBody.Length Zeichen (@Math.Max(1, (int)Math.Ceiling(_previewBody.Length / (double)NotificationTemplates.SmsSegmentLength)) SMS)</p>
+        }
+        @if (_error is not null) { <div class="alert error">@_error</div> }
+        @if (_saved is not null) { <div class="alert ok">@_saved</div> }
+        <div class="actions">
+            <button class="btn primary" @onclick="SaveAsync">Speichern</button>
+            <button class="btn" @onclick="() => Select(_channel, _kind)">Änderungen verwerfen</button>
+            @if (_custom.ContainsKey((_channel, _kind)))
+            {
+                <button class="btn danger" @onclick="ResetAsync">Auf Standard zurücksetzen</button>
+            }
+            else
+            {
+                <button class="btn" @onclick="LoadDefault">Standardtext laden</button>
+            }
+        </div>
+
+        <h3>Vorschau mit Beispielwerten</h3>
+        @if (_channel == NotificationChannel.Email)
+        {
+            <div class="mono small"><strong>Betreff:</strong> @_previewSubject</div>
+        }
+        <pre class="mailbody">@_previewBody</pre>
+    </div>
+
+    <div class="card">
+        <h3>Platzhalter</h3>
+        <table class="grid compact">
+            <tbody>
+                @foreach (var p in NotificationTemplates.Placeholders(_kind))
+                {
+                    <tr><td class="mono nowrap">{{@p.Name}}</td><td class="small">@p.Description</td></tr>
+                }
+            </tbody>
+        </table>
+        <p class="muted small">
+            <span class="mono">[[ … ]]</span> markiert einen optionalen Abschnitt: Er entfällt, wenn ein Platzhalter darin leer ist,
+            z. B. <span class="mono">{{Objekt}}[[ ({{Objektnummer}})]]</span>. Eine Zeile, deren Platzhalter alle leer sind, entfällt
+            ganz; mehrere Leerzeilen werden zu einer zusammengefasst.
+        </p>
+    </div>
+</div>
+
+@code {
+    private NotificationChannel _channel = NotificationChannel.Email;
+    private NotificationTemplateKind _kind = NotificationTemplateKind.LineAlarm;
+    private Dictionary<(NotificationChannel, NotificationTemplateKind), NotificationTemplate> _custom = [];
+    private string? _subjectValue, _bodyValue = "";
+    private string? _error, _saved;
+
+    private string? _subject { get => _subjectValue; set { _subjectValue = value; Changed(); } }
+    private string? _body { get => _bodyValue; set { _bodyValue = value; Changed(); } }
+
+    private string _previewSubject = "", _previewBody = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync();
+        Select(_channel, _kind);
+    }
+
+    private async Task LoadAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        _custom = (await db.NotificationTemplates.AsNoTracking().ToListAsync()).ToDictionary(t => (t.Channel, t.Kind));
+    }
+
+    private void Select(NotificationChannel channel, NotificationTemplateKind kind)
+    {
+        _channel = channel;
+        _kind = kind;
+        _error = _saved = null;
+        var (subject, body) = new NotificationTemplates.TemplateSet(_custom.Values).Get(channel, kind);
+        _subjectValue = subject;
+        _bodyValue = body;
+        Changed();
+    }
+
+    private void LoadDefault()
+    {
+        (_subjectValue, _bodyValue) = NotificationTemplates.Default(_channel, _kind);
+        Changed();
+    }
+
+    private void Changed()
+    {
+        _saved = null;
+        var values = NotificationTemplates.SampleValues(_kind);
+        _previewSubject = _subjectValue is null ? "" : NotificationTemplates.RenderLine(_subjectValue, values);
+        _previewBody = NotificationTemplates.Render(_bodyValue ?? "", values);
+        _error = NotificationTemplates.Validate(_channel, _kind, _channel == NotificationChannel.Email ? _subjectValue : null, _bodyValue);
+    }
+
+    private async Task SaveAsync()
+    {
+        var subject = _channel == NotificationChannel.Email ? _subjectValue?.Trim() : null;
+        if (NotificationTemplates.Validate(_channel, _kind, subject, _bodyValue) is { } error) { _error = error; return; }
+        var user = (await Auth.GetAuthenticationStateAsync()).User.Identity?.Name;
+
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var row = await db.NotificationTemplates.FirstOrDefaultAsync(t => t.Channel == _channel && t.Kind == _kind);
+        var (defSubject, defBody) = NotificationTemplates.Default(_channel, _kind);
+        if (subject == defSubject && _bodyValue == defBody)
+        {
+            // entspricht dem Standard: keine Anpassung speichern
+            if (row is not null) db.NotificationTemplates.Remove(row);
+        }
+        else
+        {
+            if (row is null) db.NotificationTemplates.Add(row = new NotificationTemplate { Channel = _channel, Kind = _kind });
+            row.Subject = subject;
+            row.Body = _bodyValue!;
+            row.UpdatedUtc = DateTime.UtcNow;
+            row.UpdatedBy = user;
+        }
+        await db.SaveChangesAsync();
+        await LoadAsync();
+        Select(_channel, _kind);
+        _saved = "Gespeichert. Die Vorlage gilt für alle künftig erzeugten Benachrichtigungen.";
+    }
+
+    private async Task ResetAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        await db.NotificationTemplates.Where(t => t.Channel == _channel && t.Kind == _kind).ExecuteDeleteAsync();
+        await LoadAsync();
+        Select(_channel, _kind);
+        _saved = "Auf die Standardvorlage zurückgesetzt.";
+    }
+}

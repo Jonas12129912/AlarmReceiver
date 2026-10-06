@@ -1,4 +1,3 @@
-using System.Text;
 using AlarmReceiver.Core.Data;
 using AlarmReceiver.Core.Domain;
 using AlarmReceiver.Core.EventCodes;
@@ -62,6 +61,8 @@ public static class NotificationPlanner
             .Where(r => r.SiteId == site.Id && r.Category == target.Category && r.LineId == target.LineId && r.AreaId == target.AreaId)
             .ToListAsync(ct);
         var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(nowUtc, tz));
+        NotificationTemplates.TemplateSet? templates = null;
+        var kind = NotificationTemplates.KindOf(target.Category, ev, activation);
 
         foreach (var rule in rules)
         {
@@ -71,19 +72,21 @@ public static class NotificationPlanner
             if (string.IsNullOrWhiteSpace(recipient) || suppressed.Contains(recipient)) continue;
 
             int delay = activation ? Math.Max(0, rule.DelayMinutes) : 0;
+            templates ??= await NotificationTemplates.LoadAsync(db, ct);
             if (AlarmCollector.Applies(contact, ev, target, activation, delay))
             {
-                await AlarmCollector.AddAsync(db, site, ev, contact, rule.Channel, recipient, tz, nowUtc, ct);
+                await AlarmCollector.AddAsync(db, site, ev, contact, rule.Channel, recipient, templates, tz, nowUtc, ct);
                 continue;
             }
             var due = nowUtc.AddMinutes(delay);
+            var (subject, body) = templates.Render(rule.Channel, kind, NotificationTemplates.EventValues(site, ev, contact, tz, eventCodes, delay));
             db.Outbox.Add(new NotificationOutbox
             {
                 Event = ev,
                 Channel = rule.Channel,
                 Recipient = recipient,
-                Subject = Subject(site, ev),
-                Body = Body(site, ev, contact, tz, eventCodes, delay),
+                Subject = subject,
+                Body = body,
                 CreatedUtc = nowUtc,
                 NextAttemptUtc = due,
                 DelayedUntilUtc = delay > 0 ? due : null,
@@ -138,44 +141,4 @@ public static class NotificationPlanner
         LineType.General => "Allgemeine Meldung",
         _ => "Scharf/Unscharf",
     };
-
-    private static string Subject(Site site, AlarmEvent ev)
-    {
-        var sb = new StringBuilder();
-        sb.Append(KindText(ev.Kind, ev.LineType)).Append(": ").Append(site.Name);
-        if (!string.IsNullOrWhiteSpace(ev.AreaName)) sb.Append(" – ").Append(ev.AreaName);
-        if (ev.LineNumber is { } n) sb.Append(" – Linie ").Append(n);
-        if (!string.IsNullOrWhiteSpace(ev.ConfiguredText)) sb.Append(' ').Append(ev.ConfiguredText);
-        return sb.ToString();
-    }
-
-    private static string Body(Site site, AlarmEvent ev, Contact contact, TimeZoneInfo tz, EventCodeTable? eventCodes, int delayMinutes)
-    {
-        var local = TimeZoneInfo.ConvertTimeFromUtc(ev.ReceivedUtc, tz);
-        var sb = new StringBuilder();
-        sb.AppendLine($"Hallo {contact.Name},");
-        sb.AppendLine();
-        sb.AppendLine($"für das Objekt \"{site.Name}\" wurde folgendes Ereignis empfangen:");
-        sb.AppendLine();
-        sb.AppendLine($"Ereignis:          {KindText(ev.Kind, ev.LineType)}");
-        if (!string.IsNullOrWhiteSpace(ev.AreaName)) sb.AppendLine($"Sicherungsbereich: {ev.AreaName}");
-        if (ev.LineNumber is { } n) sb.AppendLine($"Linie:             {n}");
-        if (!string.IsNullOrWhiteSpace(ev.ConfiguredText)) sb.AppendLine($"Linientext:        {ev.ConfiguredText}");
-        if (!string.IsNullOrWhiteSpace(ev.TransmittedText)) sb.AppendLine($"Übertragener Text: {ev.TransmittedText}");
-        if (ev.MessageCode is { } mc && eventCodes?.ForVds2465(mc) is { } code)
-            sb.AppendLine($"Meldungsart:       {code.DisplayText} ({eventCodes.CategoryName(code.Category)}, VdS 2465-5 {code.Key})");
-        if (!string.IsNullOrWhiteSpace(ev.Details)) sb.AppendLine($"Details:           {ev.Details}");
-        if (ev.Path is { } p) sb.AppendLine($"Übertragungsweg:   {(p == PathRole.Primary ? "Primär" : "Sekundär")}");
-        sb.AppendLine($"Empfangen:         {local:dd.MM.yyyy HH:mm:ss}");
-        if (ev.TransmitterTimestamp is { } t) sb.AppendLine($"Zeit laut AÜE:     {t:dd.MM.yyyy HH:mm:ss}");
-        if (delayMinutes > 0)
-            sb.AppendLine($"Verzögerung:       {delayMinutes} min – der Zustand besteht seitdem unverändert.");
-        sb.AppendLine();
-        sb.AppendLine("Objekt:");
-        sb.AppendLine($"  {site.Name}{(string.IsNullOrWhiteSpace(site.SiteNumber) ? "" : $" ({site.SiteNumber})")}");
-        if (!string.IsNullOrWhiteSpace(site.AddressLine)) sb.AppendLine($"  {site.AddressLine}");
-        sb.AppendLine();
-        sb.AppendLine("Diese Nachricht wurde automatisch vom AlarmReceiver erzeugt.");
-        return sb.ToString();
-    }
 }

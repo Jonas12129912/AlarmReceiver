@@ -543,6 +543,30 @@ public sealed class AlarmProcessorTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Custom_template_from_database_is_used()
+    {
+        await using (var db = _factory.CreateDbContext())
+        {
+            db.NotificationTemplates.Add(new NotificationTemplate
+            {
+                Channel = NotificationChannel.Email, Kind = NotificationTemplateKind.LineAlarm,
+                Subject = "ALARM {{Objekt}} {{Linientext}}", Body = "{{Ereignis}} – {{Text}}[[ ({{Bereich}})]]",
+            });
+            await db.SaveChangesAsync();
+        }
+        await SubmitAsync(new LineSignal(1, true, null, "BWM 1", "Einbruch"));
+        await SubmitAsync(new LineSignal(1, false, null, "BWM 1", "Einbruch"));
+
+        await using (var db = _factory.CreateDbContext())
+        {
+            var mails = await db.Outbox.OrderBy(o => o.Id).ToListAsync();
+            Assert.Equal("ALARM Lager Nord Einbruch Halle", mails[0].Subject);
+            Assert.Equal("Alarm – BWM 1 (SB 1 Lager)", mails[0].Body);
+            Assert.StartsWith("Zurückgesetzt: Lager Nord", mails[1].Subject); // Rücksetzung: Standardvorlage
+        }
+    }
+
+    [Fact]
     public async Task Paused_contact_is_not_notified()
     {
         await using (var db = _factory.CreateDbContext())

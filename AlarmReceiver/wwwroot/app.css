@@ -205,3 +205,14 @@ table.matrix .cell.unavailable { opacity: 0.45; }
 input.key { width: 46ch; max-width: 100%; }
 pre.trace { max-height: 28rem; overflow: auto; font-size: 0.75rem; background: #0f172a; color: #e2e8f0; padding: 0.6rem; border-radius: 6px; white-space: pre; }
 .sitepick { display: flex; flex-direction: column; gap: 2px; max-height: 240px; overflow-y: auto; border: 1px solid var(--border); border-radius: 4px; padding: 6px 8px; margin-bottom: 8px; }
+.admintitle { margin-bottom: 8px; }
+.admingrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; }
+.admincard { color: var(--text); display: block; }
+.admincard:hover { text-decoration: none; border-color: var(--accent); }
+.admincard h3 { margin-top: 0; }
+tr.clickable { cursor: pointer; }
+tr.selected td { outline: 1px solid var(--accent); outline-offset: -1px; }
+pre.mailbody { white-space: pre-wrap; font-family: Consolas, "Cascadia Mono", monospace; font-size: 0.85rem; background: #f9fafb; border: 1px solid var(--border); border-radius: 4px; padding: 8px 10px; max-height: 60vh; overflow: auto; }
+textarea.mono { width: 100%; font-size: 0.85rem; }
+.pagehead { display: flex; align-items: center; gap: 14px; justify-content: space-between; flex-wrap: wrap; }
+.tab.manage { margin-left: 10px; }

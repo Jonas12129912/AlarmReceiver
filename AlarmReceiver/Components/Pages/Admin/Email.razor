@@ -5,7 +5,8 @@
 @inject EmailSender Sender
 
 <PageTitle>E-Mail – AlarmReceiver</PageTitle>
-<h1>E-Mail-Versand</h1>
+<AdminNav />
+<h2>E-Mail-Versand</h2>
 
 <div class="cols">
     <div class="card">
@@ -36,47 +37,17 @@
             <button class="btn" @onclick="TestAsync" disabled="@_testing">Test-E-Mail senden</button>
         </div>
     </div>
-
-    <div class="card grow">
-        <h3>Versandprotokoll</h3>
-        <table class="grid compact">
-            <thead><tr><th>Erstellt</th><th>Empfänger</th><th>Betreff</th><th>Status</th></tr></thead>
-            <tbody>
-                @foreach (var o in _outbox)
-                {
-                    <tr class="@(o.Abandoned ? "ev-critical" : o.SentUtc is null ? "ev-warn" : "")">
-                        <td class="nowrap">@Format.LocalTime(o.CreatedUtc)</td>
-                        <td>@o.Recipient</td>
-                        <td>@o.Subject</td>
-                        <td>@Status(o)</td>
-                    </tr>
-                }
-            </tbody>
-        </table>
-    </div>
 </div>
 
 @code {
     private SmtpSettings _s = new();
     private string? _password, _message, _testRecipient;
     private bool _ok, _testing;
-    private List<NotificationOutbox> _outbox = [];
 
     protected override async Task OnInitializedAsync()
     {
         await using var db = await DbFactory.CreateDbContextAsync();
         _s = await db.SmtpSettings.AsNoTracking().FirstOrDefaultAsync() ?? new SmtpSettings();
-        _outbox = await db.Outbox.AsNoTracking().OrderByDescending(o => o.Id).Take(200).ToListAsync();
-    }
-
-    private string Status(NotificationOutbox o)
-    {
-        if (o.SentUtc is { } s) return $"versendet {Format.LocalTime(s)}";
-        if (o.Abandoned) return $"aufgegeben: {o.LastError}";
-        if (o.Attempts == 0 && o.CollectStartUtc is not null && o.NextAttemptUtc is { } until) return $"sammelt bis {Format.LocalTime(until)}";
-        if (o.HeldByOutboxId is { } id && _outbox.FirstOrDefault(b => b.Id == id) is { SentUtc: null, Abandoned: false })
-            return "zurückgehalten bis zum Versand der Sammelbenachrichtigung";
-        return $"ausstehend ({o.Attempts} Versuche) {o.LastError}";
     }
 
     private SmtpSettings Effective()

@@ -1,0 +1,19 @@
+@page "/admin/sms"
+@attribute [Authorize(Roles = Roles.Administrator)]
+
+<PageTitle>SMS-Versand – AlarmReceiver</PageTitle>
+<AdminNav />
+<h2>SMS-Versand</h2>
+
+<div class="card">
+    <div class="alert warn">Der SMS-Versand ist in Vorbereitung. Benachrichtigungsregeln und Vorlagen für SMS lassen sich bereits pflegen, versendet wird noch nicht.</div>
+    <fieldset disabled>
+        <div class="formgrid">
+            <label class="check"><input type="checkbox" /> SMS-Versand aktiv</label>
+            <label>Anbieter <select><option>– noch nicht festgelegt –</option></select></label>
+            <label>API-Adresse <input placeholder="https://…" /></label>
+            <label>Zugangsschlüssel <input type="password" /></label>
+            <label>Absenderkennung <input placeholder="z. B. AlarmRcv" maxlength="11" /></label>
+        </div>
+    </fieldset>
+</div>

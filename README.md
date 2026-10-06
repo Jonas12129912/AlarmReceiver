@@ -138,8 +138,8 @@ VdS-SecurIP (VdS 2465 Teile 2–5) vorgeschrieben.
 
 ## Rollen
 
-- **Administrator**: gesamte Konfiguration (Objekte, Wege, Linien, Benachrichtigung, Zeitpläne, Ports, E-Mail, Benutzer)
-- **Bediener**: Kalenderabweichungen je Objekt, Feiertage, Ansichten
+- **Administrator**: gesamte Konfiguration (Objekte, Wege, Linien, Benachrichtigung, Zeitpläne) und „Administration“ (Empfang, E-Mail-/SMS-Versand, Vorlagen, Eventcodes, Benutzer, API)
+- **Bediener**: Kalenderabweichungen je Objekt, Feiertage, Ansichten (über „Ansichten verwalten“ in der Übersicht), Benachrichtigungen (Versand und Warteschlange)
 - **Nur Lesen**: Übersicht, Objektstatus, Meldungen
 
 Erstanmeldung: `admin` / Passwort aus `AlarmReceiver:InitialAdminPassword` (Standard `admin`) – sofort unter „Mein Konto“ ändern.
@@ -186,11 +186,28 @@ eine Verzögerung einstellbar: Ist das Ereignis vor Ablauf zurückgesetzt, entfa
 lassen sich pausieren (optional bis zu einem Datum). SMS ist im Datenmodell und in der Matrix vorbereitet
 (`NotificationChannel.Sms`, Mobilnummer), der Versand ist noch nicht implementiert.
 
-**Alarmmeldungen sammeln** (Schalter je Objekt, `AlarmCollector`): Nach der ersten Auslösung einer Alarmlinie (ohne
-Verzögerung) wird 90 s gewartet; jede weitere Alarmmeldung verlängert um 15 s, höchstens bis 240 s nach der ersten.
-Dann geht je Empfänger eine Nachricht mit Zusammenfassung je Linientext (Anzahl) und Liste aller Meldungen (Eingang,
-ML-Text, übertragener Text). Ist die Höchstdauer erreicht, weist die Nachricht auf möglicherweise weitere Meldungen hin;
-spätere Meldungen beginnen eine neue Sammlung. Rücksetzungen und andere Ereignisse werden weiterhin einzeln gemeldet.
+**Vorlagen** (Administration → Vorlagen): Es gibt je Versandweg (E-Mail, SMS) und Meldungstyp eine eigene Vorlage mit Betreff und Text. Meldungstypen sind:
+
+- Alarm, sonstige Auslösung, Rücksetzung
+- scharf/unscharf
+- Wegstörung, Gesamtausfall, Zeitfensterverletzung und Gerätemeldung, jeweils mit ihrem Ende
+- Sammelbenachrichtigung
+
+Regeln für die Vorlagen:
+
+- Platzhalter werden als `{{Name}}` geschrieben.
+- `[[ … ]]` markiert einen optionalen Abschnitt.
+- Zeilen, deren Platzhalter alle leer sind, entfallen.
+- Ohne Anpassung gelten die eingebauten Standardvorlagen (`NotificationTemplates`).
+
+Versendete und wartende Benachrichtigungen aller Versandwege listet die Seite „Benachrichtigungen“.
+
+**Alarmmeldungen sammeln** (je Ansprechpartner, `AlarmCollector`): Nach der ersten Auslösung einer Alarmlinie ohne Verzögerung wird 90 s gewartet. Jede weitere Alarmmeldung verlängert um 15 s, höchstens bis 240 s nach der ersten.
+
+- Danach geht an den Empfänger eine Nachricht mit Zusammenfassung je Linientext (Anzahl) und Liste aller Meldungen (Eingang, ML-Text, übertragener Text).
+- Ist die Höchstdauer erreicht, weist die Nachricht auf möglicherweise weitere Meldungen hin; spätere Meldungen beginnen eine neue Sammlung.
+- Rücksetzungen gesammelter Linien werden bis zum Versand der Sammelnachricht zurückgehalten.
+- Ansprechpartner ohne Sammeln werden unverändert sofort benachrichtigt.
 
 ## Betrieb
 

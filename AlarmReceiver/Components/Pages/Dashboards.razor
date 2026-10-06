@@ -3,7 +3,10 @@
 @inject IDbContextFactory<AlarmDbContext> DbFactory
 
 <PageTitle>Ansichten – AlarmReceiver</PageTitle>
-<h1>Ansichten konfigurieren</h1>
+<div class="pagehead">
+    <h1>Ansichten verwalten</h1>
+    <a class="btn" href="@(_current is null ? "/" : $"/view/{_current.Id}")">← zur Übersicht</a>
+</div>
 
 <div class="cols">
     <div class="card">
@@ -80,6 +83,8 @@
 </div>
 
 @code {
+    [SupplyParameterFromQuery(Name = "id")] public int? Id { get; set; }
+
     private List<Dashboard> _dashboards = [];
     private List<Site> _allSites = [];
     private Dashboard? _current;
@@ -93,7 +98,8 @@
         await using var db = await DbFactory.CreateDbContextAsync();
         _allSites = await db.Sites.AsNoTracking().OrderBy(s => s.Name).ToListAsync();
         await LoadListAsync();
-        if (_dashboards.Count > 0) await SelectAsync(_dashboards[0].Id);
+        if (Id is { } id && _dashboards.Any(d => d.Id == id)) await SelectAsync(id);
+        else if (_dashboards.Count > 0) await SelectAsync(_dashboards[0].Id);
     }
 
     private async Task LoadListAsync()

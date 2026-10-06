@@ -94,6 +94,31 @@ public enum NotificationChannel
     Sms = 1,
 }
 
+/// <summary>Meldungstyp einer Benachrichtigungsvorlage (je Versandweg eine Vorlage).</summary>
+public enum NotificationTemplateKind
+{
+    /// <summary>Auslösung einer Alarmlinie (Einbruch, Überfall, Sabotage, Brand, Wasser, Gas, Alarm).</summary>
+    LineAlarm = 0,
+
+    /// <summary>Auslösung einer sonstigen Linie (Störung, technische, allgemeine Meldung, Abschaltung).</summary>
+    LineOther = 1,
+
+    LineRestored = 2,
+    Armed = 3,
+    Disarmed = 4,
+    PathFailure = 5,
+    PathRestored = 6,
+    TotalFailure = 7,
+    TotalRestored = 8,
+    ArmWindowViolation = 9,
+    ArmWindowCleared = 10,
+    DeviceActivated = 11,
+    DeviceRestored = 12,
+
+    /// <summary>Sammelbenachrichtigung für Alarmmeldungen (<see cref="Services.AlarmCollector"/>).</summary>
+    CollectedAlarms = 13,
+}
+
 /// <summary>Zeile der Benachrichtigungsmatrix.</summary>
 public enum NotificationCategory
 {
