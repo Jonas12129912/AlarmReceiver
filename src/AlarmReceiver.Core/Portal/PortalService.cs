@@ -85,6 +85,7 @@ public sealed partial class PortalService(
         var rules = await db.NotificationRules.Where(r => r.SiteId == siteId).ToListAsync(ct);
         if (ApplyNotifications(db, site, contact, input.Notifications ?? [], rules) is { } nerr) return PortalResult<PortalContact>.Invalid(nerr);
 
+        Audit.Add(db, access.Actor, "Ansprechpartner", "Ansprechpartner angelegt (Kundenportal)", time.GetUtcNow().UtcDateTime, site);
         await db.SaveChangesAsync(ct);
         logger.LogInformation("API {Client}: Ansprechpartner {Contact} ({Id}) für Objekt {Site} angelegt", access.Name, contact.Name, contact.Id, site.Name);
         return PortalResult<PortalContact>.Ok(ToDto(site, contact, await db.NotificationRules.AsNoTracking().Where(r => r.SiteId == siteId).ToListAsync(ct)));
@@ -103,6 +104,7 @@ public sealed partial class PortalService(
         if (input.Notifications is { } n && ApplyNotifications(db, site, contact, n, rules) is { } nerr)
             return PortalResult<PortalContact>.Invalid(nerr);
 
+        Audit.Add(db, access.Actor, "Ansprechpartner", "Ansprechpartner geändert (Kundenportal)", time.GetUtcNow().UtcDateTime, site);
         await db.SaveChangesAsync(ct);
         logger.LogInformation("API {Client}: Ansprechpartner {Contact} ({Id}) in Objekt {Site} geändert", access.Name, contact.Name, contact.Id, site.Name);
         return PortalResult<PortalContact>.Ok(ToDto(site, contact, await db.NotificationRules.AsNoTracking().Where(r => r.SiteId == siteId).ToListAsync(ct)));
@@ -115,6 +117,7 @@ public sealed partial class PortalService(
         var contact = await db.Contacts.FirstOrDefaultAsync(c => c.Id == contactId && c.SiteId == siteId, ct);
         if (contact is null) return false;
         db.Contacts.Remove(contact); // Benachrichtigungsregeln werden kaskadierend gelöscht
+        Audit.Add(db, access.Actor, "Ansprechpartner", "Ansprechpartner gelöscht (Kundenportal, mit seinen Benachrichtigungen)", time.GetUtcNow().UtcDateTime, site);
         await db.SaveChangesAsync(ct);
         logger.LogInformation("API {Client}: Ansprechpartner {Contact} ({Id}) in Objekt {Site} gelöscht", access.Name, contact.Name, contact.Id, site.Name);
         return true;
@@ -131,6 +134,7 @@ public sealed partial class PortalService(
 
         contact.Paused = paused;
         contact.PausedUntil = paused ? until : null;
+        Audit.Add(db, access.Actor, "Ansprechpartner", paused ? "Ansprechpartner pausiert (Kundenportal)" : "Pause aufgehoben (Kundenportal)", time.GetUtcNow().UtcDateTime, site);
         await db.SaveChangesAsync(ct);
         logger.LogInformation("API {Client}: Ansprechpartner {Contact} ({Id}) in Objekt {Site} {Action}", access.Name, contact.Name, contact.Id, site.Name,
             paused ? $"pausiert{(until is { } u ? $" bis {u:dd.MM.yyyy}" : "")}" : "Pause aufgehoben");
@@ -173,7 +177,7 @@ public sealed partial class PortalService(
 
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         if (await LoadAreaAsync(db, access, siteId, areaNumber, ct) is not { } area) return PortalResult<PortalSchedule>.Missing();
-        if (await admin.SaveScheduleAsync(siteId, area.Id, [.. entries.Select(e => e.ToEntity())], ct) is { } error)
+        if (await admin.SaveScheduleAsync(siteId, area.Id, [.. entries.Select(e => e.ToEntity())], access.Actor, ct) is { } error)
             return PortalResult<PortalSchedule>.Invalid(error);
         logger.LogInformation("API {Client}: Wochenplan {Area} in Objekt {Site} geändert", access.Name, area.Label, area.Site!.Name);
         return await GetScheduleAsync(access, siteId, areaNumber, ct);
@@ -207,7 +211,7 @@ public sealed partial class PortalService(
             StartDate = input.StartDate, EndDate = end, Mode = e.Mode, DisarmFrom = e.DisarmFrom, ArmBy = e.ArmBy,
             MustDisarmFrom = e.MustDisarmFrom, MustDisarmUntil = e.MustDisarmUntil, Comment = input.Comment,
         };
-        if (await admin.AddOverrideAsync(siteId, area.Id, ov, $"API: {access.Name}", ct) is { } error) return PortalResult<PortalOverride>.Invalid(error);
+        if (await admin.AddOverrideAsync(siteId, area.Id, ov, access.Actor, ct) is { } error) return PortalResult<PortalOverride>.Invalid(error);
         logger.LogInformation("API {Client}: Kalenderänderung {Start:dd.MM.yyyy}–{End:dd.MM.yyyy} für {Area} in Objekt {Site} angelegt",
             access.Name, ov.StartDate, ov.EndDate, area.Label, area.Site!.Name);
         var stored = await db.CalendarOverrides.AsNoTracking().FirstAsync(o => o.Id == ov.Id, ct);
@@ -219,7 +223,7 @@ public sealed partial class PortalService(
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         if (await LoadAreaAsync(db, access, siteId, areaNumber, ct) is not { } area) return false;
         if (!await db.CalendarOverrides.AnyAsync(o => o.Id == overrideId && o.AreaId == area.Id, ct)) return false;
-        await admin.DeleteOverrideAsync(siteId, overrideId, ct);
+        await admin.DeleteOverrideAsync(siteId, overrideId, access.Actor, ct);
         logger.LogInformation("API {Client}: Kalenderänderung {Id} für {Area} in Objekt {Site} gelöscht", access.Name, overrideId, area.Label, area.Site!.Name);
         return true;
     }

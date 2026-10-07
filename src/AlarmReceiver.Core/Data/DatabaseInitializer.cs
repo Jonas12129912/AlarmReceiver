@@ -30,6 +30,7 @@ public static class DatabaseInitializer
             };
             admin.PasswordHash = users.Hash(admin, initialAdminPassword);
             db.Users.Add(admin);
+            Audit.AddExplicit(db, AuditActor.System, "Benutzer", "Erstinstallation: Benutzer „admin“ mit Initialpasswort angelegt", DateTime.UtcNow);
             logger.LogWarning("Benutzer 'admin' angelegt. Bitte das Initialpasswort nach der ersten Anmeldung ändern.");
         }
 

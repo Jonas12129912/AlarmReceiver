@@ -3,6 +3,7 @@
 @attribute [Authorize(Roles = Roles.Operator)]
 @using AlarmReceiver.Core.Scheduling
 @inject IDbContextFactory<AlarmDbContext> DbFactory
+@inject CurrentActor Actor
 @inject AuthenticationStateProvider Auth
 
 <PageTitle>Feiertage – AlarmReceiver</PageTitle>
@@ -105,6 +106,7 @@
         var s = await db.Settings.FindAsync(AlarmProcessor.HolidayRegionSetting);
         if (s is null) db.Settings.Add(s = new AppSetting { Key = AlarmProcessor.HolidayRegionSetting });
         s.Value = _region;
+        Audit.Add(db, await Actor.GetAsync(), "Feiertage", $"Feiertagsregion geändert: {(string.IsNullOrEmpty(_region) ? "keine" : _region)}", DateTime.UtcNow);
         await db.SaveChangesAsync();
     }
 
@@ -114,6 +116,7 @@
         if (string.IsNullOrWhiteSpace(_new.Name)) { _error = "Bitte eine Bezeichnung angeben."; return; }
         await using var db = await DbFactory.CreateDbContextAsync();
         db.CustomHolidays.Add(new CustomHoliday { Date = _new.Date, Name = _new.Name.Trim(), SiteId = _newSite == 0 ? null : _newSite });
+        Audit.Add(db, await Actor.GetAsync(), "Feiertage", $"Feiertag „{_new.Name.Trim()}“ am {_new.Date:dd.MM.yyyy} angelegt", DateTime.UtcNow);
         await db.SaveChangesAsync();
         _new = new CustomHoliday { Date = _new.Date };
         await LoadAsync();
@@ -122,7 +125,12 @@
     private async Task DeleteAsync(int id)
     {
         await using var db = await DbFactory.CreateDbContextAsync();
-        await db.CustomHolidays.Where(h => h.Id == id).ExecuteDeleteAsync();
+        if (await db.CustomHolidays.FirstOrDefaultAsync(h => h.Id == id) is { } holiday)
+        {
+            db.CustomHolidays.Remove(holiday);
+            Audit.Add(db, await Actor.GetAsync(), "Feiertage", $"Feiertag „{holiday.Name}“ am {holiday.Date:dd.MM.yyyy} gelöscht", DateTime.UtcNow);
+            await db.SaveChangesAsync();
+        }
         await LoadAsync();
     }
 }

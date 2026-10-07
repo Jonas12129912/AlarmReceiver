@@ -32,7 +32,7 @@ public sealed class UserService(IDbContextFactory<AlarmDbContext> dbFactory, Tim
             ? $"Das Passwort muss mindestens {MinPasswordLength} Zeichen lang sein."
             : null;
 
-    public async Task<string?> ChangePasswordAsync(int userId, string current, string next, CancellationToken ct = default)
+    public async Task<string?> ChangePasswordAsync(int userId, string current, string next, AuditActor actor, CancellationToken ct = default)
     {
         if (ValidatePassword(next) is { } error) return error;
         await using var db = await dbFactory.CreateDbContextAsync(ct);
@@ -41,6 +41,7 @@ public sealed class UserService(IDbContextFactory<AlarmDbContext> dbFactory, Tim
         if (_hasher.VerifyHashedPassword(user, user.PasswordHash, current) == PasswordVerificationResult.Failed)
             return "Das aktuelle Passwort ist falsch.";
         user.PasswordHash = _hasher.HashPassword(user, next);
+        Audit.Add(db, actor, "Benutzer", $"Eigenes Passwort geändert ({user.UserName})", time.GetUtcNow().UtcDateTime);
         await db.SaveChangesAsync(ct);
         return null;
     }

@@ -7,6 +7,8 @@
 @inject DatabaseBackupService Backup
 @inject SystemdWatchdog Watchdog
 @inject AlarmProcessor Processor
+@inject AuditLog AuditLog
+@inject CurrentActor Actor
 @inject NavigationManager Navigation
 @inject Microsoft.AspNetCore.Hosting.Server.IServer Server
 
@@ -189,6 +191,7 @@
             var file = await Backup.CreateAsync(_cts.Token);
             _backupOk = true;
             _backupMessage = $"Sicherung erstellt: {Path.GetFileName(file)}";
+            await AuditLog.WriteAsync(await Actor.GetAsync(), "Sicherung", $"Sicherung erstellt: {Path.GetFileName(file)}");
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

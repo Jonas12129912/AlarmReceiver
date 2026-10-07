@@ -81,7 +81,7 @@ public sealed class PortalApiTests : IAsyncLifetime
     [Fact]
     public async Task Token_is_stored_as_hash_and_checked_for_status_and_expiry()
     {
-        var (id, token, error) = await _clients.SaveAsync(new ApiClient { Name = "Kundenportal", Enabled = true }, [_siteId]);
+        var (id, token, error) = await _clients.SaveAsync(new ApiClient { Name = "Kundenportal", Enabled = true }, [_siteId], AuditActor.System);
         Assert.Null(error);
         Assert.StartsWith(ApiClientService.TokenPrefix, token);
 
@@ -99,15 +99,15 @@ public sealed class PortalApiTests : IAsyncLifetime
         Assert.Null(await _clients.AuthenticateAsync(token! + "x", null));
         Assert.Null(await _clients.AuthenticateAsync("Bearer " + token, null));
 
-        await _clients.SaveAsync(new ApiClient { Id = id, Name = "Kundenportal", Enabled = true, ExpiresUtc = _time.GetUtcNow().UtcDateTime.AddDays(1) }, [_siteId]);
+        await _clients.SaveAsync(new ApiClient { Id = id, Name = "Kundenportal", Enabled = true, ExpiresUtc = _time.GetUtcNow().UtcDateTime.AddDays(1) }, [_siteId], AuditActor.System);
         Assert.NotNull(await _clients.AuthenticateAsync(token!, null));
         _time.Advance(TimeSpan.FromDays(2));
         Assert.Null(await _clients.AuthenticateAsync(token!, null)); // abgelaufen
 
-        var renewed = await _clients.RenewTokenAsync(id);
-        await _clients.SaveAsync(new ApiClient { Id = id, Name = "Kundenportal", Enabled = false }, [_siteId]);
+        var renewed = await _clients.RenewTokenAsync(id, AuditActor.System);
+        await _clients.SaveAsync(new ApiClient { Id = id, Name = "Kundenportal", Enabled = false }, [_siteId], AuditActor.System);
         Assert.Null(await _clients.AuthenticateAsync(renewed, null)); // gesperrt
-        await _clients.SaveAsync(new ApiClient { Id = id, Name = "Kundenportal", Enabled = true }, [_siteId]);
+        await _clients.SaveAsync(new ApiClient { Id = id, Name = "Kundenportal", Enabled = true }, [_siteId], AuditActor.System);
         Assert.Null(await _clients.AuthenticateAsync(token!, null)); // alter Schlüssel nach Erneuerung ungültig
         Assert.NotNull(await _clients.AuthenticateAsync(renewed, null));
     }

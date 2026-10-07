@@ -1,5 +1,6 @@
 @using AlarmReceiver.Core.EventCodes
 @inject EventCodeCatalog Codes
+@inject CurrentActor Actor
 @inject IDbContextFactory<AlarmDbContext> DbFactory
 @inject SiteAdminService Admin
 
@@ -177,7 +178,7 @@
     private async Task SaveAsync()
     {
         _saved = false;
-        _error = await Admin.SaveLinesAsync(Site.Id, _lines);
+        _error = await Admin.SaveLinesAsync(Site.Id, _lines, await Actor.GetAsync());
         if (_error is null)
         {
             _saved = true;

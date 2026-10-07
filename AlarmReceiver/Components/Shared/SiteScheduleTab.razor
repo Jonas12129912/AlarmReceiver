@@ -1,4 +1,5 @@
 @inject SiteAdminService Admin
+@inject CurrentActor Actor
 
 <div class="card">
     <p class="muted">
@@ -98,7 +99,7 @@
     private async Task SaveAsync()
     {
         _saved = false;
-        _error = await Admin.SaveScheduleAsync(Site.Id, _areaId, _entries);
+        _error = await Admin.SaveScheduleAsync(Site.Id, _areaId, _entries, await Actor.GetAsync());
         if (_error is null)
         {
             _saved = true;

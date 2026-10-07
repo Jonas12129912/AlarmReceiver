@@ -84,10 +84,10 @@ public sealed class SecurIpEndToEndTests : IAsyncLifetime
     public async Task Site_with_init_key_is_commissioned_and_receives_alarm()
     {
         var admin = new SiteAdminService(_factory, _protector, _signal, TimeProvider.System);
-        var (siteId, error) = await admin.SaveMasterDataAsync(new Site { Name = "Büro Süd", Protocol = ReceiverProtocol.VdsSecurIp });
+        var (siteId, error) = await admin.SaveMasterDataAsync(new Site { Name = "Büro Süd", Protocol = ReceiverProtocol.VdsSecurIp }, AuditActor.System);
         Assert.Null(error);
-        Assert.Null(await admin.SaveLinesAsync(siteId, [new Line { Number = 4, Type = LineType.Alarm, Text = "Einbruch Büro" }]));
-        var (initKeyText, keyError) = await admin.SetSecurIpInitKeyAsync(siteId, null);
+        Assert.Null(await admin.SaveLinesAsync(siteId, [new Line { Number = 4, Type = LineType.Alarm, Text = "Einbruch Büro" }], AuditActor.System));
+        var (initKeyText, keyError) = await admin.SetSecurIpInitKeyAsync(siteId, null, AuditActor.System);
         Assert.Null(keyError);
         await _directory.ReloadAsync();
 
@@ -131,7 +131,7 @@ public sealed class SecurIpEndToEndTests : IAsyncLifetime
         }
 
         // Neuer INIT_KEY verwirft den MASTER_KEY: die ÜE wird abgewiesen
-        await admin.SetSecurIpInitKeyAsync(siteId, null);
+        await admin.SetSecurIpInitKeyAsync(siteId, null, AuditActor.System);
         await _directory.ReloadAsync();
         await using var stale = new SecurIpTransmitterSimulator(identifier, initKey);
         await stale.ConnectAsync("127.0.0.1", _port);
@@ -145,14 +145,14 @@ public sealed class SecurIpEndToEndTests : IAsyncLifetime
     public async Task Secondary_path_uses_primary_timing_while_primary_is_not_connected()
     {
         var admin = new SiteAdminService(_factory, _protector, _signal, TimeProvider.System);
-        var (siteId, error) = await admin.SaveMasterDataAsync(new Site { Name = "Zweiwege", Protocol = ReceiverProtocol.VdsSecurIp });
+        var (siteId, error) = await admin.SaveMasterDataAsync(new Site { Name = "Zweiwege", Protocol = ReceiverProtocol.VdsSecurIp }, AuditActor.System);
         Assert.Null(error);
         Assert.Null(await admin.SavePathsAsync(siteId,
         [
             new TransmissionPath { Role = PathRole.Primary, Mode = ConnectionMode.Standing, TestIntervalSeconds = 3600, PollIntervalSeconds = 1, StandingTimeoutSeconds = 5 },
             new TransmissionPath { Role = PathRole.Secondary, Mode = ConnectionMode.Standing, TestIntervalSeconds = 3600, PollIntervalSeconds = 2, StandingTimeoutSeconds = 30 },
-        ], new Dictionary<PathRole, string?>()));
-        var (initKeyText, _) = await admin.SetSecurIpInitKeyAsync(siteId, null);
+        ], new Dictionary<PathRole, string?>(), AuditActor.System));
+        var (initKeyText, _) = await admin.SetSecurIpInitKeyAsync(siteId, null, AuditActor.System);
         await _directory.ReloadAsync();
         long identifier;
         await using (var db = _factory.CreateDbContext())

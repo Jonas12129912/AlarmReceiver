@@ -106,6 +106,8 @@ table.grid.compact th, table.grid.compact td { padding: 3px 6px; }
 table.grid tr.disabled td { color: var(--grey); }
 table.grid tr.today td { background: #eff6ff; font-weight: 600; }
 table.events td.details { color: var(--muted); font-size: 0.85rem; }
+table.audit td.details { white-space: pre-wrap; font-size: 0.85rem; color: var(--muted); max-width: 60ch; }
+table.audit td { vertical-align: top; }
 tr.ev-critical td { background: var(--red-bg); }
 tr.ev-critical td:nth-child(5) { color: var(--red); font-weight: 600; }
 tr.ev-restore td:nth-child(5) { color: var(--green); }

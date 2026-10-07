@@ -1,6 +1,7 @@
 @page "/admin/api"
 @attribute [Authorize(Roles = Roles.Administrator)]
 @inject IDbContextFactory<AlarmDbContext> DbFactory
+@inject CurrentActor Actor
 @inject ApiClientService Clients
 
 <PageTitle>API-Zugänge – AlarmReceiver</PageTitle>
@@ -118,7 +119,7 @@
         var e = _edit!;
         // gültig bis einschließlich des gewählten Tages (Ortszeit)
         e.ExpiresUtc = _expires is { } d ? TimeZoneInfo.ConvertTimeToUtc(d.AddDays(1).ToDateTime(TimeOnly.MinValue), TimeZoneInfo.Local) : null;
-        var (_, token, error) = await Clients.SaveAsync(e, _selected, default);
+        var (_, token, error) = await Clients.SaveAsync(e, _selected, await Actor.GetAsync());
         _error = error;
         if (error is not null) return;
         if (token is not null) { _token = token; _tokenFor = e.Name.Trim(); }
@@ -128,7 +129,7 @@
 
     private async Task RenewAsync()
     {
-        _token = await Clients.RenewTokenAsync(_edit!.Id);
+        _token = await Clients.RenewTokenAsync(_edit!.Id, await Actor.GetAsync());
         _tokenFor = _edit.Name;
         _edit = null;
         await LoadAsync();
@@ -136,7 +137,7 @@
 
     private async Task DeleteAsync()
     {
-        await Clients.DeleteAsync(_edit!.Id);
+        await Clients.DeleteAsync(_edit!.Id, await Actor.GetAsync());
         _edit = null;
         await LoadAsync();
     }

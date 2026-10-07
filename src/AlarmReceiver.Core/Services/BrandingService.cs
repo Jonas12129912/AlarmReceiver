@@ -54,7 +54,7 @@ public sealed partial class BrandingService(IDbContextFactory<AlarmDbContext> db
             header, headerText, Mix(header, headerText, 0.12), logo, type, w, h, custom, version);
     }
 
-    public async Task<string?> SaveColorsAsync(string? accent, string? header, string? headerText, CancellationToken ct = default)
+    public async Task<string?> SaveColorsAsync(string? accent, string? header, string? headerText, AuditActor actor, CancellationToken ct = default)
     {
         var a = NormalizeColor(accent);
         var h = NormalizeColor(header);
@@ -66,13 +66,14 @@ public sealed partial class BrandingService(IDbContextFactory<AlarmDbContext> db
         row.AccentColor = a;
         row.HeaderColor = h;
         row.HeaderTextColor = t;
+        Audit.Add(db, actor, "Darstellung", "Farben gespeichert", time.GetUtcNow().UtcDateTime);
         await db.SaveChangesAsync(ct);
         Invalidate();
         return null;
     }
 
     /// <summary>Speichert ein Logo (PNG, JPEG oder GIF, höchstens 1 MB); null = in Ordnung.</summary>
-    public async Task<string?> SetLogoAsync(byte[] data, CancellationToken ct = default)
+    public async Task<string?> SetLogoAsync(byte[] data, AuditActor actor, CancellationToken ct = default)
     {
         if (data.Length == 0) return "Die Datei ist leer.";
         if (data.Length > MaxLogoBytes) return "Das Logo darf höchstens 1 MB groß sein.";
@@ -84,13 +85,14 @@ public sealed partial class BrandingService(IDbContextFactory<AlarmDbContext> db
         row.LogoData = data;
         row.LogoContentType = img.ContentType;
         row.LogoUpdatedUtc = time.GetUtcNow().UtcDateTime;
+        Audit.Add(db, actor, "Darstellung", $"Logo hochgeladen ({img.ContentType}, {img.Width}×{img.Height} px, {data.Length / 1024} KB)", time.GetUtcNow().UtcDateTime);
         await db.SaveChangesAsync(ct);
         Invalidate();
         return null;
     }
 
     /// <summary>Eigenes Logo entfernen: es gilt wieder das Platzhalterlogo.</summary>
-    public async Task RemoveLogoAsync(CancellationToken ct = default)
+    public async Task RemoveLogoAsync(AuditActor actor, CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         if (await db.Branding.OrderBy(b => b.Id).FirstOrDefaultAsync(ct) is { } row)
@@ -98,6 +100,7 @@ public sealed partial class BrandingService(IDbContextFactory<AlarmDbContext> db
             row.LogoData = null;
             row.LogoContentType = null;
             row.LogoUpdatedUtc = time.GetUtcNow().UtcDateTime;
+            Audit.Add(db, actor, "Darstellung", "Eigenes Logo entfernt (Platzhalter)", time.GetUtcNow().UtcDateTime);
             await db.SaveChangesAsync(ct);
         }
         Invalidate();

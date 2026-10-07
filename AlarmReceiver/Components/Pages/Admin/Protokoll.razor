@@ -1,0 +1,131 @@
+@page "/admin/audit"
+@attribute [Authorize(Roles = Roles.Administrator)]
+@inject IDbContextFactory<AlarmDbContext> DbFactory
+@inject AuditLog Log
+@inject AuditOptions Options
+
+<PageTitle>Protokoll – AlarmReceiver</PageTitle>
+<AdminNav />
+<h2>Protokoll</h2>
+<p class="muted">
+    Wer hat wann was geändert: Aktionen von Benutzern, über die Kundenportal-API und des Systems, mit den geänderten
+    Werten (alt → neu). Schlüssel und Passwörter erscheinen nur als „geändert“. Einträge können nicht bearbeitet oder
+    gelöscht werden@(Options.RetentionDays > 0 ? $" und werden nach {Options.RetentionDays} Tagen entfernt" : "").
+</p>
+
+<div class="card filters">
+    <label>Von <input type="date" @bind="_from" /></label>
+    <label>Bis <input type="date" @bind="_to" /></label>
+    <label>Benutzer
+        <select @bind="_actor">
+            <option value="">alle</option>
+            @foreach (var a in _actors)
+            {
+                <option value="@a">@a</option>
+            }
+        </select>
+    </label>
+    <label>Objekt
+        <select @bind="_siteId">
+            <option value="">alle</option>
+            @foreach (var s in _sites)
+            {
+                <option value="@s.Id">@s.Name</option>
+            }
+        </select>
+    </label>
+    <label>Bereich
+        <select @bind="_area">
+            <option value="">alle</option>
+            @foreach (var a in _areas)
+            {
+                <option value="@a">@a</option>
+            }
+        </select>
+    </label>
+    <label>Text <input @bind="_text" placeholder="Suche in Aktion und Details …" /></label>
+    <button class="btn primary" @onclick="() => SearchAsync(0)">Suchen</button>
+    <a class="btn" href="@ExportUrl("csv")" target="_blank">CSV</a>
+    <a class="btn" href="@ExportUrl("xlsx")" target="_blank">XLSX</a>
+    <a class="btn" href="@ExportUrl("pdf")" target="_blank">PDF</a>
+</div>
+
+<table class="grid audit">
+    <thead><tr><th>Zeit</th><th>Benutzer</th><th>IP-Adresse</th><th>Bereich</th><th>Objekt</th><th>Aktion</th><th>Details</th></tr></thead>
+    <tbody>
+        @foreach (var a in _rows)
+        {
+            <tr @key="a.Id">
+                <td class="nowrap">@Format.LocalTime(a.TimeUtc)</td>
+                <td>@a.Actor</td>
+                <td class="muted small">@a.Remote</td>
+                <td>@a.Area</td>
+                <td>@if (a.SiteId is { } id) { <a href="/sites/@id">@a.SiteName</a> } else { @a.SiteName }</td>
+                <td>@a.Action</td>
+                <td class="details">@a.Details</td>
+            </tr>
+        }
+        @if (_rows.Count == 0)
+        {
+            <tr><td colspan="7" class="muted">Keine Einträge für diesen Filter.</td></tr>
+        }
+    </tbody>
+</table>
+
+<div class="pager">
+    <button class="btn" disabled="@(_page == 0)" @onclick="() => SearchAsync(_page - 1)">« Neuer</button>
+    <span>Seite @(_page + 1) – @_total Einträge</span>
+    <button class="btn" disabled="@((_page + 1) * PageSize >= _total)" @onclick="() => SearchAsync(_page + 1)">Älter »</button>
+</div>
+
+@code {
+    private const int PageSize = 100;
+    private DateOnly? _from, _to;
+    private string? _actor, _area, _text, _siteId;
+    private List<string> _actors = [], _areas = [];
+    private List<(int Id, string Name)> _sites = [];
+    private List<AuditEntry> _rows = [];
+    private int _page, _total;
+
+    [SupplyParameterFromQuery(Name = "site")] public int? SiteParam { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (SiteParam is { } s) _siteId = s.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        await using var db = await DbFactory.CreateDbContextAsync();
+        _actors = await db.Audit.Select(a => a.Actor).Distinct().OrderBy(a => a).ToListAsync();
+        _areas = await db.Audit.Select(a => a.Area).Distinct().OrderBy(a => a).ToListAsync();
+        // auch gelöschte Objekte: Namen aus dem Protokoll, jeweils der zuletzt verwendete
+        var named = await db.Audit.Where(a => a.SiteId != null && a.SiteName != null)
+            .GroupBy(a => a.SiteId!.Value).Select(g => new { Id = g.Key, Last = g.Max(a => a.Id) }).ToListAsync();
+        var lastIds = named.Select(n => n.Last).ToList();
+        _sites = (await db.Audit.Where(a => lastIds.Contains(a.Id)).Select(a => new { a.SiteId, a.SiteName }).ToListAsync())
+            .Select(a => (a.SiteId!.Value, a.SiteName!)).OrderBy(s => s.Item2, StringComparer.CurrentCulture).ToList();
+        await SearchAsync(0);
+    }
+
+    private AuditQuery Query() =>
+        new(_from, _to, _actor, int.TryParse(_siteId, out var id) ? id : null, _area, _text);
+
+    private async Task SearchAsync(int page)
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var q = Log.Filter(db, Query());
+        _total = await q.CountAsync();
+        _page = Math.Max(0, Math.Min(page, (_total - 1) / PageSize));
+        _rows = await q.Skip(_page * PageSize).Take(PageSize).ToListAsync();
+    }
+
+    private string ExportUrl(string format)
+    {
+        var q = Query();
+        var p = new List<string>();
+        if (q.From is { } f) p.Add($"from={f:yyyy-MM-dd}");
+        if (q.To is { } t) p.Add($"to={t:yyyy-MM-dd}");
+        if (!string.IsNullOrWhiteSpace(q.Actor)) p.Add($"actor={Uri.EscapeDataString(q.Actor)}");
+        if (q.SiteId is { } s) p.Add($"site={s}");
+        if (!string.IsNullOrWhiteSpace(q.Area)) p.Add($"area={Uri.EscapeDataString(q.Area)}");
+        if (!string.IsNullOrWhiteSpace(q.Text)) p.Add($"text={Uri.EscapeDataString(q.Text)}");
+        return $"/api/audit.{format}" + (p.Count > 0 ? "?" + string.Join('&', p) : "");
+    }
+}

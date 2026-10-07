@@ -71,6 +71,14 @@ builder.Services.AddHostedService(sp => sp.GetRequiredService<DatabaseBackupServ
 builder.Services.AddVds2465Module(builder.Configuration);
 builder.Services.AddAlarmReceiverHealth();
 
+// Protokoll (Audit-Log): Handelnder je Blazor-Verbindung, Aufbewahrung, tägliche Bereinigung
+builder.Services.AddScoped<CurrentActor>();
+builder.Services.AddScoped<Microsoft.AspNetCore.Components.Server.Circuits.CircuitHandler, CurrentActorCircuitHandler>();
+builder.Services.AddSingleton(builder.Configuration.GetSection("AlarmReceiver:Audit").Get<AuditOptions>() ?? new AuditOptions());
+builder.Services.AddSingleton<AuditLog>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<AuditLog>());
+Audit.FormatValue = CurrentActor.FormatValue;
+
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
     .AddCookie(o =>
     {
@@ -114,9 +122,10 @@ app.UseAuthentication();
 app.UseAuthorization();
 app.UseAntiforgery();
 
-app.MapPost("/account/logout", async (HttpContext ctx, IAntiforgery antiforgery) =>
+app.MapPost("/account/logout", async (HttpContext ctx, IAntiforgery antiforgery, AuditLog audit) =>
 {
     await antiforgery.ValidateRequestAsync(ctx);
+    await audit.WriteAsync(CurrentActor.From(ctx), "Anmeldung", "Abgemeldet");
     await ctx.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
     return Results.Redirect("/login");
 });
@@ -134,15 +143,19 @@ app.MapGet("/branding/logo", async (BrandingService branding, HttpContext ctx) =
 app.MapGet("/api/events.csv", EventExport.ExportCsvAsync).RequireAuthorization();
 app.MapGet("/api/events.xlsx", EventExport.ExportXlsxAsync).RequireAuthorization();
 app.MapGet("/api/events.pdf", EventExport.ExportPdfAsync).RequireAuthorization();
+app.MapGet("/api/audit.csv", AuditExport.ExportCsvAsync).RequireAuthorization(p => p.RequireRole(Roles.Administrator));
+app.MapGet("/api/audit.xlsx", AuditExport.ExportXlsxAsync).RequireAuthorization(p => p.RequireRole(Roles.Administrator));
+app.MapGet("/api/audit.pdf", AuditExport.ExportPdfAsync).RequireAuthorization(p => p.RequireRole(Roles.Administrator));
 // Sofort-Sicherung erstellen und herunterladen (Administration → Zustand): vollständiger Datenexport inkl. Schlüsselring,
 // daher nur Administratoren, nur per HTTPS, mit Antiforgery-Prüfung und protokolliert.
-app.MapPost("/admin/backup/download", async (HttpContext ctx, IAntiforgery antiforgery, DatabaseBackupService backup, ILogger<DatabaseBackupService> logger) =>
+app.MapPost("/admin/backup/download", async (HttpContext ctx, IAntiforgery antiforgery, DatabaseBackupService backup, AuditLog audit, ILogger<DatabaseBackupService> logger) =>
 {
     if (!await antiforgery.IsRequestValidAsync(ctx)) return Results.BadRequest("Ungültige Anfrage, bitte die Seite neu laden.");
     if (!ctx.Request.IsHttps) return Results.BadRequest("Die Sicherung kann nur über HTTPS heruntergeladen werden.");
     var file = await backup.CreateAsync(ctx.RequestAborted);
     logger.LogWarning("Sicherung {File} von {User} ({Remote}) heruntergeladen",
         Path.GetFileName(file), ctx.User.Identity?.Name, ctx.Connection.RemoteIpAddress);
+    await audit.WriteAsync(CurrentActor.From(ctx), "Sicherung", $"Sicherung {Path.GetFileName(file)} erstellt und heruntergeladen");
     return Results.File(file, "application/zip", Path.GetFileName(file));
 }).RequireAuthorization(p => p.RequireRole(Roles.Administrator));
 app.MapGet("/api/traces/{name}", (string name, TelegramTrace trace) =>

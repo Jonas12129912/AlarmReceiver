@@ -39,21 +39,21 @@ public sealed class BrandingServiceTests : IAsyncLifetime
         Assert.Equal("#164194", initial.Accent);
 
         // eigenes Logo: hier das Platzhalter-PNG als Beispiel
-        Assert.Null(await _branding.SetLogoAsync(BrandingService.PlaceholderLogo));
+        Assert.Null(await _branding.SetLogoAsync(BrandingService.PlaceholderLogo, AuditActor.System));
         var custom = await _branding.GetAsync();
         Assert.True(custom.CustomLogo);
         Assert.NotEqual(initial.Version, custom.Version);
 
-        Assert.Contains("PNG, JPEG oder GIF", await _branding.SetLogoAsync("<svg onload=alert(1)/>"u8.ToArray()));
-        Assert.Contains("1 MB", await _branding.SetLogoAsync(new byte[BrandingService.MaxLogoBytes + 1]));
+        Assert.Contains("PNG, JPEG oder GIF", await _branding.SetLogoAsync("<svg onload=alert(1)/>"u8.ToArray(), AuditActor.System));
+        Assert.Contains("1 MB", await _branding.SetLogoAsync(new byte[BrandingService.MaxLogoBytes + 1], AuditActor.System));
 
-        Assert.Null(await _branding.SaveColorsAsync("#AA0000", "222222", "#ffffff"));
+        Assert.Null(await _branding.SaveColorsAsync("#AA0000", "222222", "#ffffff", AuditActor.System));
         var colored = await _branding.GetAsync();
         Assert.Equal(("#aa0000", "#222222"), (colored.Accent, colored.Header));
         Assert.True(colored.CustomLogo); // Farben ändern das Logo nicht
-        Assert.NotNull(await _branding.SaveColorsAsync("rot", "#222222", "#ffffff"));
+        Assert.NotNull(await _branding.SaveColorsAsync("rot", "#222222", "#ffffff", AuditActor.System));
 
-        await _branding.RemoveLogoAsync();
+        await _branding.RemoveLogoAsync(AuditActor.System);
         Assert.False((await _branding.GetAsync()).CustomLogo);
         Assert.Equal(3, changes);
     }

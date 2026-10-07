@@ -4,6 +4,7 @@
 @using Microsoft.AspNetCore.Authentication
 @using Microsoft.AspNetCore.Authentication.Cookies
 @inject UserService Users
+@inject AuditLog AuditLog
 @inject NavigationManager Navigation
 @inject ILogger<Login> Logger
 @inject BrandingService Branding
@@ -61,6 +62,7 @@
         if (user is null)
         {
             Logger.LogWarning("Fehlgeschlagene Anmeldung für {User} von {Ip}", Input.UserName, HttpContext.Connection.RemoteIpAddress);
+            await AuditLog.WriteAsync(CurrentActor.From(HttpContext, Input.UserName), "Anmeldung", "Anmeldung fehlgeschlagen");
             await Task.Delay(1000);
             _error = "Benutzername oder Passwort ist falsch.";
             return;
@@ -68,6 +70,7 @@
 
         await HttpContext.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, UserPrincipal.Create(user));
         Logger.LogInformation("Benutzer {User} angemeldet", user.UserName);
+        await AuditLog.WriteAsync(CurrentActor.From(HttpContext, user.UserName), "Anmeldung", "Angemeldet");
         var target = !string.IsNullOrEmpty(ReturnUrl) && ReturnUrl.StartsWith('/') && !ReturnUrl.StartsWith("//") ? ReturnUrl : "/";
         Navigation.NavigateTo(target, forceLoad: true);
     }

@@ -3,6 +3,8 @@
 @using AlarmReceiver.Core.EventCodes
 @inject EventCodeCatalog Catalog
 @inject TimeProvider Time
+@inject AuditLog AuditLog
+@inject CurrentActor Actor
 
 <PageTitle>Eventcodes – AlarmReceiver</PageTitle>
 <AdminNav />
@@ -129,6 +131,7 @@
             await using var stream = args.File.OpenReadStream(MaxFileSize);
             _table = await Catalog.ImportCsvAsync(stream, args.File.Name, Time.GetUtcNow().UtcDateTime);
             _message = $"{_table.Entries.Count} Einträge eingelesen, davon {_table.Vds2465Count} Meldungsarten VdS 2465.";
+            await AuditLog.WriteAsync(await Actor.GetAsync(), "Eventcodes", $"Eventcodetabelle „{args.File.Name}“ eingelesen ({_table.Entries.Count} Einträge)");
         }
         catch (FormatException ex)
         {
@@ -147,6 +150,7 @@
     private async Task RemoveAsync()
     {
         await Catalog.RemoveAsync();
+        await AuditLog.WriteAsync(await Actor.GetAsync(), "Eventcodes", "Eventcodetabelle entfernt");
         _table = Catalog.Current;
         _confirmRemove = false;
         _message = "Tabelle entfernt.";

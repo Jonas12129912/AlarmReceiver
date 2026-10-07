@@ -144,6 +144,25 @@ VdS-SecurIP (VdS 2465 Teile 2–5) vorgeschrieben.
 
 Erstanmeldung: `admin` / Passwort aus `AlarmReceiver:InitialAdminPassword` (Standard `admin`) – sofort unter „Mein Konto“ ändern.
 
+## Protokoll (Audit-Log)
+
+Administration → Protokoll zeigt, wer wann was geändert hat – mit Filter nach Zeitraum, Benutzer, Objekt, Bereich und
+Text sowie Export als CSV, XLSX und PDF. Protokolliert werden:
+
+- alle Konfigurationsänderungen an Objekten (Stammdaten, Übertragungswege, Linien, Sicherungsbereiche, Ansprechpartner,
+  Benachrichtigung, Zeitpläne, Kalender), an Benutzern, API-Zugängen, E-Mail-Versand, Vorlagen, Darstellung,
+  Empfangsports, Feiertagen, Ansichten und Eventcodes,
+- Schlüssel: SecurIP-Identifikator, INIT_KEY, abgeschlossene Erstinbetriebnahme durch die ÜE (System), AES-Schlüssel,
+- Änderungen über die Kundenportal-API (Handelnder „API: &lt;Zugang&gt;“),
+- Anmeldung (auch fehlgeschlagene), Abmeldung, Passwortänderung, Test-E-Mail, Diagnose-Mitschnitt, Sicherungen.
+
+Jeder Eintrag enthält Zeitpunkt, Handelnden, IP-Adresse, Bereich, Objekt und die geänderten Werte (alt → neu).
+Schlüssel, Passwörter und API-Schlüssel erscheinen nur als „gesetzt“/„geändert“. Der Eintrag wird in derselben
+Transaktion wie die Änderung gespeichert; Speichern ohne Änderung erzeugt keinen Eintrag. Einträge lassen sich nicht
+ändern (Datenbank-Trigger) und werden nach `AlarmReceiver:Audit:RetentionDays` Tagen (Standard 730, 0 = unbegrenzt)
+entfernt; die Bereinigung wird selbst protokolliert. Das Protokoll liegt in der Datenbank und damit in jeder
+Sicherung.
+
 ## Kundenportal-API
 
 REST-API unter `/api/v1` für ein externes Kundenportal. Freigegeben sind nur folgende Daten der freigegebenen Objekte:

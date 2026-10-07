@@ -1,6 +1,7 @@
 @page "/admin/templates"
 @attribute [Authorize(Roles = Roles.Administrator)]
 @inject IDbContextFactory<AlarmDbContext> DbFactory
+@inject CurrentActor Actor
 @inject AuthenticationStateProvider Auth
 @inject BrandingService Branding
 
@@ -181,6 +182,7 @@
             row.UpdatedUtc = DateTime.UtcNow;
             row.UpdatedBy = user;
         }
+        Audit.Add(db, await Actor.GetAsync(), "Vorlagen", $"Vorlage „{NotificationTemplates.KindName(_kind)}“ ({NotificationTemplates.ChannelName(_channel)}) gespeichert", DateTime.UtcNow);
         await db.SaveChangesAsync();
         await LoadAsync();
         Select(_channel, _kind);
@@ -190,7 +192,12 @@
     private async Task ResetAsync()
     {
         await using var db = await DbFactory.CreateDbContextAsync();
-        await db.NotificationTemplates.Where(t => t.Channel == _channel && t.Kind == _kind).ExecuteDeleteAsync();
+        if (await db.NotificationTemplates.FirstOrDefaultAsync(t => t.Channel == _channel && t.Kind == _kind) is { } row)
+        {
+            db.NotificationTemplates.Remove(row);
+            Audit.Add(db, await Actor.GetAsync(), "Vorlagen", $"Vorlage „{NotificationTemplates.KindName(_kind)}“ ({NotificationTemplates.ChannelName(_channel)}) auf Standard zurückgesetzt", DateTime.UtcNow);
+            await db.SaveChangesAsync();
+        }
         await LoadAsync();
         Select(_channel, _kind);
         _saved = "Auf die Standardvorlage zurückgesetzt.";

@@ -1,6 +1,7 @@
 @page "/admin/appearance"
 @attribute [Authorize(Roles = Roles.Administrator)]
 @inject BrandingService Branding
+@inject CurrentActor Actor
 @inject NavigationManager Navigation
 
 <PageTitle>Darstellung – AlarmReceiver</PageTitle>
@@ -99,7 +100,7 @@
 
     private async Task SaveColorsAsync()
     {
-        var error = await Branding.SaveColorsAsync(_accent, _header, _headerText);
+        var error = await Branding.SaveColorsAsync(_accent, _header, _headerText, await Actor.GetAsync());
         _colorOk = error is null;
         _colorMessage = error ?? "Gespeichert.";
         if (error is null) Navigation.Refresh(forceReload: true);
@@ -111,7 +112,7 @@
         if (e.File.Size > BrandingService.MaxLogoBytes) { _logoOk = false; _logoMessage = "Das Logo darf höchstens 1 MB groß sein."; return; }
         using var ms = new MemoryStream();
         await e.File.OpenReadStream(BrandingService.MaxLogoBytes).CopyToAsync(ms);
-        var error = await Branding.SetLogoAsync(ms.ToArray());
+        var error = await Branding.SetLogoAsync(ms.ToArray(), await Actor.GetAsync());
         _logoOk = error is null;
         _logoMessage = error ?? "Logo gespeichert.";
         _info = await Branding.GetAsync();
@@ -119,7 +120,7 @@
 
     private async Task RemoveLogoAsync()
     {
-        await Branding.RemoveLogoAsync();
+        await Branding.RemoveLogoAsync(await Actor.GetAsync());
         _info = await Branding.GetAsync();
         _logoOk = true;
         _logoMessage = "Logo entfernt; es gilt wieder das Platzhalterlogo.";

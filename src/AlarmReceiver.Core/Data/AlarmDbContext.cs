@@ -40,6 +40,7 @@ public class AlarmDbContext(DbContextOptions<AlarmDbContext> options) : DbContex
     public DbSet<ApiClient> ApiClients => Set<ApiClient>();
     public DbSet<NotificationTemplate> NotificationTemplates => Set<NotificationTemplate>();
     public DbSet<BrandingSettings> Branding => Set<BrandingSettings>();
+    public DbSet<AuditEntry> Audit => Set<AuditEntry>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -114,6 +115,12 @@ public class AlarmDbContext(DbContextOptions<AlarmDbContext> options) : DbContex
         b.Entity<DashboardSite>().HasOne(x => x.Site).WithMany().HasForeignKey(x => x.SiteId).OnDelete(DeleteBehavior.Cascade);
 
         b.Entity<ReceiverEndpoint>().HasIndex(x => new { x.BindAddress, x.Port }).IsUnique();
+
+        b.Entity<AuditEntry>(e =>
+        {
+            e.HasIndex(x => x.TimeUtc);
+            e.HasIndex(x => x.SiteId);
+        });
 
         b.Entity<NotificationOutbox>(e =>
         {

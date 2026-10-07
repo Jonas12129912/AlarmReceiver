@@ -1,5 +1,6 @@
 @using AlarmReceiver.Core.Scheduling
 @inject SiteAdminService Admin
+@inject CurrentActor Actor
 
 <div class="card">
     <fieldset disabled="@(!CanEdit)">
@@ -84,7 +85,7 @@
     private async Task SaveAsync()
     {
         _saved = false;
-        var (id, error) = await Admin.SaveMasterDataAsync(_m);
+        var (id, error) = await Admin.SaveMasterDataAsync(_m, await Actor.GetAsync());
         _error = error;
         if (error is null)
         {
@@ -95,7 +96,7 @@
 
     private async Task DeleteAsync()
     {
-        await Admin.DeleteAsync(_m.Id);
+        await Admin.DeleteAsync(_m.Id, await Actor.GetAsync());
         await OnDeleted.InvokeAsync();
     }
 }

@@ -151,6 +151,7 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
                 Kind = EventKind.System, SiteId = site.Id, SiteName = site.Name,
                 Details = "VdS-SecurIP: Erstinbetriebnahme abgeschlossen, MASTER_KEY gespeichert, INIT_KEY gelöscht.",
             });
+            Audit.Add(ctx.Db, AuditActor.System, "Schlüssel", "SecurIP-Erstinbetriebnahme durch die ÜE: MASTER_KEY vergeben, INIT_KEY gelöscht", ctx.NowUtc, site);
         }, ct);
         await _directory.ReloadAsync(ct);
     }

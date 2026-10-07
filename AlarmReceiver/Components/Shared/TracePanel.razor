@@ -1,4 +1,6 @@
 @inject TelegramTrace Trace
+@inject AuditLog AuditLog
+@inject CurrentActor Actor
 
 <div class="card">
     <div class="headline"><h3>Diagnose-Mitschnitt</h3></div>
@@ -12,14 +14,14 @@
         @if (Trace.IsEnabled)
         {
             <span class="badge">aktiv bis @Format.LocalTime(Trace.EnabledUntilUtc)</span>
-            <button class="btn" @onclick="() => { Trace.Disable(); }">Ausschalten</button>
+            <button class="btn" @onclick="DisableAsync">Ausschalten</button>
         }
         else
         {
             <span>Einschalten für</span>
-            <button class="btn" @onclick="() => Trace.Enable(TimeSpan.FromHours(1))">1 h</button>
-            <button class="btn" @onclick="() => Trace.Enable(TimeSpan.FromHours(8))">8 h</button>
-            <button class="btn" @onclick="() => Trace.Enable(TimeSpan.FromHours(24))">24 h</button>
+            <button class="btn" @onclick="() => EnableAsync(1)">1 h</button>
+            <button class="btn" @onclick="() => EnableAsync(8)">8 h</button>
+            <button class="btn" @onclick="() => EnableAsync(24)">24 h</button>
         }
         <button class="btn" @onclick="Refresh">Aktualisieren</button>
     </div>
@@ -60,9 +62,22 @@
         _tail = Trace.Tail(200);
     }
 
-    private void Delete()
+    private async Task EnableAsync(int hours)
+    {
+        Trace.Enable(TimeSpan.FromHours(hours));
+        await AuditLog.WriteAsync(await Actor.GetAsync(), "Empfang", $"Diagnose-Mitschnitt für {hours} h eingeschaltet");
+    }
+
+    private async Task DisableAsync()
+    {
+        Trace.Disable();
+        await AuditLog.WriteAsync(await Actor.GetAsync(), "Empfang", "Diagnose-Mitschnitt ausgeschaltet");
+    }
+
+    private async Task Delete()
     {
         Trace.DeleteFiles();
+        await AuditLog.WriteAsync(await Actor.GetAsync(), "Empfang", "Dateien des Diagnose-Mitschnitts gelöscht");
         _confirmDelete = false;
         Refresh();
     }

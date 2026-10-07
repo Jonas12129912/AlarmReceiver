@@ -1,6 +1,7 @@
 @page "/account"
 @attribute [Authorize]
 @inject UserService Users
+@inject CurrentActor Actor
 @inject AuthenticationStateProvider Auth
 
 <PageTitle>Konto – AlarmReceiver</PageTitle>
@@ -37,7 +38,7 @@
     {
         _ok = false;
         if (_new != _repeat) { _message = "Die neuen Passwörter stimmen nicht überein."; return; }
-        _message = await Users.ChangePasswordAsync(_userId!.Value, _current ?? "", _new ?? "");
+        _message = await Users.ChangePasswordAsync(_userId!.Value, _current ?? "", _new ?? "", await Actor.GetAsync());
         if (_message is null)
         {
             _ok = true;

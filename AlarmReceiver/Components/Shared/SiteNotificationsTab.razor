@@ -1,4 +1,5 @@
 @inject SiteAdminService Admin
+@inject CurrentActor Actor
 
 <div class="card">
     @if (Site.Contacts.Count == 0)
@@ -189,7 +190,7 @@
         _saved = false;
         foreach (var ((key, _, _), r) in _rules)
             r.DelayMinutes = _delays.GetValueOrDefault(key);
-        _error = await Admin.SaveNotificationRulesAsync(Site.Id, _rules.Values.ToList(), _collect);
+        _error = await Admin.SaveNotificationRulesAsync(Site.Id, _rules.Values.ToList(), _collect, await Actor.GetAsync());
         if (_error is null)
         {
             _saved = true;

@@ -586,3 +586,30 @@ public class AppSetting
     [MaxLength(2000)]
     public string? Value { get; set; }
 }
+
+/// <summary>
+/// Protokolleintrag einer Benutzer-, API- oder Systemaktion (Audit-Log). Wird nur angefügt; ein Datenbank-Trigger
+/// verhindert nachträgliche Änderungen, gelöscht wird nur nach Ablauf der Aufbewahrungsfrist.
+/// </summary>
+public class AuditEntry
+{
+    public long Id { get; set; }
+    public DateTime TimeUtc { get; set; }
+
+    /// <summary>Benutzername, „API: &lt;Zugang&gt;“ oder „System“.</summary>
+    [MaxLength(120)] public string Actor { get; set; } = "";
+    [MaxLength(64)] public string? Remote { get; set; }
+
+    /// <summary>Bereich, z. B. „Objekt“, „Benutzer“, „Anmeldung“.</summary>
+    [MaxLength(60)] public string Area { get; set; } = "";
+
+    /// <summary>Kurzbeschreibung der Aktion.</summary>
+    [MaxLength(300)] public string Action { get; set; } = "";
+
+    /// <summary>Betroffenes Objekt; Name zusätzlich gespeichert, da das Objekt später gelöscht sein kann.</summary>
+    public int? SiteId { get; set; }
+    [MaxLength(200)] public string? SiteName { get; set; }
+
+    /// <summary>Geänderte Werte (alt → neu), Geheimnisse nur als „geändert“.</summary>
+    public string? Details { get; set; }
+}

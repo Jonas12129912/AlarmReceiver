@@ -1,6 +1,7 @@
 @page "/dashboards"
 @attribute [Authorize(Roles = Roles.Operator)]
 @inject IDbContextFactory<AlarmDbContext> DbFactory
+@inject CurrentActor Actor
 
 <PageTitle>Ansichten – AlarmReceiver</PageTitle>
 <div class="pagehead">
@@ -122,6 +123,7 @@
         await using var db = await DbFactory.CreateDbContextAsync();
         var d = new Dashboard { Name = _newName.Trim(), SortOrder = _dashboards.Count, ShowEventLog = true };
         db.Dashboards.Add(d);
+        Audit.Add(db, await Actor.GetAsync(), "Ansichten", $"Ansicht „{d.Name}“ angelegt", DateTime.UtcNow);
         await db.SaveChangesAsync();
         _newName = null;
         await LoadListAsync();
@@ -143,6 +145,7 @@
         if (_current is null) return;
         await using var db = await DbFactory.CreateDbContextAsync();
         var d = await db.Dashboards.Include(x => x.Sites).FirstAsync(x => x.Id == _current.Id);
+        await db.Sites.LoadAsync(); // Objektnamen für das Protokoll
         d.Name = string.IsNullOrWhiteSpace(_current.Name) ? d.Name : _current.Name.Trim();
         d.SortOrder = _current.SortOrder;
         d.ShowEventLog = _current.ShowEventLog;
@@ -150,6 +153,7 @@
         d.Sites.Clear();
         for (int i = 0; i < _members.Count; i++)
             d.Sites.Add(new DashboardSite { SiteId = _members[i], SortOrder = i });
+        Audit.Add(db, await Actor.GetAsync(), "Ansichten", $"Ansicht „{d.Name}“ gespeichert", DateTime.UtcNow);
         await db.SaveChangesAsync();
         _saved = true;
         await LoadListAsync();
@@ -159,7 +163,12 @@
     {
         if (_current is null) return;
         await using var db = await DbFactory.CreateDbContextAsync();
-        await db.Dashboards.Where(d => d.Id == _current.Id).ExecuteDeleteAsync();
+        if (await db.Dashboards.FirstOrDefaultAsync(d => d.Id == _current.Id) is { } dashboard)
+        {
+            db.Dashboards.Remove(dashboard);
+            Audit.Add(db, await Actor.GetAsync(), "Ansichten", $"Ansicht „{dashboard.Name}“ gelöscht", DateTime.UtcNow);
+            await db.SaveChangesAsync();
+        }
         _current = null;
         await LoadListAsync();
         if (_dashboards.Count > 0) await SelectAsync(_dashboards[0].Id);

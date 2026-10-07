@@ -1,4 +1,5 @@
 @inject SiteAdminService Admin
+@inject CurrentActor Actor
 
 @if (CanEdit)
 {
@@ -228,7 +229,7 @@
         }).ToList();
         var keys = _paths.ToDictionary(p => p.Role, p => p.NewKey);
 
-        _error = await Admin.SavePathsAsync(Site.Id, input, keys);
+        _error = await Admin.SavePathsAsync(Site.Id, input, keys, await Actor.GetAsync());
         if (_error is null)
         {
             _saved = true;

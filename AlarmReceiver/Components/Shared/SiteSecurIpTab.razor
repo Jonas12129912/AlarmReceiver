@@ -1,4 +1,5 @@
 @inject SiteAdminService Admin
+@inject CurrentActor Actor
 
 <div class="card">
     <h3>VdS-SecurIP</h3>
@@ -98,7 +99,7 @@
     private async Task SaveIdentifierAsync()
     {
         _saved = false;
-        _error = await Admin.SetSecurIpIdentifierAsync(Site.Id, _identifier ?? "");
+        _error = await Admin.SetSecurIpIdentifierAsync(Site.Id, _identifier ?? "", await Actor.GetAsync());
         if (_error is null)
         {
             _saved = true;
@@ -109,7 +110,7 @@
     private async Task SetInitKeyAsync()
     {
         _saved = false;
-        var (key, error) = await Admin.SetSecurIpInitKeyAsync(Site.Id, _initKeyInput);
+        var (key, error) = await Admin.SetSecurIpInitKeyAsync(Site.Id, _initKeyInput, await Actor.GetAsync());
         _error = error;
         if (error is null)
         {

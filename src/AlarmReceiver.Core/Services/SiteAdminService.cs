@@ -35,7 +35,7 @@ public sealed class SiteAdminService(
             .FirstOrDefaultAsync(s => s.Id == id, ct);
     }
 
-    public async Task<(int Id, string? Error)> SaveMasterDataAsync(Site input, CancellationToken ct = default)
+    public async Task<(int Id, string? Error)> SaveMasterDataAsync(Site input, AuditActor actor, CancellationToken ct = default)
     {
         input.IdentNumber = string.IsNullOrWhiteSpace(input.IdentNumber) ? null : input.IdentNumber.Trim();
         if (string.IsNullOrWhiteSpace(input.Name)) return (0, "Bitte einen Namen angeben.");
@@ -76,7 +76,13 @@ public sealed class SiteAdminService(
         site.Enabled = input.Enabled;
         site.HolidayRegion = string.IsNullOrWhiteSpace(input.HolidayRegion) ? null : input.HolidayRegion;
         site.StatusSyncEnabled = input.StatusSyncEnabled;
-        await db.SaveChangesAsync(ct);
+        var now = time.GetUtcNow().UtcDateTime;
+        if (input.Id == 0) await Audit.SaveNewSiteAsync(db, actor, "Objekt", "Objekt angelegt", now, site, ct);
+        else
+        {
+            Audit.Add(db, actor, "Objekt", "Stammdaten gespeichert", now, site);
+            await db.SaveChangesAsync(ct);
+        }
         signal.NotifyTransmittersChanged();
         return (site.Id, null);
     }
@@ -95,7 +101,7 @@ public sealed class SiteAdminService(
     /// Speichert die Sicherungsbereiche. Ein entfernter Bereich nimmt Zeitplan, Kalender und Benachrichtigungen mit;
     /// seine Linien gehören danach zu allen Bereichen.
     /// </summary>
-    public async Task<string?> SaveAreasAsync(int siteId, IReadOnlyList<ArmArea> input, CancellationToken ct = default)
+    public async Task<string?> SaveAreasAsync(int siteId, IReadOnlyList<ArmArea> input, AuditActor actor, CancellationToken ct = default)
     {
         if (input.Count == 0) return "Ein Objekt benötigt mindestens einen Sicherungsbereich.";
         if (input.Any(a => a.Number is < 1 or > 99)) return "Bereichsnummern müssen zwischen 1 und 99 liegen.";
@@ -107,11 +113,15 @@ public sealed class SiteAdminService(
         var site = await db.Sites.FirstAsync(s => s.Id == siteId, ct);
         var existing = await db.Areas.Where(a => a.SiteId == siteId).ToListAsync(ct);
         var removed = existing.Where(e => input.All(i => i.Id != e.Id)).Select(e => e.Id).ToList();
+        // zwei Speichervorgänge (Nummern freigeben, dann neu vergeben) in einer Transaktion, ein Protokolleintrag
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        string? removedText = null;
         if (removed.Count > 0)
         {
             await db.Lines.Where(l => l.SiteId == siteId && l.ArmViolationAreaId != null && removed.Contains(l.ArmViolationAreaId.Value))
                 .ExecuteUpdateAsync(s => s.SetProperty(l => l.ArmViolation, false).SetProperty(l => l.ArmViolationAreaId, (int?)null), ct);
             db.Areas.RemoveRange(existing.Where(e => removed.Contains(e.Id)));
+            removedText = Audit.Describe(db.ChangeTracker);
             await db.SaveChangesAsync(ct); // Nummern freigeben, bevor sie neu vergeben werden
         }
         foreach (var src in input)
@@ -130,7 +140,9 @@ public sealed class SiteAdminService(
                 await db.Lines.Where(l => l.ArmViolationAreaId == area.Id)
                     .ExecuteUpdateAsync(s => s.SetProperty(l => l.ArmViolation, false).SetProperty(l => l.ArmViolationAreaId, (int?)null), ct);
         }
+        Audit.Add(db, actor, "Sicherungsbereiche", "Sicherungsbereiche gespeichert", time.GetUtcNow().UtcDateTime, site, removedText);
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
         return null;
     }
 
@@ -149,7 +161,7 @@ public sealed class SiteAdminService(
     }
 
     /// <summary>Setzt den VdS-SecurIP-Identifikator (12 Hex-Zeichen). Ein neuer Identifikator erfordert die Anpassung der ÜE.</summary>
-    public async Task<string?> SetSecurIpIdentifierAsync(int siteId, string text, CancellationToken ct = default)
+    public async Task<string?> SetSecurIpIdentifierAsync(int siteId, string text, AuditActor actor, CancellationToken ct = default)
     {
         var hex = text.Trim().Replace(" ", "").Replace("-", "").Replace(":", "");
         if (hex.Length is 0 or > 12 || !hex.All(Uri.IsHexDigit))
@@ -162,6 +174,7 @@ public sealed class SiteAdminService(
             return $"Der Identifikator {id:X12} ist bereits einem anderen Objekt zugeordnet.";
         var site = await db.Sites.FirstOrDefaultAsync(s => s.Id == siteId, ct) ?? throw new InvalidOperationException("Objekt nicht gefunden.");
         site.SecurIpIdentifier = id;
+        Audit.Add(db, actor, "Schlüssel", "SecurIP-Identifikator geändert", time.GetUtcNow().UtcDateTime, site);
         await db.SaveChangesAsync(ct);
         signal.NotifyTransmittersChanged();
         return null;
@@ -173,7 +186,7 @@ public sealed class SiteAdminService(
     /// </summary>
     /// <param name="initKeyText">Vom Bediener eingegebener INIT_KEY (64 Hex-Zeichen + 4 Zeichen Prüfsumme) oder null zum Erzeugen.</param>
     /// <returns>Darstellung des INIT_KEY zur Eingabe an der ÜE (nur einmalig sichtbar) bzw. Fehlermeldung.</returns>
-    public async Task<(string? InitKey, string? Error)> SetSecurIpInitKeyAsync(int siteId, string? initKeyText, CancellationToken ct = default)
+    public async Task<(string? InitKey, string? Error)> SetSecurIpInitKeyAsync(int siteId, string? initKeyText, AuditActor actor, CancellationToken ct = default)
     {
         byte[] key;
         if (string.IsNullOrWhiteSpace(initKeyText))
@@ -199,6 +212,8 @@ public sealed class SiteAdminService(
             Kind = EventKind.System, SiteId = site.Id, SiteName = site.Name, ReceivedUtc = time.GetUtcNow().UtcDateTime,
             Details = "VdS-SecurIP: neuer INIT_KEY hinterlegt, MASTER_KEY verworfen – Erstinbetriebnahme der ÜE erforderlich.",
         });
+        Audit.Add(db, actor, "Schlüssel", string.IsNullOrWhiteSpace(initKeyText) ? "INIT_KEY erzeugt (neue Erstinbetriebnahme)" : "INIT_KEY eingegeben (neue Erstinbetriebnahme)",
+            time.GetUtcNow().UtcDateTime, site);
         await db.SaveChangesAsync(ct);
         signal.NotifyTransmittersChanged();
         return (FormatInitKey(key), null);
@@ -251,17 +266,18 @@ public sealed class SiteAdminService(
         return (ushort)~sum;
     }
 
-    public async Task DeleteAsync(int id, CancellationToken ct = default)
+    public async Task DeleteAsync(int id, AuditActor actor, CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var site = await db.Sites.FindAsync([id], ct);
         if (site is null) return;
         db.Sites.Remove(site);
+        Audit.Add(db, actor, "Objekt", "Objekt gelöscht (mit Linien, Wegen, Ansprechpartnern und Plänen)", time.GetUtcNow().UtcDateTime, site);
         await db.SaveChangesAsync(ct);
         signal.NotifyTransmittersChanged();
     }
 
-    public async Task<string?> SaveContactsAsync(int siteId, IReadOnlyList<Contact> input, CancellationToken ct = default)
+    public async Task<string?> SaveContactsAsync(int siteId, IReadOnlyList<Contact> input, AuditActor actor, CancellationToken ct = default)
     {
         if (input.Count > Site.MaxContacts) return $"Maximal {Site.MaxContacts} Ansprechpartner je Objekt.";
         if (input.Any(c => string.IsNullOrWhiteSpace(c.Name))) return "Jeder Ansprechpartner benötigt einen Namen.";
@@ -291,13 +307,14 @@ public sealed class SiteAdminService(
             c.Paused = src.Paused;
             c.PausedUntil = src.Paused ? src.PausedUntil : null;
         }
+        Audit.Add(db, actor, "Ansprechpartner", "Ansprechpartner gespeichert", time.GetUtcNow().UtcDateTime, await db.Sites.FirstAsync(s => s.Id == siteId, ct));
         await db.SaveChangesAsync(ct);
         return null;
     }
 
     /// <summary>Speichert die Übertragungswege. <paramref name="newKeys"/>: neu eingegebene AES-Schlüssel (Hex) je Rolle.</summary>
     public async Task<string?> SavePathsAsync(int siteId, IReadOnlyList<TransmissionPath> input,
-        IReadOnlyDictionary<PathRole, string?> newKeys, CancellationToken ct = default)
+        IReadOnlyDictionary<PathRole, string?> newKeys, AuditActor actor, CancellationToken ct = default)
     {
         if (input.GroupBy(p => p.Role).Any(g => g.Count() > 1)) return "Je Rolle ist nur ein Übertragungsweg möglich.";
 
@@ -363,6 +380,7 @@ public sealed class SiteAdminService(
         }
 
         db.Paths.RemoveRange(existing.Where(e => input.All(i => i.Role != e.Role)));
+        Audit.Add(db, actor, "Übertragungswege", "Übertragungswege gespeichert", time.GetUtcNow().UtcDateTime, await db.Sites.FirstAsync(s => s.Id == siteId, ct));
         await db.SaveChangesAsync(ct);
         signal.NotifyTransmittersChanged();
         return null;
@@ -396,7 +414,7 @@ public sealed class SiteAdminService(
             : null;
     }
 
-    public async Task<string?> SaveLinesAsync(int siteId, IReadOnlyList<Line> input, CancellationToken ct = default)
+    public async Task<string?> SaveLinesAsync(int siteId, IReadOnlyList<Line> input, AuditActor actor, CancellationToken ct = default)
     {
         if (input.Any(l => l.Number is < 0 or > Site.MaxLines)) return $"Liniennummern müssen zwischen 0 und {Site.MaxLines} liegen (0 = Störungen der ÜE/Zentrale).";
         var dup = input.GroupBy(l => l.Number).FirstOrDefault(g => g.Count() > 1);
@@ -434,18 +452,20 @@ public sealed class SiteAdminService(
             line.Text = src.Text?.Trim() ?? "";
             line.Enabled = src.Enabled;
         }
+        Audit.Add(db, actor, "Linien", "Meldelinien gespeichert", time.GetUtcNow().UtcDateTime, await db.Sites.FirstAsync(s => s.Id == siteId, ct));
         await db.SaveChangesAsync(ct);
         return null;
     }
 
     public async Task<string?> SaveNotificationRulesAsync(int siteId, IReadOnlyList<NotificationRule> input,
-        IReadOnlyDictionary<int, bool> collectAlarms, CancellationToken ct = default)
+        IReadOnlyDictionary<int, bool> collectAlarms, AuditActor actor, CancellationToken ct = default)
     {
         if (input.Any(r => r.DelayMinutes is < 0 or > 1440)) return "Die Verzögerung muss zwischen 0 und 1440 Minuten liegen.";
 
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var lineIds = await db.Lines.Where(l => l.SiteId == siteId).Select(l => l.Id).ToListAsync(ct);
-        var areaIds = await db.Areas.Where(a => a.SiteId == siteId).Select(a => a.Id).ToListAsync(ct);
+        // Linien und Bereiche geladen, damit das Protokoll Regeln mit Linie bzw. Bereich bezeichnen kann
+        var lineIds = (await db.Lines.Where(l => l.SiteId == siteId).ToListAsync(ct)).Select(l => l.Id).ToList();
+        var areaIds = (await db.Areas.Where(a => a.SiteId == siteId).ToListAsync(ct)).Select(a => a.Id).ToList();
         var contactIds = await db.Contacts.Where(c => c.SiteId == siteId).Select(c => c.Id).ToListAsync(ct);
 
         bool Valid(NotificationRule r) => r.Category switch
@@ -468,11 +488,12 @@ public sealed class SiteAdminService(
                 OnActivation = r.OnActivation, OnRestore = r.OnRestore, DelayMinutes = r.DelayMinutes,
             });
         }
+        Audit.Add(db, actor, "Benachrichtigung", "Benachrichtigungen gespeichert", time.GetUtcNow().UtcDateTime, await db.Sites.FirstAsync(s => s.Id == siteId, ct));
         await db.SaveChangesAsync(ct);
         return null;
     }
 
-    public async Task<string?> SaveScheduleAsync(int siteId, int areaId, IReadOnlyList<ArmScheduleEntry> input, CancellationToken ct = default)
+    public async Task<string?> SaveScheduleAsync(int siteId, int areaId, IReadOnlyList<ArmScheduleEntry> input, AuditActor actor, CancellationToken ct = default)
     {
         foreach (var e in input)
         {
@@ -481,7 +502,8 @@ public sealed class SiteAdminService(
         }
 
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        if (!await db.Areas.AnyAsync(a => a.Id == areaId && a.SiteId == siteId, ct)) return "Der Sicherungsbereich existiert nicht mehr.";
+        var area = await db.Areas.FirstOrDefaultAsync(a => a.Id == areaId && a.SiteId == siteId, ct);
+        if (area is null) return "Der Sicherungsbereich existiert nicht mehr.";
         db.ScheduleEntries.RemoveRange(db.ScheduleEntries.Where(e => e.AreaId == areaId));
         foreach (var e in input)
         {
@@ -494,37 +516,44 @@ public sealed class SiteAdminService(
                 MustDisarmFrom = window ? e.MustDisarmFrom : null, MustDisarmUntil = window ? e.MustDisarmUntil : null,
             });
         }
+        Audit.Add(db, actor, "Zeitfenster", $"Zeitplan Sicherungsbereich {area.Number} gespeichert", time.GetUtcNow().UtcDateTime, await db.Sites.FirstAsync(s => s.Id == siteId, ct));
         await db.SaveChangesAsync(ct);
         return null;
     }
 
     /// <summary>Legt eine Kalenderänderung an; die neue Id steht anschließend in <paramref name="input"/>.</summary>
-    public async Task<string?> AddOverrideAsync(int siteId, int areaId, CalendarOverride input, string? user, CancellationToken ct = default)
+    public async Task<string?> AddOverrideAsync(int siteId, int areaId, CalendarOverride input, AuditActor actor, CancellationToken ct = default)
     {
         if (input.EndDate < input.StartDate) return "Das Ende liegt vor dem Beginn.";
         if (input.EndDate.DayNumber - input.StartDate.DayNumber > 366) return "Ein Zeitraum darf höchstens ein Jahr umfassen.";
         if (ValidateWindow(input.Mode, input.DisarmFrom, input.ArmBy, input.MustDisarmFrom, input.MustDisarmUntil) is { } err) return err;
 
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        if (!await db.Areas.AnyAsync(a => a.Id == areaId && a.SiteId == siteId, ct)) return "Der Sicherungsbereich existiert nicht mehr.";
+        var area = await db.Areas.FirstOrDefaultAsync(a => a.Id == areaId && a.SiteId == siteId, ct);
+        if (area is null) return "Der Sicherungsbereich existiert nicht mehr.";
         bool window = input.Mode == ArmWindowMode.Window;
         var entity = new CalendarOverride
         {
             SiteId = siteId, AreaId = areaId, StartDate = input.StartDate, EndDate = input.EndDate, Mode = input.Mode,
             DisarmFrom = window ? input.DisarmFrom : null, ArmBy = window ? input.ArmBy : null,
             MustDisarmFrom = window ? input.MustDisarmFrom : null, MustDisarmUntil = window ? input.MustDisarmUntil : null,
-            Comment = input.Comment?.Trim(), CreatedBy = user, CreatedUtc = time.GetUtcNow().UtcDateTime,
+            Comment = input.Comment?.Trim(), CreatedBy = actor.Name, CreatedUtc = time.GetUtcNow().UtcDateTime,
         };
         db.CalendarOverrides.Add(entity);
+        Audit.Add(db, actor, "Kalender", $"Kalenderausnahme Sicherungsbereich {area.Number} angelegt", time.GetUtcNow().UtcDateTime, await db.Sites.FirstAsync(s => s.Id == siteId, ct));
         await db.SaveChangesAsync(ct);
         input.Id = entity.Id;
         return null;
     }
 
-    public async Task DeleteOverrideAsync(int siteId, int overrideId, CancellationToken ct = default)
+    public async Task DeleteOverrideAsync(int siteId, int overrideId, AuditActor actor, CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        await db.CalendarOverrides.Where(o => o.Id == overrideId && o.SiteId == siteId).ExecuteDeleteAsync(ct);
+        var entity = await db.CalendarOverrides.Include(o => o.Area).FirstOrDefaultAsync(o => o.Id == overrideId && o.SiteId == siteId, ct);
+        if (entity is null) return;
+        db.CalendarOverrides.Remove(entity);
+        Audit.Add(db, actor, "Kalender", $"Kalenderausnahme Sicherungsbereich {entity.Area?.Number} gelöscht", time.GetUtcNow().UtcDateTime, await db.Sites.FirstAsync(s => s.Id == siteId, ct));
+        await db.SaveChangesAsync(ct);
     }
 
     /// <summary>

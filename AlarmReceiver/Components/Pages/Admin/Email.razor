@@ -1,8 +1,10 @@
 @page "/admin/email"
 @attribute [Authorize(Roles = Roles.Administrator)]
 @inject IDbContextFactory<AlarmDbContext> DbFactory
+@inject CurrentActor Actor
 @inject ISecretProtector Protector
 @inject EmailSender Sender
+@inject AuditLog AuditLog
 @inject BrandingService Branding
 
 <PageTitle>E-Mail – AlarmReceiver</PageTitle>
@@ -124,6 +126,7 @@
         if (row is null) db.SmtpSettings.Add(row = new SmtpSettings());
         eff.Id = row.Id;
         db.Entry(row).CurrentValues.SetValues(eff);
+        Audit.Add(db, await Actor.GetAsync(), "E-Mail-Versand", "SMTP-Einstellungen gespeichert", DateTime.UtcNow);
         await db.SaveChangesAsync();
         _s = eff;
         _s.Id = row.Id;
@@ -143,11 +146,13 @@
             await Sender.SendTestAsync(Effective(), _testRecipient.Trim(), CancellationToken.None);
             _ok = true;
             _message = $"Test-E-Mail an {_testRecipient} versendet.";
+            await AuditLog.WriteAsync(await Actor.GetAsync(), "E-Mail-Versand", $"Test-E-Mail an {_testRecipient.Trim()} versendet");
         }
         catch (Exception ex)
         {
             _ok = false;
             _message = "Fehler: " + ex.Message;
+            await AuditLog.WriteAsync(await Actor.GetAsync(), "E-Mail-Versand", $"Test-E-Mail an {_testRecipient.Trim()} fehlgeschlagen", details: ex.Message);
         }
         finally
         {

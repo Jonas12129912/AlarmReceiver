@@ -7,9 +7,12 @@ using Microsoft.EntityFrameworkCore;
 namespace AlarmReceiver.Core.Services;
 
 /// <summary>Zugang eines authentifizierten API-Clients: welche Objekte er bearbeiten darf.</summary>
-public sealed record ApiAccess(int ClientId, string Name, bool AllSites, IReadOnlySet<int> SiteIds)
+public sealed record ApiAccess(int ClientId, string Name, bool AllSites, IReadOnlySet<int> SiteIds, string? Remote = null)
 {
     public bool CanAccess(int siteId) => AllSites || SiteIds.Contains(siteId);
+
+    /// <summary>Handelnder für das Protokoll: „API: &lt;Zugang&gt;“ mit IP-Adresse.</summary>
+    public AuditActor Actor => AuditActor.Api(Name, Remote);
 }
 
 /// <summary>
@@ -44,11 +47,11 @@ public sealed class ApiClientService(IDbContextFactory<AlarmDbContext> dbFactory
             client.LastUsedFrom = remote is { Length: > 100 } ? remote[..100] : remote;
             await db.SaveChangesAsync(ct);
         }
-        return new ApiAccess(client.Id, client.Name, client.AllSites, client.Sites.Select(s => s.Id).ToHashSet());
+        return new ApiAccess(client.Id, client.Name, client.AllSites, client.Sites.Select(s => s.Id).ToHashSet(), remote);
     }
 
     /// <summary>Legt einen Zugang an bzw. ändert ihn; bei neuem Zugang wird der Schlüssel zurückgegeben (nur dieses eine Mal).</summary>
-    public async Task<(int Id, string? Token, string? Error)> SaveAsync(ApiClient input, IReadOnlyCollection<int> siteIds, CancellationToken ct = default)
+    public async Task<(int Id, string? Token, string? Error)> SaveAsync(ApiClient input, IReadOnlyCollection<int> siteIds, AuditActor actor, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(input.Name)) return (0, null, "Bitte einen Namen angeben.");
         if (!input.AllSites && siteIds.Count == 0) return (0, null, "Bitte mindestens ein Objekt freigeben oder „alle Objekte“ wählen.");
@@ -71,31 +74,42 @@ public sealed class ApiClientService(IDbContextFactory<AlarmDbContext> dbFactory
                      ?? throw new InvalidOperationException("API-Zugang nicht gefunden.");
         }
 
+        var oldSites = Scope(client.AllSites, client.Sites);
         client.Name = name;
         client.Description = string.IsNullOrWhiteSpace(input.Description) ? null : input.Description.Trim();
         client.Enabled = input.Enabled;
         client.ExpiresUtc = input.ExpiresUtc;
         client.AllSites = input.AllSites;
         client.Sites = input.AllSites ? [] : await db.Sites.Where(s => siteIds.Contains(s.Id)).ToListAsync(ct);
+        var newSites = Scope(client.AllSites, client.Sites);
+        var scopeText = input.Id == 0 ? $"Freigegebene Objekte: {newSites}" : oldSites != newSites ? $"Freigegebene Objekte: {oldSites} → {newSites}" : null;
+        Audit.Add(db, actor, "API-Zugang", input.Id == 0 ? $"API-Zugang „{name}“ angelegt" : $"API-Zugang „{name}“ geändert", time.GetUtcNow().UtcDateTime, extra: scopeText);
         await db.SaveChangesAsync(ct);
         return (client.Id, token, null);
     }
 
     /// <summary>Erzeugt einen neuen Schlüssel; der bisherige ist sofort ungültig.</summary>
-    public async Task<string> RenewTokenAsync(int id, CancellationToken ct = default)
+    public async Task<string> RenewTokenAsync(int id, AuditActor actor, CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var client = await db.ApiClients.FirstAsync(c => c.Id == id, ct);
         var token = NewToken();
         client.TokenHash = Hash(token);
         client.TokenPrefix = token[..10];
+        Audit.Add(db, actor, "API-Zugang", $"Schlüssel für API-Zugang „{client.Name}“ erneuert (bisheriger ungültig)", time.GetUtcNow().UtcDateTime);
         await db.SaveChangesAsync(ct);
         return token;
     }
 
-    public async Task DeleteAsync(int id, CancellationToken ct = default)
+    public async Task DeleteAsync(int id, AuditActor actor, CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        await db.ApiClients.Where(c => c.Id == id).ExecuteDeleteAsync(ct);
+        if (await db.ApiClients.FirstOrDefaultAsync(c => c.Id == id, ct) is not { } client) return;
+        db.ApiClients.Remove(client);
+        Audit.Add(db, actor, "API-Zugang", $"API-Zugang „{client.Name}“ gelöscht", time.GetUtcNow().UtcDateTime);
+        await db.SaveChangesAsync(ct);
     }
+
+    private static string Scope(bool all, IEnumerable<Site> sites) =>
+        all ? "alle Objekte" : string.Join(", ", sites.Select(s => s.Name).Order(StringComparer.CurrentCulture)) is { Length: > 0 } list ? list : "keine";
 }

@@ -1,6 +1,7 @@
 @page "/admin/users"
 @attribute [Authorize(Roles = Roles.Administrator)]
 @inject IDbContextFactory<AlarmDbContext> DbFactory
+@inject CurrentActor Actor
 @inject UserService UserService
 @inject AuthenticationStateProvider Auth
 
@@ -124,6 +125,7 @@
 
         if (!await HasOtherAdminAsync(db, user)) { _error = "Es muss mindestens ein aktiver Administrator bestehen bleiben."; return; }
 
+        Audit.Add(db, await Actor.GetAsync(), "Benutzer", e.Id == 0 ? $"Benutzer „{user.UserName}“ angelegt" : $"Benutzer „{user.UserName}“ geändert", DateTime.UtcNow);
         await db.SaveChangesAsync();
         _edit = null;
         await LoadAsync();
@@ -143,6 +145,7 @@
             _error = "Der letzte Administrator kann nicht gelöscht werden.";
             return;
         }
+        Audit.Add(db, await Actor.GetAsync(), "Benutzer", $"Benutzer „{user.UserName}“ gelöscht", DateTime.UtcNow);
         await db.SaveChangesAsync();
         _edit = null;
         await LoadAsync();

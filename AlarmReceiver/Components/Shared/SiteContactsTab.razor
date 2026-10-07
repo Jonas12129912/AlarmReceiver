@@ -1,4 +1,5 @@
 @inject SiteAdminService Admin
+@inject CurrentActor Actor
 
 <div class="card">
     <p class="muted">Bis zu @Site.MaxContacts Ansprechpartner. Welcher Ansprechpartner bei welcher Linie benachrichtigt wird, wird im Reiter „Benachrichtigung“ festgelegt.
@@ -66,7 +67,7 @@
     private async Task SaveAsync()
     {
         _saved = false;
-        _error = await Admin.SaveContactsAsync(Site.Id, _contacts);
+        _error = await Admin.SaveContactsAsync(Site.Id, _contacts, await Actor.GetAsync());
         if (_error is null)
         {
             _saved = true;

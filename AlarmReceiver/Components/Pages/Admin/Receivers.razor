@@ -2,6 +2,7 @@
 @attribute [Authorize(Roles = Roles.Administrator)]
 @implements IDisposable
 @inject IDbContextFactory<AlarmDbContext> DbFactory
+@inject CurrentActor Actor
 @inject ModuleManager Modules
 @inject ConfigurationSignal Signal
 
@@ -97,6 +98,9 @@
         catch (OperationCanceledException) { }
     }
 
+    private static string Describe(ReceiverEndpoint e) =>
+        $"{e.ModuleId}: „{e.Name}“ {e.BindAddress.Trim()}:{e.Port}, {Format.Role(e.Role)}weg{(e.Enabled ? "" : ", inaktiv")}";
+
     private void AddEndpoint(AlarmReceiver.Core.Modules.IReceiverModule m) =>
         _endpoints.Add(new ReceiverEndpoint { ModuleId = m.Id, BindAddress = "0.0.0.0", Port = 4100, Role = PathRole.Primary, Name = m.DisplayName });
 
@@ -113,7 +117,10 @@
         if (dup is not null) { _error = $"Port {dup.Key.Item2} ist mehrfach vergeben."; return; }
 
         await using var db = await DbFactory.CreateDbContextAsync();
+        // Ports werden ersetzt (zwei Speichervorgänge wegen eindeutiger Adresse/Port); für das Protokoll Vorher/Nachher vergleichen
+        await using var tx = await db.Database.BeginTransactionAsync();
         var existing = await db.Endpoints.ToListAsync();
+        var before = existing.Select(Describe).ToList();
         db.Endpoints.RemoveRange(existing);
         await db.SaveChangesAsync();
         foreach (var e in _endpoints)
@@ -123,7 +130,13 @@
                 ModuleId = e.ModuleId, Name = e.Name, BindAddress = e.BindAddress.Trim(), Port = e.Port, Role = e.Role, Enabled = e.Enabled,
             });
         }
+        var after = _endpoints.Select(Describe).ToList();
+        var changes = before.Except(after).Select(x => "− " + x).Concat(after.Except(before).Select(x => "+ " + x)).ToList();
+        if (changes.Count > 0)
+            Audit.AddExplicit(db, await Actor.GetAsync(), "Empfang", "Empfangsports geändert (Module werden neu gestartet)", DateTime.UtcNow,
+                details: string.Join("\n", changes));
         await db.SaveChangesAsync();
+        await tx.CommitAsync();
         _endpoints = await db.Endpoints.AsNoTracking().OrderBy(e => e.Port).ToListAsync();
         Signal.NotifyEndpointsChanged();
         _saved = true;
