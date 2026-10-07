@@ -63,8 +63,11 @@ public sealed record SecurIpMessage(int Gma, int Area, int Address, byte Address
     public int BaseCode => MessageCode & 0x7F;
     public bool IsArmStateCode => BaseCode is 0x61 or 0x62;
 
-    /// <summary>Einmaliges Ereignis ohne Zustand und ohne Rücksetzung: Rücksetzen (52H), Neustart/Wiederanlauf (53H).</summary>
-    public bool IsInformation => BaseCode is 0x52 or 0x53;
+    /// <summary>
+    /// Einmaliges Ereignis ohne Zustand, für das keine Rücksetzung folgt: Abschaltung (51H, z. B. Melder bei einer
+    /// Notschärfung abgeschaltet), Rücksetzen (52H), Neustart/Wiederanlauf (53H).
+    /// </summary>
+    public bool IsInformation => BaseCode is 0x51 or 0x52 or 0x53;
 
     /// <summary>Testmeldung der ÜE: GMA 0, Adresse 0, Adresserweiterung 10H, Meldungsart 02H.</summary>
     public bool IsTestMessage => Gma == 0 && Address == 0 && AddressExtension == 0x10 && MessageCode == 0x02;

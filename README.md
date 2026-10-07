@@ -179,7 +179,17 @@ Dokumentation für die Portalentwicklung: [`docs/api/kundenportal-api.md`](docs/
 ## Meldelinien und Einstufung
 
 Linienarten: Einbruch, Überfall, Sabotage, Brand, Wasser, Gas, Alarm (rot); Störung, technische Meldung, Abschaltung
-(gelb); allgemeine Meldung (neutral); Scharf/Unscharf. Übertragungswege: Bei mehreren Wegen ist der Ausfall eines Wegs
+(gelb); allgemeine Meldung (neutral); Scharf/Unscharf.
+
+Meldungsarten ohne Zustand, für die keine Rücksetzung folgt – Abschaltung (51H), Rücksetzen (52H),
+Neustart/Wiederanlauf (53H) – ändern keinen Linienzustand:
+
+- auf einer Meldelinie (z. B. Notschärfung: 51H auf einer frei gewählten Linie, etwa „Notschärfung“ als Art
+  „Abschaltung“): Eintrag und Benachrichtigung wie eine Auslösung dieser Linie (Einstufung nach Linienart, Haken „A“
+  der Linie im Reiter Benachrichtigung), die Linie bleibt aber in Ruhe; eine etwaige Rücksetzung (D1H) erscheint
+  neutral,
+- auf die Zentrale bzw. Linie 0 (z. B. Wiederanlage der Standverbindung, 53H): neutrale Gerätemeldung, Linie 0 bleibt
+  frei, Benachrichtigung über die Zeile „Gerätemeldungen ÜE/Zentrale“. Übertragungswege: Bei mehreren Wegen ist der Ausfall eines Wegs
 eine Störung (gelb), der Ausfall aller Wege zusätzlich ein „Gesamtausfall“ (Alarm, rot); bei nur einem Weg ist der
 Ausfall ein Alarm. Die Weboberfläche gibt je Browser schaltbar Signaltöne aus: Alarm (Sirene), Zeitfensterverletzung
 (Pieptöne), Störung (Doppelton).

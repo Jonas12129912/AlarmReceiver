@@ -262,6 +262,29 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
             }
 
             var line = FindLine(site, s);
+
+            // Ereignis ohne Zustand auf einer Meldelinie (z. B. Notschärfung: Abschaltung 51H auf einer frei gewählten
+            // Linie), für das keine Rücksetzung folgt: Eintrag und Benachrichtigung wie eine Auslösung dieser Linie, der
+            // Linienzustand bleibt aber unverändert – sonst bliebe die Linie dauerhaft „ausgelöst“.
+            if (s.IsInformation && line is not null)
+            {
+                if (s.StatusOnly) continue;
+                line.LastTransmittedText = Truncate(s.Text, 500);
+                var momentary = Base(s.Active ? EventKind.LineActivated : EventKind.LineRestored);
+                momentary.LineNumber = line.Number;
+                momentary.LineType = line.Type;
+                momentary.AreaName = AreaName(site, line);
+                momentary.ConfiguredText = line.Text;
+                momentary.TransmittedText = Truncate(s.Text, 500);
+                momentary.Details = Truncate(s.Description, 1000);
+                momentary.MessageCode = s.MessageCode;
+                momentary.Severity = s.Active ? LineTypes.SeverityOf(line.Type) : EventSeverity.Normal;
+                ctx.AddEvent(momentary);
+                // eigener Zustandsschlüssel: eine spätere Meldung derselben Linie verwirft keine verzögerte Benachrichtigung
+                await ctx.NotifyAsync(site, momentary, NotificationTarget.ForLine(line) with { ConditionKey = null }, s.Active);
+                continue;
+            }
+
             if (s.StatusOnly)
             {
                 // Zustandsabgleich: unbekannte Linien und unveränderte Zustände nicht protokollieren.
@@ -276,7 +299,7 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
                 unknown.TransmittedText = Truncate(s.Text, 500);
                 unknown.Details = Truncate(s.Description, 1000);
                 unknown.MessageCode = s.MessageCode;
-                unknown.Severity = s.Active && s.Armed is null ? EventSeverity.Alarm : EventSeverity.Normal;
+                unknown.Severity = s.Active && s.Armed is null && !s.IsInformation ? EventSeverity.Alarm : EventSeverity.Normal;
                 ctx.AddEvent(unknown);
                 continue;
             }

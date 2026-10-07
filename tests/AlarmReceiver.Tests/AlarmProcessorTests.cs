@@ -178,6 +178,115 @@ public sealed class AlarmProcessorTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Emergency_arming_on_its_own_line_notifies_like_the_line_but_keeps_it_at_rest()
+    {
+        // Notschärfung: Zentrale meldet Abschaltung 51H auf der frei gewählten Linie 7, ohne spätere Rücksetzung
+        int lineId;
+        await using (var db = _factory.CreateDbContext())
+        {
+            var notschaerfung = new Line { SiteId = _siteId, Number = 7, Type = LineType.Shutdown, Text = "Notschärfung" };
+            db.Lines.Add(notschaerfung);
+            await db.SaveChangesAsync();
+            lineId = notschaerfung.Id;
+            db.NotificationRules.Add(new NotificationRule { SiteId = _siteId, Category = NotificationCategory.Line, LineId = lineId, ContactId = _contactId, OnActivation = true });
+            await db.SaveChangesAsync();
+        }
+
+        await SubmitAsync(new LineSignal(7, true, null, "Melder 3 abgeschaltet", "Linie 7: Abschaltung", MessageCode: 0x51, IsInformation: true));
+        _time.Advance(TimeSpan.FromHours(1));
+        await SubmitAsync(new LineSignal(7, true, null, "Melder 4 abgeschaltet", "Linie 7: Abschaltung", MessageCode: 0x51, IsInformation: true));
+
+        await using (var db = _factory.CreateDbContext())
+        {
+            var line = await db.Lines.SingleAsync(l => l.Id == lineId);
+            Assert.False(line.IsActive); // bleibt in Ruhe, obwohl keine Rücksetzung kommt
+            Assert.Equal("Melder 4 abgeschaltet", line.LastTransmittedText);
+
+            var events = await db.Events.Where(e => e.LineNumber == 7).OrderBy(e => e.Id).ToListAsync();
+            Assert.Equal(2, events.Count);
+            Assert.All(events, e => Assert.Equal((EventKind.LineActivated, EventSeverity.Fault, "Notschärfung"), (e.Kind, e.Severity, e.ConfiguredText!)));
+
+            // je Notschärfung eine Benachrichtigung über die Regel der Linie, keine über „Gerätemeldungen“
+            var mails = await db.Outbox.Where(o => o.Event!.LineNumber == 7).ToListAsync();
+            Assert.Equal(events.Select(e => (long?)e.Id), mails.Select(m => m.EventId));
+            Assert.Equal(0, await db.Events.CountAsync(e => e.Kind == EventKind.DeviceMessage));
+        }
+    }
+
+    [Fact]
+    public async Task Shutdown_on_an_alarm_line_does_not_leave_it_active()
+    {
+        // Abschaltung auf einer Einbruchlinie: Ereignis wie die Linie (Alarm), aber kein dauerhaft ausgelöster Zustand
+        await SubmitAsync(new LineSignal(1, true, null, null, "Linie 1: Abschaltung", MessageCode: 0x51, IsInformation: true));
+
+        await using var db = _factory.CreateDbContext();
+        Assert.False((await db.Lines.SingleAsync(l => l.SiteId == _siteId && l.Number == 1)).IsActive);
+        Assert.Equal(1, await db.Events.CountAsync(e => e.Kind == EventKind.LineActivated && e.LineNumber == 1));
+    }
+
+    [Fact]
+    public async Task Shutdown_on_an_unknown_line_is_neutral()
+    {
+        await SubmitAsync(new LineSignal(42, true, null, null, "Linie 42: Abschaltung", MessageCode: 0x51, IsInformation: true));
+
+        await using var db = _factory.CreateDbContext();
+        var ev = await db.Events.SingleAsync(e => e.Kind == EventKind.UnknownLine);
+        Assert.Equal(EventSeverity.Normal, ev.Severity);
+    }
+
+    [Fact]
+    public async Task Shutdown_of_the_panel_does_not_hang_on_line_0()
+    {
+        await using (var db = _factory.CreateDbContext())
+        {
+            db.Lines.Add(new Line { SiteId = _siteId, Number = 0, Type = LineType.Fault, Text = "Störung ÜE" });
+            await db.SaveChangesAsync();
+        }
+
+        await SubmitAsync(new LineSignal(0, true, null, "Notschärfung", "Zentrale: Abschaltung", IsDeviceMessage: true,
+            MessageCode: 0x51, IsInformation: true));
+
+        await using (var db = _factory.CreateDbContext())
+        {
+            var line0 = await db.Lines.SingleAsync(l => l.SiteId == _siteId && l.Number == 0);
+            Assert.False(line0.IsActive);
+            Assert.Null(line0.ActiveConditions);
+            Assert.Equal(EventSeverity.Normal, (await db.Events.SingleAsync(e => e.Kind == EventKind.DeviceMessage)).Severity);
+        }
+    }
+
+    [Fact]
+    public async Task Shutdown_reset_if_sent_is_a_neutral_event_of_the_line()
+    {
+        await using (var db = _factory.CreateDbContext())
+        {
+            db.Lines.Add(new Line { SiteId = _siteId, Number = 9, Type = LineType.Shutdown, Text = "Abschaltung Melder" });
+            await db.SaveChangesAsync();
+        }
+
+        await SubmitAsync(new LineSignal(9, true, null, null, "Linie 9: Abschaltung", MessageCode: 0x51, IsInformation: true));
+        await SubmitAsync(new LineSignal(9, false, null, null, "Linie 9: Abschaltung – Rücksetzung", MessageCode: 0xD1, IsInformation: true));
+
+        await using var check = _factory.CreateDbContext();
+        Assert.False((await check.Lines.SingleAsync(l => l.SiteId == _siteId && l.Number == 9)).IsActive);
+        var restored = await check.Events.SingleAsync(e => e.Kind == EventKind.LineRestored && e.LineNumber == 9);
+        Assert.Equal(EventSeverity.Normal, restored.Severity);
+    }
+
+    [Theory]
+    [InlineData(0x51, true)]
+    [InlineData(0xD1, true)]
+    [InlineData(0x52, true)]
+    [InlineData(0x53, true)]
+    [InlineData(0x22, false)]
+    [InlineData(0x61, false)]
+    public void Shutdown_reset_and_restart_are_information_in_both_protocols(byte code, bool information)
+    {
+        Assert.Equal(information, new AlarmReceiver.Modules.Vds2465.Protocol.VdsMessage(0x02, 0, 1, 5, 0, 0x01, code).IsInformation);
+        Assert.Equal(information, new AlarmReceiver.Modules.Vds2465.SecurIp.SecurIpMessage(0, 1, 5, 0x01, code, 0, []).IsInformation);
+    }
+
+    [Fact]
     public async Task Restart_is_neutral_information_not_a_line_0_fault()
     {
         await using (var db = _factory.CreateDbContext())
