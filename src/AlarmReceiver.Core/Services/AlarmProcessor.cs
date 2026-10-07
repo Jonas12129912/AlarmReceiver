@@ -200,7 +200,7 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
 
     private async Task HandleMessageAsync(WorkContext ctx, IncomingMessage msg)
     {
-        var site = await ctx.Db.Sites.Include(s => s.Lines).Include(s => s.Paths).Include(s => s.Areas)
+        var site = await ctx.Db.Sites.Include(s => s.Lines).Include(s => s.Paths).Include(s => s.Areas).AsSplitQuery()
             .FirstOrDefaultAsync(s => s.Id == msg.SiteId, ctx.Ct);
         if (site is null)
         {

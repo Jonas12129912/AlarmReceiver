@@ -37,7 +37,7 @@ public sealed partial class BrandingService(IDbContextFactory<AlarmDbContext> db
     {
         if (_current is { } c) return c;
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var row = await db.Branding.AsNoTracking().FirstOrDefaultAsync(ct) ?? new BrandingSettings();
+        var row = await db.Branding.AsNoTracking().OrderBy(b => b.Id).FirstOrDefaultAsync(ct) ?? new BrandingSettings();
         return _current = Build(row);
     }
 
@@ -61,7 +61,7 @@ public sealed partial class BrandingService(IDbContextFactory<AlarmDbContext> db
         var t = NormalizeColor(headerText);
         if (a is null || h is null || t is null) return "Bitte Farben im Format #RRGGBB angeben.";
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var row = await db.Branding.FirstOrDefaultAsync(ct);
+        var row = await db.Branding.OrderBy(b => b.Id).FirstOrDefaultAsync(ct);
         if (row is null) db.Branding.Add(row = new BrandingSettings());
         row.AccentColor = a;
         row.HeaderColor = h;
@@ -79,7 +79,7 @@ public sealed partial class BrandingService(IDbContextFactory<AlarmDbContext> db
         if (DetectImage(data) is not { } img) return "Bitte ein Bild im Format PNG, JPEG oder GIF hochladen.";
         if (img.Width is < 16 or > 4000 || img.Height is < 16 or > 4000) return "Das Logo muss zwischen 16 und 4000 Pixel breit und hoch sein.";
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var row = await db.Branding.FirstOrDefaultAsync(ct);
+        var row = await db.Branding.OrderBy(b => b.Id).FirstOrDefaultAsync(ct);
         if (row is null) db.Branding.Add(row = new BrandingSettings());
         row.LogoData = data;
         row.LogoContentType = img.ContentType;
@@ -93,7 +93,7 @@ public sealed partial class BrandingService(IDbContextFactory<AlarmDbContext> db
     public async Task RemoveLogoAsync(CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        if (await db.Branding.FirstOrDefaultAsync(ct) is { } row)
+        if (await db.Branding.OrderBy(b => b.Id).FirstOrDefaultAsync(ct) is { } row)
         {
             row.LogoData = null;
             row.LogoContentType = null;

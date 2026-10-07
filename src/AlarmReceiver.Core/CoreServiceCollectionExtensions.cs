@@ -3,6 +3,7 @@ using AlarmReceiver.Core.EventCodes;
 using AlarmReceiver.Core.Modules;
 using AlarmReceiver.Core.Services;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace AlarmReceiver.Core;
@@ -12,7 +13,11 @@ public static class CoreServiceCollectionExtensions
     /// <summary>Registriert Kerndienst, Überwachungen, Benachrichtigung und Datenbank.</summary>
     public static IServiceCollection AddAlarmReceiverCore(this IServiceCollection services, string connectionString, string dataDirectory)
     {
-        services.AddDbContextFactory<AlarmDbContext>(o => o.UseSqlite(connectionString));
+        services.AddDbContextFactory<AlarmDbContext>(o => o
+            .UseSqlite(connectionString)
+            // Ältere Migrationen bauen Tabellen um (PRAGMA foreign_keys außerhalb der Transaktion). Gegen eine halb
+            // migrierte Datenbank sichert DatabaseInitializer.BackupBeforeMigrationAsync; der Hinweis entfällt deshalb.
+            .ConfigureWarnings(w => w.Ignore(RelationalEventId.NonTransactionalMigrationOperationWarning)));
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton<LiveUpdates>();
         services.AddSingleton<ConfigurationSignal>();

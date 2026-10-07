@@ -122,7 +122,7 @@
     {
         _brand = await Branding.GetAsync();
         await using (var db = await DbFactory.CreateDbContextAsync())
-            _signature = EmailSender.SignatureAsHtml((await db.SmtpSettings.AsNoTracking().FirstOrDefaultAsync())?.SignatureHtml);
+            _signature = EmailSender.SignatureAsHtml((await db.SmtpSettings.AsNoTracking().OrderBy(s => s.Id).FirstOrDefaultAsync())?.SignatureHtml);
         await LoadAsync();
         Select(_channel, _kind);
     }

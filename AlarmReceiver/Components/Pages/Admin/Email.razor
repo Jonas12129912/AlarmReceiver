@@ -99,7 +99,7 @@
     protected override async Task OnInitializedAsync()
     {
         await using var db = await DbFactory.CreateDbContextAsync();
-        _s = await db.SmtpSettings.AsNoTracking().FirstOrDefaultAsync() ?? new SmtpSettings();
+        _s = await db.SmtpSettings.AsNoTracking().OrderBy(s => s.Id).FirstOrDefaultAsync() ?? new SmtpSettings();
         _brand = await Branding.GetAsync();
     }
 
@@ -120,7 +120,7 @@
         if (SignatureError() is { } sigError) { _ok = false; _message = sigError; return; }
         var eff = Effective();
         await using var db = await DbFactory.CreateDbContextAsync();
-        var row = await db.SmtpSettings.FirstOrDefaultAsync();
+        var row = await db.SmtpSettings.OrderBy(s => s.Id).FirstOrDefaultAsync();
         if (row is null) db.SmtpSettings.Add(row = new SmtpSettings());
         eff.Id = row.Id;
         db.Entry(row).CurrentValues.SetValues(eff);

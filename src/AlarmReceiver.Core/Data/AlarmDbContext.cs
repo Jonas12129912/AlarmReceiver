@@ -1,11 +1,25 @@
 using AlarmReceiver.Core.Domain;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 
 namespace AlarmReceiver.Core.Data;
 
 public class AlarmDbContext(DbContextOptions<AlarmDbContext> options) : DbContext(options)
 {
+    /// <summary>
+    /// Für Tests: EF-Hinweise zu <c>First</c> ohne Sortierung und zu mehreren Listen in einer Abfrage als Fehler
+    /// behandeln, damit solche Abfragen auffallen. Im Betrieb bleiben es Warnungen im Log.
+    /// </summary>
+    public static bool StrictQueryWarnings { get; set; }
+
+    protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
+    {
+        if (StrictQueryWarnings)
+            optionsBuilder.ConfigureWarnings(w => w.Throw(
+                CoreEventId.FirstWithoutOrderByAndFilterWarning, RelationalEventId.MultipleCollectionIncludeWarning));
+    }
+
     public DbSet<Site> Sites => Set<Site>();
     public DbSet<Contact> Contacts => Set<Contact>();
     public DbSet<ArmArea> Areas => Set<ArmArea>();
