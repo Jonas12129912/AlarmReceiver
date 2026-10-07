@@ -1,7 +1,7 @@
 # AlarmReceiver
 
 Modularer Empfangsdienst für Meldungen von Alarmübertragungseinrichtungen (AÜE) mit Weboberfläche.
-.NET 10, ASP.NET Core / Blazor Server, EF Core mit SQLite, lauffähig als Windows-Dienst.
+.NET 10, ASP.NET Core / Blazor Server, EF Core mit SQLite, lauffähig als Windows-Dienst oder systemd-Dienst unter Linux (Debian 13).
 
 ## Aufbau
 
@@ -9,7 +9,7 @@ Modularer Empfangsdienst für Meldungen von Alarmübertragungseinrichtungen (AÜ
 |---|---|
 | `src/AlarmReceiver.Core` | Kerndienst: Datenmodell, Meldungsverarbeitung (`AlarmProcessor`), Wegeüberwachung (`PathSupervisor`), Zeitfensterüberwachung (`ArmWindowMonitor`), Feiertage, E-Mail-Versand, Modulverwaltung (`ModuleManager`), Modulschnittstelle (`Modules/Contracts.cs`) |
 | `src/AlarmReceiver.Modules.Vds2465` | Empfangsmodule VdS 2465-S2 (TCP/IP) und VdS-SecurIP (`SecurIp/`), inkl. ÜE-Simulatoren (`Simulation/`) |
-| `AlarmReceiver` | Host: Windows-Dienst, Weboberfläche, Anmeldung/Rollen |
+| `AlarmReceiver` | Host: Windows-/systemd-Dienst, Weboberfläche, Anmeldung/Rollen |
 | `tests/AlarmReceiver.Tests` | Unit- und Integrationstests (Protokoll, Zeitpläne, Überwachung, Ende-zu-Ende) |
 | `tools/AlarmReceiver.Simulator` | Konsolen-AÜE zum Testen |
 
@@ -118,7 +118,7 @@ Sicherungs-/Internbereich → Scharf/Unscharf bzw. Abschaltung, Medizin → Alar
 ## Meldungsliste
 
 Filter nach Objekt, Zeitraum, Art, Text und Testmeldungen; Export der gefilterten Liste als CSV, XLSX (bis 100.000
-Meldungen, mit Autofilter und Blatt „Filter“) oder PDF (A4 quer, bis 5.000 Meldungen).
+Meldungen, mit Autofilter und Blatt „Filter“) oder PDF (A4 quer, bis 5.000 Meldungen; Schrift Liberation Sans ist eingebettet, Lizenz in `AlarmReceiver/Ui/Fonts`).
 
 Unter „Art“ zeigen zwei Filter atypische Schaltfolgen je Objekt und Scharf/Unscharf-Linie (Empfangszeit; wiederholte
 Meldungen desselben Zustands zählen nicht als Wechsel):
@@ -221,7 +221,7 @@ Versendete und wartende Benachrichtigungen aller Versandwege listet die Seite �
 - Rücksetzungen gesammelter Linien werden bis zum Versand der Sammelnachricht zurückgehalten.
 - Ansprechpartner ohne Sammeln werden unverändert sofort benachrichtigt.
 
-## Betrieb
+## Betrieb unter Windows
 
 ```powershell
 dotnet publish AlarmReceiver -c Release -o C:\AlarmReceiver
@@ -234,6 +234,51 @@ sc.exe start AlarmReceiver
   AES-Schlüssel und SMTP-Passwort sind per ASP.NET Data Protection (DPAPI, Maschinenebene) geschützt – Schlüsselring mitsichern.
 - Weboberfläche: `http://<server>:5080` (Kestrel-Konfiguration in `appsettings.json`; für HTTPS ein Zertifikat hinterlegen oder Reverse-Proxy nutzen).
 - Firewall: Web-Port sowie die VdS-Empfangsports freigeben.
+
+## Betrieb unter Linux (Debian 13)
+
+Eigenständig veröffentlichen (keine .NET-Installation auf dem Server nötig) und als systemd-Dienst einrichten:
+
+```bash
+dotnet publish AlarmReceiver -c Release -r linux-x64 --self-contained -o out   # auf dem Build-Rechner
+# auf dem Server als root:
+apt install libicu76
+cp -r out /opt/alarmreceiver
+useradd --system --no-create-home --shell /usr/sbin/nologin alarmreceiver
+cp deploy/linux/alarmreceiver.service /etc/systemd/system/
+systemctl daemon-reload && systemctl enable --now alarmreceiver
+journalctl -u alarmreceiver -f
+```
+
+- Daten (Datenbank, Schlüsselring, Mitschnitte): `/var/lib/alarmreceiver` (legt systemd mit Rechten 0700 für den
+  Dienstbenutzer an) bzw. `AlarmReceiver:DataDirectory`. Die Unit ist gehärtet; außer dem Datenverzeichnis ist das
+  Dateisystem für den Dienst schreibgeschützt.
+- Einstellungen nicht in `/opt/alarmreceiver/appsettings.json` ändern (wird beim Update überschrieben), sondern in
+  `/opt/alarmreceiver/appsettings.Production.json` oder per `systemctl edit alarmreceiver` als Umgebungsvariable,
+  z. B. `Environment=Kestrel__Endpoints__Http__Url=http://0.0.0.0:8080`.
+- Update: Dienst stoppen, `/opt/alarmreceiver` durch die neue Veröffentlichung ersetzen (eigene
+  `appsettings.Production.json` behalten), Dienst starten.
+- Schlüsselring: Ohne weitere Einrichtung sind die Schlüssel nur über die Dateirechte geschützt. Für einen Schutz wie
+  DPAPI unter Windows ein Zertifikat erzeugen und als systemd-Credential ablegen (verschlüsselt mit TPM2, falls
+  vorhanden, sonst mit dem Host-Schlüssel in `/var/lib/systemd/credential.secret`):
+
+  ```bash
+  umask 077
+  openssl req -x509 -newkey rsa:3072 -nodes -days 36500 -subj "/CN=AlarmReceiver Schlüsselring" \
+    -keyout keyring.key -out keyring.crt
+  openssl pkcs12 -export -inkey keyring.key -in keyring.crt -passout pass: -out keyring.pfx
+  mkdir -p /etc/credstore.encrypted
+  systemd-creds encrypt --name=alarmreceiver-keyring.pfx keyring.pfx /etc/credstore.encrypted/alarmreceiver-keyring.pfx
+  systemctl restart alarmreceiver
+  ```
+
+  `keyring.pfx` sicher außerhalb des Servers aufbewahren und danach mit `keyring.key`/`keyring.crt` löschen: Ohne
+  dieses Zertifikat sind gespeicherte AES-Schlüssel und SMTP-Passwort nach einem Serverwechsel nicht mehr lesbar.
+  Bereits vorhandene unverschlüsselte Schlüssel bleiben gültig, neue werden verschlüsselt. Fehlt das Zertifikat
+  später, obwohl verschlüsselte Schlüssel vorliegen, bricht der Dienst den Start mit einer Meldung im Journal ab.
+  Ohne systemd lässt sich das Zertifikat mit `AlarmReceiver:KeyCertificate` (Pfad zur PFX-Datei) und optional
+  `AlarmReceiver:KeyCertificatePassword` angeben.
+- Firewall (z. B. nftables/ufw): Web-Port sowie die VdS-Empfangsports freigeben.
 
 ## Entwicklung
 

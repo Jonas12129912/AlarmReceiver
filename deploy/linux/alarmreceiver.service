@@ -1,0 +1,48 @@
+# AlarmReceiver als systemd-Dienst (Debian 13). Installation siehe README, Abschnitt „Betrieb unter Linux“.
+[Unit]
+Description=AlarmReceiver – Empfangsdienst für Alarmübertragungseinrichtungen
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=notify
+User=alarmreceiver
+Group=alarmreceiver
+WorkingDirectory=/opt/alarmreceiver
+ExecStart=/opt/alarmreceiver/AlarmReceiver
+Environment=DOTNET_NOLOGO=1
+
+# Daten (Datenbank, Schlüsselring, Mitschnitte): /var/lib/alarmreceiver, Standard-DataDirectory unter Linux
+StateDirectory=alarmreceiver
+StateDirectoryMode=0700
+UMask=0077
+
+# Optional: Zertifikat für den Schlüsselring, mit systemd-creds verschlüsselt in
+# /etc/credstore.encrypted/alarmreceiver-keyring.pfx. Fehlt die Datei, bleibt es beim Schutz über Dateirechte.
+ImportCredential=alarmreceiver-keyring.pfx
+
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+
+# Härtung
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

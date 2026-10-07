@@ -9,7 +9,6 @@ using Microsoft.EntityFrameworkCore;
 using MigraDoc.DocumentObjectModel;
 using MigraDoc.DocumentObjectModel.Tables;
 using MigraDoc.Rendering;
-using PdfSharp.Fonts;
 
 namespace AlarmReceiver.Ui;
 
@@ -21,11 +20,7 @@ public static class EventExport
     /// <summary>PDF wird seitenweise gesetzt; mehr Zeilen sind weder lesbar noch in vertretbarer Zeit erzeugbar.</summary>
     public const int MaxPdfRows = 5_000;
 
-    static EventExport()
-    {
-        // Der Dienst läuft unter Windows; Schriften aus dem Windows-Schriftverzeichnis verwenden.
-        if (GlobalFontSettings.FontResolver is null) GlobalFontSettings.UseWindowsFontsUnderWindows = true;
-    }
+    static EventExport() => PdfFonts.Register();
 
     private sealed record Row(AlarmEvent Event, string Kind, string? MessageText);
 
@@ -131,7 +126,7 @@ public static class EventExport
         var doc = new Document();
         doc.Info.Title = "Meldungen";
         var normal = doc.Styles[StyleNames.Normal]!;
-        normal.Font.Name = "Arial";
+        normal.Font.Name = PdfFonts.FamilyName;
         normal.Font.Size = 7;
 
         var sec = doc.AddSection();

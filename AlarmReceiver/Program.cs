@@ -18,22 +18,29 @@ System.Globalization.CultureInfo.DefaultThreadCurrentUICulture = culture;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// Jeweils ohne Wirkung, wenn die App nicht als Windows-Dienst bzw. systemd-Unit läuft.
 builder.Host.UseWindowsService(o => o.ServiceName = "AlarmReceiver");
+builder.Host.UseSystemd();
 
 var dataDir = builder.Configuration["AlarmReceiver:DataDirectory"];
 if (string.IsNullOrWhiteSpace(dataDir))
-    dataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "AlarmReceiver");
+    dataDir = OperatingSystem.IsWindows()
+        ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "AlarmReceiver")
+        : "/var/lib/alarmreceiver";
 dataDir = Path.GetFullPath(dataDir, builder.Environment.ContentRootPath);
 Directory.CreateDirectory(dataDir);
 
 var connectionString = builder.Configuration.GetConnectionString("AlarmDb")
     ?? $"Data Source={Path.Combine(dataDir, "alarmreceiver.db")};Cache=Shared;Default Timeout=30";
 
+var keyDir = new DirectoryInfo(Path.Combine(dataDir, "keys"));
 var dataProtection = builder.Services.AddDataProtection()
     .SetApplicationName("AlarmReceiver")
-    .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(dataDir, "keys")));
+    .PersistKeysToFileSystem(keyDir);
 if (OperatingSystem.IsWindows())
     dataProtection.ProtectKeysWithDpapi(protectToLocalMachine: true);
+else
+    KeyRingProtection.Configure(dataProtection, keyDir, builder.Configuration);
 builder.Services.AddSingleton<ISecretProtector, DataProtectionSecretProtector>();
 
 builder.Services.AddAlarmReceiverCore(connectionString, dataDir);
