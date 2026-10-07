@@ -1,4 +1,6 @@
+using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Unicode;
 using AlarmReceiver.Core.Modules;
 using AlarmReceiver.Core.Services;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
@@ -18,8 +20,10 @@ public static class HealthEndpoints
         services.AddHealthChecks()
             .AddCheck<ProcessingHealthCheck>("verarbeitung", tags: [LiveTag])
             .AddCheck<ModulesHealthCheck>("empfang")
-            .AddCheck<EmailHealthCheck>("email");
-        services.AddHostedService<SystemdWatchdog>();
+            .AddCheck<EmailHealthCheck>("email")
+            .AddCheck<BackupHealthCheck>("sicherung");
+        services.AddSingleton<SystemdWatchdog>();
+        services.AddHostedService(sp => sp.GetRequiredService<SystemdWatchdog>());
         return services;
     }
 
@@ -30,6 +34,35 @@ public static class HealthEndpoints
     public static void MapAlarmReceiverHealth(this IEndpointRouteBuilder app) =>
         app.MapHealthChecks("/health", new HealthCheckOptions { ResponseWriter = WriteAsync }).AllowAnonymous();
 
+    /// <summary>Anzeigenamen der Prüfungen (Administration → Zustand).</summary>
+    public static string Title(string check) => check switch
+    {
+        "verarbeitung" => "Meldungsverarbeitung",
+        "empfang" => "Empfang",
+        "email" => "E-Mail-Versand",
+        "sicherung" => "Sicherung",
+        _ => check,
+    };
+
+    /// <summary>CSS-Klasse der Lampe (grün/gelb/rot).</summary>
+    public static string Lamp(HealthStatus? s) => s switch
+    {
+        HealthStatus.Healthy => "green",
+        HealthStatus.Degraded => "yellow",
+        HealthStatus.Unhealthy => "red",
+        _ => "",
+    };
+
+    public static string StatusText(HealthStatus s) => s switch
+    {
+        HealthStatus.Healthy => "in Ordnung",
+        HealthStatus.Degraded => "eingeschränkt",
+        _ => "gestört",
+    };
+
+    // Umlaute unverändert ausgeben (Standard wäre ö usw.)
+    private static readonly JsonSerializerOptions Json = new() { Encoder = JavaScriptEncoder.Create(UnicodeRanges.All) };
+
     private static Task WriteAsync(HttpContext ctx, HealthReport report)
     {
         ctx.Response.ContentType = "application/json; charset=utf-8";
@@ -38,7 +71,7 @@ public static class HealthEndpoints
         {
             status = report.Status.ToString(),
             checks = report.Entries.ToDictionary(e => e.Key, e => new { status = e.Value.Status.ToString(), description = e.Value.Description }),
-        }));
+        }, Json));
     }
 }
 
@@ -92,5 +125,27 @@ public sealed class EmailHealthCheck(EmailSender email) : IHealthCheck
         if (s.HasProblem)
             return HealthCheckResult.Degraded($"E-Mail-Versand gestört: {s.Retrying} Nachricht(en) in Wiederholung, {s.AbandonedLast24h} in 24 h aufgegeben");
         return HealthCheckResult.Healthy(s.Waiting > 0 ? $"{s.Waiting} Nachricht(en) in Zustellung" : "E-Mail-Versand bereit");
+    }
+}
+
+/// <summary>Die tägliche Sicherung läuft: letzte Sicherung erfolgreich und höchstens 26 Stunden alt.</summary>
+public sealed class BackupHealthCheck(DatabaseBackupService backup, TimeProvider time) : IHealthCheck
+{
+    public static readonly TimeSpan MaxAge = TimeSpan.FromHours(26);
+
+    public Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken ct = default)
+    {
+        var s = backup.GetStatus();
+        var now = time.GetUtcNow().UtcDateTime;
+        return Task.FromResult(
+            !s.Enabled ? HealthCheckResult.Healthy("Sicherung abgeschaltet")
+            : s.LastError is not null ? HealthCheckResult.Degraded("Letzte Sicherung fehlgeschlagen")
+            : s.LastBackupUtc is null
+                ? now - s.StartedUtc < TimeSpan.FromHours(1)
+                    ? HealthCheckResult.Healthy("Noch keine Sicherung, folgt in Kürze")
+                    : HealthCheckResult.Degraded("Keine Sicherung vorhanden")
+            : now - s.LastBackupUtc > MaxAge
+                ? HealthCheckResult.Degraded($"Letzte Sicherung vor {(now - s.LastBackupUtc.Value).TotalHours:0} h")
+                : HealthCheckResult.Healthy($"Letzte Sicherung {s.LastBackupUtc.Value.ToLocalTime():dd.MM.yyyy HH:mm}"));
     }
 }

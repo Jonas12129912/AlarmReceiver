@@ -1,0 +1,249 @@
+@page "/admin/health"
+@attribute [Authorize(Roles = Roles.Administrator)]
+@implements IDisposable
+@using AlarmReceiver.Health
+@using Microsoft.Extensions.Diagnostics.HealthChecks
+@inject HealthCheckService HealthChecks
+@inject DatabaseBackupService Backup
+@inject SystemdWatchdog Watchdog
+@inject AlarmProcessor Processor
+@inject NavigationManager Navigation
+@inject Microsoft.AspNetCore.Hosting.Server.IServer Server
+
+<PageTitle>Zustand – AlarmReceiver</PageTitle>
+<AdminNav />
+<h2>Zustand</h2>
+
+<div class="cols">
+    <div class="card grow">
+        <div class="headline">
+            <h3>
+                <span class="lamp big @HealthEndpoints.Lamp(_report?.Status)"></span>
+                Gesamtzustand: @(_report is null ? "wird geprüft …" : HealthEndpoints.StatusText(_report.Status))
+            </h3>
+            <span class="muted small">geprüft @_checkedAt.ToString("HH:mm:ss")</span>
+        </div>
+        @if (_report is not null)
+        {
+            <table class="grid">
+                <thead><tr><th>Prüfung</th><th>Zustand</th><th>Ergebnis</th><th>Dauer</th></tr></thead>
+                <tbody>
+                    @foreach (var (name, entry) in _report.Entries)
+                    {
+                        <tr class="@(entry.Status == HealthStatus.Unhealthy ? "ev-critical" : entry.Status == HealthStatus.Degraded ? "ev-warn" : "")">
+                            <td>@HealthEndpoints.Title(name)</td>
+                            <td><span class="lamp @HealthEndpoints.Lamp(entry.Status)"></span> @HealthEndpoints.StatusText(entry.Status)</td>
+                            <td>
+                                @entry.Description
+                                @if (entry.Exception is { } ex)
+                                {
+                                    <div class="muted small">@ex.Message</div>
+                                }
+                            </td>
+                            <td class="muted small">@entry.Duration.TotalMilliseconds.ToString("0") ms</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+        <div class="actions">
+            <button class="btn" @onclick="CheckAsync" disabled="@_checking">Jetzt prüfen</button>
+            <span class="muted small">
+                Wird alle 30 s aktualisiert. Für externe Überwachung: <a href="/health" target="_blank">/health</a>
+                (ohne Anmeldung, nur Zustände ohne Fehlertexte; HTTP 503 bei „gestört“).
+            </span>
+        </div>
+    </div>
+
+    <div class="card">
+        <h3>System</h3>
+        <table class="grid compact">
+            <tbody>
+                <tr><th>Version</th><td>@Version</td></tr>
+                <tr><th>Gestartet</th><td>@Format.LocalTime(Processor.StartedUtc) (seit @Uptime)</td></tr>
+                <tr><th>Betriebsart</th><td>@Mode</td></tr>
+                <tr><th>Plattform</th><td>@System.Runtime.InteropServices.RuntimeInformation.OSDescription, .NET @Environment.Version</td></tr>
+                <tr><th>Datenverzeichnis</th><td class="mono small">@Backup.Options.DataDirectory</td></tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<div class="card">
+    <h3>Sicherung</h3>
+    @if (!Backup.Options.Enabled)
+    {
+        <p class="muted">Die tägliche Sicherung ist abgeschaltet (<span class="mono">AlarmReceiver:Backup:Enabled</span>).</p>
+    }
+    else
+    {
+        <p class="muted">
+            Täglich um @Backup.Options.Time.ToString("HH\\:mm") Uhr, die letzten @Backup.Options.Keep Sicherungen bleiben erhalten.
+            Ziel: <span class="mono">@Backup.Options.TargetDirectory</span>
+        </p>
+    }
+    @if (_backups.Count == 0)
+    {
+        <p>Noch keine Sicherung vorhanden.</p>
+    }
+    else
+    {
+        <table class="grid compact">
+            <thead><tr><th>Datei</th><th>Erstellt</th><th>Größe</th></tr></thead>
+            <tbody>
+                @foreach (var f in _backups)
+                {
+                    <tr><td class="mono">@f.Name</td><td>@Format.LocalTime(f.LastWriteTimeUtc)</td><td>@Size(f.Length)</td></tr>
+                }
+            </tbody>
+        </table>
+    }
+    <div class="actions">
+        <button class="btn" @onclick="BackupNowAsync" disabled="@_backingUp">@(_backingUp ? "Sicherung läuft …" : "Jetzt sichern")</button>
+        @if (IsHttps)
+        {
+            @* normales Formular: der Browser lädt die ZIP-Datei herunter, die Seite bleibt stehen *@
+            <form method="post" action="/admin/backup/download">
+                <AntiforgeryToken />
+                <button class="btn" type="submit" title="Erstellt sofort eine Sicherung und lädt sie herunter">Sicherung erstellen und herunterladen</button>
+            </form>
+        }
+        else
+        {
+            <button class="btn" disabled>Sicherung erstellen und herunterladen</button>
+            <span class="muted small">
+                nur über HTTPS@(HttpsUrl is { } url ? ": " : ".")
+                @if (HttpsUrl is { } link) { <a href="@link">@link</a> }
+            </span>
+        }
+    </div>
+    @if (_backupMessage is not null)
+    {
+        <div class="alert @(_backupOk ? "ok" : "error")">@_backupMessage</div>
+    }
+    <p class="muted small">
+        Die Sicherungen enthalten Datenbank, Schlüsselring und HTTPS-Zertifikat – heruntergeladene Dateien entsprechend
+        sicher aufbewahren; jeder Download wird protokolliert. Zurückspielen im Notfall: siehe
+        <span class="mono">NOTFALL-WIEDERHERSTELLUNG.md</span> im Programmordner. Für den Ausfall des Servers den Ordner
+        regelmäßig auf ein anderes System kopieren oder einen anderen Datenträger als Ziel einstellen.
+    </p>
+</div>
+
+@code {
+    private HealthReport? _report;
+    private DateTime _checkedAt = DateTime.Now;
+    private bool _checking;
+    private IReadOnlyList<FileInfo> _backups = [];
+    private bool _backingUp;
+    private bool _backupOk;
+    private string? _backupMessage;
+    private readonly CancellationTokenSource _cts = new();
+
+    private static readonly string Version =
+        typeof(Program).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+            .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion
+        ?? typeof(Program).Assembly.GetName().Version?.ToString() ?? "–";
+
+    protected override async Task OnInitializedAsync()
+    {
+        _backups = Backup.List();
+        await CheckAsync();
+        _ = RefreshLoopAsync();
+    }
+
+    private async Task RefreshLoopAsync()
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(30));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(_cts.Token))
+                await InvokeAsync(CheckAsync);
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    private async Task CheckAsync()
+    {
+        _checking = true;
+        try
+        {
+            _report = await HealthChecks.CheckHealthAsync(_cts.Token);
+            _checkedAt = DateTime.Now;
+            _backups = Backup.List();
+        }
+        catch (OperationCanceledException) { }
+        finally
+        {
+            _checking = false;
+        }
+        StateHasChanged();
+    }
+
+    private async Task BackupNowAsync()
+    {
+        _backingUp = true;
+        _backupMessage = null;
+        StateHasChanged();
+        try
+        {
+            var file = await Backup.CreateAsync(_cts.Token);
+            _backupOk = true;
+            _backupMessage = $"Sicherung erstellt: {Path.GetFileName(file)}";
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _backupOk = false;
+            _backupMessage = "Sicherung fehlgeschlagen: " + ex.Message;
+        }
+        finally
+        {
+            _backingUp = false;
+        }
+        await CheckAsync();
+    }
+
+    private bool IsHttps => Navigation.BaseUri.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Diese Seite über den HTTPS-Endpunkt des Servers (gleicher Rechnername, HTTPS-Port).</summary>
+    private string? HttpsUrl
+    {
+        get
+        {
+            var https = Server.Features.Get<Microsoft.AspNetCore.Hosting.Server.Features.IServerAddressesFeature>()?.Addresses
+                .FirstOrDefault(a => a.StartsWith("https://", StringComparison.OrdinalIgnoreCase));
+            if (https is null || !Uri.TryCreate(https.Replace("0.0.0.0", "localhost").Replace("[::]", "localhost").Replace("+", "localhost").Replace("*", "localhost"), UriKind.Absolute, out var addr))
+                return null;
+            return new UriBuilder(Navigation.Uri) { Scheme = "https", Port = addr.Port }.Uri.ToString();
+        }
+    }
+
+    private string Mode
+    {
+        get
+        {
+            if (OperatingSystem.IsWindows() && Microsoft.Extensions.Hosting.WindowsServices.WindowsServiceHelpers.IsWindowsService())
+                return "Windows-Dienst";
+            if (Microsoft.Extensions.Hosting.Systemd.SystemdHelpers.IsSystemdService())
+                return Watchdog.Interval is { } i ? $"systemd-Dienst, Watchdog aktiv (Meldung alle {i.TotalSeconds:0} s)" : "systemd-Dienst, ohne Watchdog";
+            return "Konsole (kein Dienst)";
+        }
+    }
+
+    private string Uptime
+    {
+        get
+        {
+            var t = DateTime.UtcNow - Processor.StartedUtc;
+            return t.TotalDays >= 1 ? $"{(int)t.TotalDays} d {t.Hours} h" : t.TotalHours >= 1 ? $"{(int)t.TotalHours} h {t.Minutes} min" : $"{t.Minutes} min";
+        }
+    }
+
+    private static string Size(long bytes) =>
+        bytes >= 1024 * 1024 ? $"{bytes / 1024d / 1024:0.0} MB" : $"{Math.Max(1, bytes / 1024)} KB";
+
+    public void Dispose()
+    {
+        _cts.Cancel();
+        _cts.Dispose();
+    }
+}

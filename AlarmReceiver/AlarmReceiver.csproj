@@ -29,6 +29,11 @@
     <EmbeddedResource Include="Ui\Fonts\*.ttf" LogicalName="AlarmReceiver.Ui.Fonts.%(Filename)%(Extension)" />
   </ItemGroup>
 
+  <!-- Notfallanleitung jeder Veröffentlichung beilegen, damit sie auch ohne Zugriff auf das Repository vorliegt -->
+  <ItemGroup>
+    <None Include="..\docs\notfall-wiederherstellung.md" Link="NOTFALL-WIEDERHERSTELLUNG.md" CopyToPublishDirectory="PreserveNewest" CopyToOutputDirectory="Never" />
+  </ItemGroup>
+
   <!-- Linux-Veröffentlichung: Installationsskript und Unit-Datei unter deploy/linux mitliefern -->
   <ItemGroup Condition="$(RuntimeIdentifier.StartsWith('linux'))">
     <None Include="..\deploy\linux\*" Link="deploy\linux\%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" CopyToOutputDirectory="Never" />

@@ -55,6 +55,19 @@ else
 builder.Services.AddSingleton<ISecretProtector, DataProtectionSecretProtector>();
 
 builder.Services.AddAlarmReceiverCore(connectionString, dataDir);
+
+var backup = builder.Configuration.GetSection("AlarmReceiver:Backup").Get<BackupOptions>() ?? new BackupOptions();
+backup.DataDirectory = dataDir;
+if (!string.IsNullOrWhiteSpace(backup.Directory))
+{
+    backup.Directory = Path.GetFullPath(backup.Directory, builder.Environment.ContentRootPath);
+    Directory.CreateDirectory(backup.Directory);
+    // eigener Zielordner enthält den Schlüsselring: dieselben Rechte wie das Datenverzeichnis
+    if (OperatingSystem.IsWindows()) dataDirAclProblem ??= DataDirectoryAcl.Restrict(backup.Directory);
+}
+builder.Services.AddSingleton(backup);
+builder.Services.AddSingleton<DatabaseBackupService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<DatabaseBackupService>());
 builder.Services.AddVds2465Module(builder.Configuration);
 builder.Services.AddAlarmReceiverHealth();
 
@@ -121,6 +134,17 @@ app.MapGet("/branding/logo", async (BrandingService branding, HttpContext ctx) =
 app.MapGet("/api/events.csv", EventExport.ExportCsvAsync).RequireAuthorization();
 app.MapGet("/api/events.xlsx", EventExport.ExportXlsxAsync).RequireAuthorization();
 app.MapGet("/api/events.pdf", EventExport.ExportPdfAsync).RequireAuthorization();
+// Sofort-Sicherung erstellen und herunterladen (Administration → Zustand): vollständiger Datenexport inkl. Schlüsselring,
+// daher nur Administratoren, nur per HTTPS, mit Antiforgery-Prüfung und protokolliert.
+app.MapPost("/admin/backup/download", async (HttpContext ctx, IAntiforgery antiforgery, DatabaseBackupService backup, ILogger<DatabaseBackupService> logger) =>
+{
+    if (!await antiforgery.IsRequestValidAsync(ctx)) return Results.BadRequest("Ungültige Anfrage, bitte die Seite neu laden.");
+    if (!ctx.Request.IsHttps) return Results.BadRequest("Die Sicherung kann nur über HTTPS heruntergeladen werden.");
+    var file = await backup.CreateAsync(ctx.RequestAborted);
+    logger.LogWarning("Sicherung {File} von {User} ({Remote}) heruntergeladen",
+        Path.GetFileName(file), ctx.User.Identity?.Name, ctx.Connection.RemoteIpAddress);
+    return Results.File(file, "application/zip", Path.GetFileName(file));
+}).RequireAuthorization(p => p.RequireRole(Roles.Administrator));
 app.MapGet("/api/traces/{name}", (string name, TelegramTrace trace) =>
 {
     // nur Dateien des Mitschnittverzeichnisses, keine Pfadangaben

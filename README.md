@@ -237,8 +237,28 @@ Gilt für Windows und Linux:
   `Unhealthy` – geeignet für externe Überwachung. Die Antwort enthält nur Zustände und Zähler, keine Objektdaten.
 - **Datenbanksicherung bei Updates:** Stehen beim Start Datenbankmigrationen an, wird die Datenbank vorher nach
   `<Datenverzeichnis>/backups/vor-migration-<Zeit>-<Migration>.db` gesichert; schlägt das fehl, startet der Dienst
-  nicht. Die Sicherungen werden nicht automatisch gelöscht. Laufende Sicherungen von Datenbank und Schlüsselring
-  ersetzt das nicht.
+  nicht. Diese Sicherungen werden nicht automatisch gelöscht.
+- **Tägliche Sicherung:** Jeden Tag um 02:30 Uhr (Ortszeit) entsteht `<Datenverzeichnis>/backups/sicherung-<Zeit>.zip`
+  mit einer konsistenten Kopie der Datenbank (im laufenden Betrieb), dem Schlüsselring, dem HTTPS-Zertifikat und der
+  Eventcodetabelle; Diagnose-Mitschnitte nicht. Die letzten 14 Sicherungen bleiben erhalten. War der Dienst zur
+  Sicherungszeit nicht aktiv, wird zwei Minuten nach dem Start nachgesichert. `/health` (Prüfung `sicherung`) meldet
+  eine fehlgeschlagene oder über 26 Stunden alte Sicherung. Einstellungen:
+
+  ```json
+  "AlarmReceiver": { "Backup": { "Enabled": true, "Time": "02:30", "Keep": 14, "Directory": "" } }
+  ```
+
+  Unter Administration → Zustand lassen sich die Sicherungen einsehen, sofort erstellen („Jetzt sichern“) oder sofort
+  erstellen und herunterladen – das Herunterladen nur für Administratoren, nur über HTTPS und mit Eintrag im Log
+  (Benutzer, IP-Adresse), da die Datei alle Daten einschließlich Schlüsselring enthält.
+  `Directory` leer = `backups` im Datenverzeichnis. Die Sicherungen liegen auf demselben Datenträger wie die Daten –
+  für den Ausfall des Servers einen anderen Datenträger als `Directory` wählen oder den Ordner regelmäßig auf ein
+  anderes System kopieren.
+- **Wiederherstellung im Notfall:** Schritt-für-Schritt-Anleitung für denselben oder einen neuen Server und für die
+  Rückkehr nach einem fehlgeschlagenen Update in [docs/notfall-wiederherstellung.md](docs/notfall-wiederherstellung.md);
+  sie liegt jeder Veröffentlichung als `NOTFALL-WIEDERHERSTELLUNG.md` bei. Wichtig vorab: Der Schlüsselring ist unter
+  Windows per DPAPI an den Rechner gebunden, unter Linux gegebenenfalls an das Schlüsselring-Zertifikat – für einen
+  neuen Linux-Server die Sicherungskopie des Zertifikats bereithalten.
 
 ## Betrieb unter Windows
 
@@ -288,6 +308,10 @@ Befehl für den Rollback.
   außer dem Datenverzeichnis ist das Dateisystem für den Dienst schreibgeschützt.
 - Watchdog: Der Dienst meldet sich alle 30 s bei systemd, solange die Meldungsverarbeitung antwortet. Bleibt die
   Meldung 60 s aus, beendet systemd den Dienst und startet ihn neu (`WatchdogSec=` in der Unit).
+- Eigener Sicherungsordner außerhalb von `/var/lib/alarmreceiver`: Die Unit erlaubt nur dort Schreibzugriffe; den
+  Ordner per `systemctl edit alarmreceiver` freigeben, z. B.
+  `Environment=AlarmReceiver__Backup__Directory=/srv/sicherung` und `ReadWritePaths=/srv/sicherung`
+  (Ordner vorher anlegen, Eigentümer `alarmreceiver`, Rechte 0700).
 - Einstellungen nicht in `/opt/alarmreceiver/appsettings.json` ändern (wird beim Update überschrieben), sondern in
   `/opt/alarmreceiver/appsettings.Production.json` oder per `systemctl edit alarmreceiver` als Umgebungsvariable,
   z. B. `Environment=Kestrel__Endpoints__Http__Url=http://0.0.0.0:8080`.

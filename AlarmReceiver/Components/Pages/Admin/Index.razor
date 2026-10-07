@@ -1,10 +1,32 @@
 @page "/admin"
 @attribute [Authorize(Roles = Roles.Administrator)]
+@using AlarmReceiver.Health
+@using Microsoft.Extensions.Diagnostics.HealthChecks
+@inject HealthCheckService HealthChecks
 
 <PageTitle>Administration – AlarmReceiver</PageTitle>
 <AdminNav />
 
+<a class="card admincard" href="/admin/health">
+    <h3><span class="lamp big @HealthEndpoints.Lamp(_report?.Status)"></span> Zustand: @(_report is null ? "wird geprüft …" : HealthEndpoints.StatusText(_report.Status))</h3>
+    @if (_report is not null)
+    {
+        var problems = _report.Entries.Where(e => e.Value.Status != HealthStatus.Healthy).ToList();
+        <p class="muted">
+            @if (problems.Count == 0)
+            {
+                @:Alle Prüfungen in Ordnung (Meldungsverarbeitung, Empfang, E-Mail-Versand, Sicherung).
+            }
+            else
+            {
+                @string.Join(" · ", problems.Select(p => $"{HealthEndpoints.Title(p.Key)}: {p.Value.Description}"))
+            }
+        </p>
+    }
+</a>
+
 <div class="admingrid">
+    <a class="card admincard" href="/admin/health"><h3>Zustand</h3><p class="muted">Prüfungen, Systeminformationen und Sicherungen.</p></a>
     <a class="card admincard" href="/admin/receivers"><h3>Empfang</h3><p class="muted">Empfangsmodule, Ports und Telegrammmitschnitt.</p></a>
     <a class="card admincard" href="/admin/email"><h3>E-Mail-Versand</h3><p class="muted">SMTP-Server, Absender und Test-E-Mail.</p></a>
     <a class="card admincard" href="/admin/sms"><h3>SMS-Versand</h3><p class="muted">In Vorbereitung.</p></a>
@@ -14,3 +36,9 @@
     <a class="card admincard" href="/admin/users"><h3>Benutzer</h3><p class="muted">Anmeldungen und Rollen der Weboberfläche.</p></a>
     <a class="card admincard" href="/admin/api"><h3>API</h3><p class="muted">Zugänge für das Kundenportal.</p></a>
 </div>
+
+@code {
+    private HealthReport? _report;
+
+    protected override async Task OnInitializedAsync() => _report = await HealthChecks.CheckHealthAsync();
+}

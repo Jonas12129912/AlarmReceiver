@@ -10,6 +10,9 @@ namespace AlarmReceiver.Health;
 /// </summary>
 public sealed class SystemdWatchdog(IServiceProvider services, HealthCheckService health, ILogger<SystemdWatchdog> logger) : BackgroundService
 {
+    /// <summary>Meldeabstand, wenn der Watchdog aktiv ist, sonst null.</summary>
+    public TimeSpan? Interval { get; private set; }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         // UseSystemd() registriert den Notifier nur beim Start durch systemd.
@@ -17,6 +20,7 @@ public sealed class SystemdWatchdog(IServiceProvider services, HealthCheckServic
             || !long.TryParse(Environment.GetEnvironmentVariable("WATCHDOG_USEC"), out var usec) || usec <= 0) return;
 
         var interval = TimeSpan.FromMicroseconds(usec / 2.0);
+        Interval = interval;
         logger.LogInformation("systemd-Watchdog aktiv, Meldung alle {Seconds:0} s", interval.TotalSeconds);
         var wasHealthy = true;
         using var timer = new PeriodicTimer(interval);
