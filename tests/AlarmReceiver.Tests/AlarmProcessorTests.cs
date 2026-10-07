@@ -235,6 +235,52 @@ public sealed class AlarmProcessorTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Administrator_can_reset_an_active_line_without_notification()
+    {
+        var admin = new AuditActor("tkoch", "10.0.0.5");
+        await SubmitAsync(new LineSignal(1, true, null, "Bewegungsmelder 3", "Einbruch"));
+        Assert.Null(await _processor.ResetLineAsync(_siteId, 1, admin));
+
+        await using var db = _factory.CreateDbContext();
+        Assert.False((await db.Lines.SingleAsync(l => l.SiteId == _siteId && l.Number == 1)).IsActive);
+        var restored = await db.Events.SingleAsync(e => e.Kind == EventKind.LineRestored);
+        Assert.Equal(("Manuell zurückgesetzt von tkoch", EventSeverity.Normal, "Einbruch Halle"), (restored.Details!, restored.Severity, restored.ConfiguredText!));
+        Assert.Equal(1, await db.Outbox.CountAsync()); // nur die Alarmmail, keine Rücksetzungsmail
+
+        var audit = await db.Audit.SingleAsync();
+        Assert.Equal(("tkoch", "10.0.0.5", "Linien", _siteId), (audit.Actor, audit.Remote, audit.Area, audit.SiteId!.Value));
+        Assert.Contains("Linie 1 „Einbruch Halle“ manuell zurückgesetzt", audit.Action);
+        Assert.Contains("war ausgelöst seit", audit.Details);
+    }
+
+    [Fact]
+    public async Task Reset_clears_all_conditions_of_line_0_and_refuses_arm_state_and_idle_lines()
+    {
+        await using (var db = _factory.CreateDbContext())
+        {
+            db.Lines.Add(new Line { SiteId = _siteId, Number = 0, Type = LineType.Fault, Text = "Störung ÜE" });
+            await db.SaveChangesAsync();
+        }
+        await SubmitAsync(
+            new LineSignal(0, true, null, null, "Netz", IsDeviceMessage: true, DeviceCondition: "10:0:32"),
+            new LineSignal(0, true, null, null, "Akku", IsDeviceMessage: true, DeviceCondition: "10:0:33"),
+            new LineSignal(2, true, true, null, "scharf"));
+
+        Assert.Null(await _processor.ResetLineAsync(_siteId, 0, AuditActor.System));
+        await using (var db = _factory.CreateDbContext())
+        {
+            var line0 = await db.Lines.SingleAsync(l => l.SiteId == _siteId && l.Number == 0);
+            Assert.False(line0.IsActive);
+            Assert.Null(line0.ActiveConditions);
+            Assert.Contains("10:0:32, 10:0:33", (await db.Audit.SingleAsync()).Details);
+        }
+
+        Assert.NotNull(await _processor.ResetLineAsync(_siteId, 2, AuditActor.System)); // Scharf/Unscharf
+        Assert.NotNull(await _processor.ResetLineAsync(_siteId, 4, AuditActor.System)); // bereits in Ruhe
+        Assert.NotNull(await _processor.ResetLineAsync(_siteId, 99, AuditActor.System)); // gibt es nicht
+    }
+
+    [Fact]
     public async Task Shutdown_of_the_panel_does_not_hang_on_line_0()
     {
         await using (var db = _factory.CreateDbContext())

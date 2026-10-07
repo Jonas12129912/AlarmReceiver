@@ -1,6 +1,9 @@
 @implements IDisposable
 @inject IDbContextFactory<AlarmDbContext> DbFactory
 @inject LiveUpdates Live
+@inject AlarmProcessor Processor
+@inject CurrentActor Actor
+@inject AuthenticationStateProvider Auth
 
 <div class="cols">
     <div class="card">
@@ -45,7 +48,7 @@
             }
         </div>
         <table class="grid compact">
-            <thead><tr><th>Nr.</th><th>Typ</th>@if (_areas.Count > 1) { <th>Bereich</th> }<th>Text</th><th>Zustand</th><th>Seit</th><th>Übertragener Text</th></tr></thead>
+            <thead><tr><th>Nr.</th><th>Typ</th>@if (_areas.Count > 1) { <th>Bereich</th> }<th>Text</th><th>Zustand</th><th>Seit</th><th>Übertragener Text</th>@if (_isAdmin) { <th></th> }</tr></thead>
             <tbody>
                 @foreach (var l in _lines.Where(l => l.LastChangeUtc != null || l.IsActive))
                 {
@@ -57,10 +60,29 @@
                         <td>@(l.Type == LineType.ArmState ? (l.IsActive ? "scharf" : "unscharf") + (l.ArmViolation ? " ⚠" : "") : l.IsActive ? "ausgelöst" : "Ruhe")</td>
                         <td>@Format.LocalTime(l.LastChangeUtc)</td>
                         <td>@l.LastTransmittedText</td>
+                        @if (_isAdmin)
+                        {
+                            <td class="nowrap">
+                                @if (l.IsActive && l.Type != LineType.ArmState)
+                                {
+                                    @if (_confirmReset == l.Number)
+                                    {
+                                        <span class="small">Wirklich zurücksetzen?</span>
+                                        <button class="btn small danger" @onclick="() => ResetAsync(l.Number)">Ja</button>
+                                        <button class="btn small" @onclick="() => _confirmReset = null">Nein</button>
+                                    }
+                                    else
+                                    {
+                                        <button class="btn small" title="Linie manuell in Ruhe setzen, z. B. wenn die Zentrale keine Rücksetzung sendet (ohne Benachrichtigung, wird protokolliert)" @onclick="() => _confirmReset = l.Number">Zurücksetzen</button>
+                                    }
+                                }
+                            </td>
+                        }
                     </tr>
                 }
             </tbody>
         </table>
+        @if (_resetError is not null) { <div class="alert error">@_resetError</div> }
     </div>
 </div>
 
@@ -80,10 +102,14 @@
     private List<(string? Label, string Text)> _today = [];
     private readonly Dictionary<(PathRole, int), PathAvailability.Result> _availability = [];
     private volatile bool _dirty;
+    private bool _isAdmin;
+    private int? _confirmReset;
+    private string? _resetError;
     private readonly CancellationTokenSource _cts = new();
 
     protected override async Task OnInitializedAsync()
     {
+        _isAdmin = (await Auth.GetAuthenticationStateAsync()).User.IsInRole(Roles.Administrator);
         await LoadAsync();
         Live.StateChanged += OnChange;
         _ = LoopAsync();
@@ -142,6 +168,19 @@
         var primaryFailed = _paths.Any(x => x.Role == PathRole.Primary && x.IsFailed);
         var eff = p.EffectiveTestIntervalSeconds(primaryFailed);
         return Format.Interval(eff) + (eff != p.TestIntervalSeconds ? " (Primärausfall)" : "");
+    }
+
+    private async Task ResetAsync(int lineNumber)
+    {
+        _confirmReset = null;
+        // Rolle auch beim Ausführen prüfen, nicht nur beim Anzeigen des Knopfes
+        if (!(await Auth.GetAuthenticationStateAsync()).User.IsInRole(Roles.Administrator))
+        {
+            _resetError = "Nur Administratoren können Linien zurücksetzen.";
+            return;
+        }
+        _resetError = await Processor.ResetLineAsync(Site.Id, lineNumber, await Actor.GetAsync());
+        await LoadAsync();
     }
 
     public void Dispose()

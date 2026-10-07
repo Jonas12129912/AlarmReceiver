@@ -137,6 +137,42 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
 
     public TransmitterConfig? FindBySecurIpIdentifier(long identifier) => _directory.FindBySecurIpIdentifier(identifier);
 
+    /// <summary>
+    /// Setzt eine ausgelöste Meldelinie manuell in Ruhe, z. B. wenn die Zentrale keine Rücksetzung sendet. Bei Linie 0
+    /// werden alle gemerkten Störungen gelöscht. Keine Benachrichtigung (keine Rücksetzung aus dem Objekt); meldet die
+    /// Zentrale den Zustand erneut, gilt wieder dieser.
+    /// </summary>
+    /// <returns>Fehlermeldung oder null.</returns>
+    public async Task<string?> ResetLineAsync(int siteId, int lineNumber, AuditActor actor, CancellationToken ct = default)
+    {
+        string? error = null;
+        await RunAsync(async ctx =>
+        {
+            var site = await ctx.Db.Sites.Include(s => s.Areas).FirstOrDefaultAsync(s => s.Id == siteId, ctx.Ct);
+            var line = site is null ? null : await ctx.Db.Lines.FirstOrDefaultAsync(l => l.SiteId == siteId && l.Number == lineNumber, ctx.Ct);
+            if (site is null || line is null) { error = "Die Linie existiert nicht mehr."; return; }
+            if (line.Type == LineType.ArmState) { error = "Scharf/Unscharf-Linien können nicht zurückgesetzt werden."; return; }
+            if (!line.IsActive) { error = "Die Linie ist bereits in Ruhe."; return; }
+
+            var since = line.LastChangeUtc is { } t ? TimeZoneInfo.ConvertTimeFromUtc(t, ctx.TimeZone).ToString("dd.MM.yyyy HH:mm:ss") : "unbekannt";
+            var conditions = line.ActiveConditions;
+            line.IsActive = false;
+            line.ActiveConditions = null;
+            line.LastChangeUtc = ctx.NowUtc;
+
+            ctx.AddEvent(new AlarmEvent
+            {
+                Kind = EventKind.LineRestored, SiteId = site.Id, SiteName = site.Name, LineNumber = line.Number, LineType = line.Type,
+                AreaName = AreaName(site, line), ConfiguredText = line.Text, Severity = EventSeverity.Normal,
+                Details = $"Manuell zurückgesetzt von {actor.Name}",
+            });
+            ctx.StateChanged = true;
+            Audit.Add(ctx.Db, actor, "Linien", $"Linie {line.Number} „{line.Text}“ manuell zurückgesetzt", ctx.NowUtc, site,
+                $"war ausgelöst seit {since}" + (conditions is null ? "" : $"; gemerkte Störungen: {conditions.Replace(";", ", ")}"));
+        }, ct);
+        return error;
+    }
+
     public async Task StoreSecurIpMasterKeyAsync(int siteId, byte[] masterKey, CancellationToken ct)
     {
         await RunAsync(async ctx =>

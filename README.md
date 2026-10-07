@@ -138,7 +138,7 @@ VdS-SecurIP (VdS 2465 Teile 2–5) vorgeschrieben.
 
 ## Rollen
 
-- **Administrator**: gesamte Konfiguration (Objekte, Wege, Linien, Benachrichtigung, Zeitpläne) und „Administration“ (Empfang, E-Mail-/SMS-Versand, Vorlagen, Eventcodes, Benutzer, API)
+- **Administrator**: gesamte Konfiguration (Objekte, Wege, Linien, Benachrichtigung, Zeitpläne) und „Administration“ (Empfang, E-Mail-/SMS-Versand, Vorlagen, Eventcodes, Benutzer, API); ausgelöste Meldelinien manuell zurücksetzen (Objekt → Status, z. B. wenn die Zentrale keine Rücksetzung sendet; ohne Benachrichtigung, wird protokolliert)
 - **Bediener**: Kalenderabweichungen je Objekt, Feiertage, Ansichten (über „Ansichten verwalten“ in der Übersicht), Benachrichtigungen (Versand und Warteschlange)
 - **Nur Lesen**: Übersicht, Objektstatus, Meldungen
 
