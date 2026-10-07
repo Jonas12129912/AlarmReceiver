@@ -251,6 +251,10 @@ sc.exe start AlarmReceiver
 
 - Daten (Datenbank, Schlüsselring): `%ProgramData%\AlarmReceiver` bzw. `AlarmReceiver:DataDirectory`.
   AES-Schlüssel und SMTP-Passwort sind per ASP.NET Data Protection (DPAPI, Maschinenebene) geschützt – Schlüsselring mitsichern.
+- Rechte: Beim Start erhält das Datenverzeichnis eigene, nicht von `%ProgramData%` geerbte Rechte – nur SYSTEM,
+  Administratoren und das Dienstkonto (sonst könnten alle angemeldeten Benutzer Datenbank und Schlüsselring lesen
+  und, da DPAPI auf Maschinenebene schützt, auch AES-Schlüssel und SMTP-Passwort entschlüsseln). Gelingt das nicht,
+  steht eine Warnung im Ereignisprotokoll.
 - Die Windows-Dienststeuerung startet den Dienst nur nach einem Absturz neu; eine hängende Meldungsverarbeitung zeigt
   `/health` an (für externe Überwachung).
 - Firewall: Web-Ports (5080, 5443) sowie die VdS-Empfangsports freigeben.

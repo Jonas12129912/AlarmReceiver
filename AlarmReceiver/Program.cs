@@ -30,6 +30,8 @@ if (string.IsNullOrWhiteSpace(dataDir))
         : "/var/lib/alarmreceiver";
 dataDir = Path.GetFullPath(dataDir, builder.Environment.ContentRootPath);
 Directory.CreateDirectory(dataDir);
+// Unter Linux schützen StateDirectoryMode/UMask der Unit bzw. KeyRingProtection das Verzeichnis.
+var dataDirAclProblem = OperatingSystem.IsWindows() ? DataDirectoryAcl.Restrict(dataDir) : null;
 
 // HTTPS: ohne eigenes Standardzertifikat (Kestrel:Certificates:Default) das selbstsignierte Erstzertifikat verwenden;
 // ein Zertifikat direkt am Endpunkt hat ohnehin Vorrang.
@@ -76,6 +78,8 @@ builder.Services.AddHttpContextAccessor();
 builder.Services.AddRazorComponents().AddInteractiveServerComponents();
 
 var app = builder.Build();
+
+if (dataDirAclProblem is not null) app.Logger.LogWarning("{Problem}", dataDirAclProblem);
 
 await DatabaseInitializer.InitializeAsync(
     app.Services.GetRequiredService<IDbContextFactory<AlarmDbContext>>(),
