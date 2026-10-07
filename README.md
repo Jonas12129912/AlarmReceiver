@@ -221,6 +221,25 @@ Versendete und wartende Benachrichtigungen aller Versandwege listet die Seite �
 - Rücksetzungen gesammelter Linien werden bis zum Versand der Sammelnachricht zurückgehalten.
 - Ansprechpartner ohne Sammeln werden unverändert sofort benachrichtigt.
 
+## Betrieb
+
+Gilt für Windows und Linux:
+
+- **Weboberfläche:** `https://<server>:5443` und `http://<server>:5080` (Kestrel-Endpunkte in `appsettings.json`).
+  Für HTTPS erzeugt die App beim ersten Start ein selbstsigniertes Zertifikat (50 Jahre gültig, für den
+  Rechnernamen, `localhost` und die Loopback-Adressen) unter `<Datenverzeichnis>/https/selbstsigniert.pfx`;
+  Browser warnen dafür. Für den Produktivbetrieb ein eigenes Zertifikat hinterlegen, das dann Vorrang hat:
+  `Kestrel:Certificates:Default:Path` (PFX) und ggf. `:Password`. Wer nur HTTPS anbieten will, entfernt den
+  Endpunkt `Http` (dann für Prüfungen `/health` über HTTPS abfragen).
+- **Zustand:** `GET /health` (ohne Anmeldung) liefert JSON mit dem Gesamtzustand und den Prüfungen `verarbeitung`
+  (Meldungsverarbeitung und Datenbank antworten), `empfang` (alle Empfangsmodule lauschen) und `email`
+  (keine aufgegebenen oder wiederholt fehlschlagenden E-Mails). HTTP 200 bei `Healthy`/`Degraded`, 503 bei
+  `Unhealthy` – geeignet für externe Überwachung. Die Antwort enthält nur Zustände und Zähler, keine Objektdaten.
+- **Datenbanksicherung bei Updates:** Stehen beim Start Datenbankmigrationen an, wird die Datenbank vorher nach
+  `<Datenverzeichnis>/backups/vor-migration-<Zeit>-<Migration>.db` gesichert; schlägt das fehl, startet der Dienst
+  nicht. Die Sicherungen werden nicht automatisch gelöscht. Laufende Sicherungen von Datenbank und Schlüsselring
+  ersetzt das nicht.
+
 ## Betrieb unter Windows
 
 ```powershell
@@ -232,35 +251,46 @@ sc.exe start AlarmReceiver
 
 - Daten (Datenbank, Schlüsselring): `%ProgramData%\AlarmReceiver` bzw. `AlarmReceiver:DataDirectory`.
   AES-Schlüssel und SMTP-Passwort sind per ASP.NET Data Protection (DPAPI, Maschinenebene) geschützt – Schlüsselring mitsichern.
-- Weboberfläche: `http://<server>:5080` (Kestrel-Konfiguration in `appsettings.json`; für HTTPS ein Zertifikat hinterlegen oder Reverse-Proxy nutzen).
-- Firewall: Web-Port sowie die VdS-Empfangsports freigeben.
+- Die Windows-Dienststeuerung startet den Dienst nur nach einem Absturz neu; eine hängende Meldungsverarbeitung zeigt
+  `/health` an (für externe Überwachung).
+- Firewall: Web-Ports (5080, 5443) sowie die VdS-Empfangsports freigeben.
 
 ## Betrieb unter Linux (Debian 13)
 
-Eigenständig veröffentlichen (keine .NET-Installation auf dem Server nötig) und als systemd-Dienst einrichten:
+Auf dem Build-Rechner eigenständig veröffentlichen (keine .NET-Installation auf dem Server nötig). Die
+Veröffentlichung enthält unter `deploy/linux` das Installationsskript und die Unit-Datei:
 
 ```bash
-dotnet publish AlarmReceiver -c Release -r linux-x64 --self-contained -o out   # auf dem Build-Rechner
-# auf dem Server als root:
-apt install libicu76
-cp -r out /opt/alarmreceiver
-useradd --system --no-create-home --shell /usr/sbin/nologin alarmreceiver
-cp deploy/linux/alarmreceiver.service /etc/systemd/system/
-systemctl daemon-reload && systemctl enable --now alarmreceiver
+dotnet publish AlarmReceiver -c Release -r linux-x64 --self-contained -o out
+```
+
+Den Ordner `out` auf den Server kopieren und dort als root ausführen:
+
+```bash
+bash out/deploy/linux/install.sh                  # Installation bzw. Update
+bash out/deploy/linux/install.sh --keyring-cert   # zusätzlich Zertifikat für den Schlüsselring (siehe unten)
+bash out/deploy/linux/install.sh --rollback       # vorherige Programmversion wiederherstellen
 journalctl -u alarmreceiver -f
 ```
 
-- Daten (Datenbank, Schlüsselring, Mitschnitte): `/var/lib/alarmreceiver` (legt systemd mit Rechten 0700 für den
-  Dienstbenutzer an) bzw. `AlarmReceiver:DataDirectory`. Die Unit ist gehärtet; außer dem Datenverzeichnis ist das
-  Dateisystem für den Dienst schreibgeschützt.
+Das Skript installiert bei Bedarf `libicu`, legt den Dienstbenutzer `alarmreceiver` an, kopiert das Programm nach
+`/opt/alarmreceiver` (bei einem Update bleibt die bisherige Version als `/opt/alarmreceiver.prev` erhalten, eine
+eigene `appsettings.Production.json` wird übernommen), richtet die Unit ein, startet den Dienst und wartet, bis
+`/health` antwortet (`HEALTH_URL` überschreibt die geprüfte Adresse). Startet die neue Version nicht, nennt es den
+Befehl für den Rollback.
+
+- Daten (Datenbank, Schlüsselring, Mitschnitte, HTTPS-Zertifikat, Sicherungen): `/var/lib/alarmreceiver` (legt
+  systemd mit Rechten 0700 für den Dienstbenutzer an) bzw. `AlarmReceiver:DataDirectory`. Die Unit ist gehärtet;
+  außer dem Datenverzeichnis ist das Dateisystem für den Dienst schreibgeschützt.
+- Watchdog: Der Dienst meldet sich alle 30 s bei systemd, solange die Meldungsverarbeitung antwortet. Bleibt die
+  Meldung 60 s aus, beendet systemd den Dienst und startet ihn neu (`WatchdogSec=` in der Unit).
 - Einstellungen nicht in `/opt/alarmreceiver/appsettings.json` ändern (wird beim Update überschrieben), sondern in
   `/opt/alarmreceiver/appsettings.Production.json` oder per `systemctl edit alarmreceiver` als Umgebungsvariable,
   z. B. `Environment=Kestrel__Endpoints__Http__Url=http://0.0.0.0:8080`.
-- Update: Dienst stoppen, `/opt/alarmreceiver` durch die neue Veröffentlichung ersetzen (eigene
-  `appsettings.Production.json` behalten), Dienst starten.
 - Schlüsselring: Ohne weitere Einrichtung sind die Schlüssel nur über die Dateirechte geschützt. Für einen Schutz wie
-  DPAPI unter Windows ein Zertifikat erzeugen und als systemd-Credential ablegen (verschlüsselt mit TPM2, falls
-  vorhanden, sonst mit dem Host-Schlüssel in `/var/lib/systemd/credential.secret`):
+  DPAPI unter Windows ein Zertifikat als systemd-Credential ablegen (verschlüsselt mit TPM2, falls vorhanden, sonst
+  mit dem Host-Schlüssel in `/var/lib/systemd/credential.secret`). Das erledigt `install.sh --keyring-cert`; die
+  Sicherungskopie des Zertifikats liegt danach unter `/root/alarmreceiver-keyring-<Zeit>.pfx`. Von Hand:
 
   ```bash
   umask 077
@@ -278,7 +308,7 @@ journalctl -u alarmreceiver -f
   später, obwohl verschlüsselte Schlüssel vorliegen, bricht der Dienst den Start mit einer Meldung im Journal ab.
   Ohne systemd lässt sich das Zertifikat mit `AlarmReceiver:KeyCertificate` (Pfad zur PFX-Datei) und optional
   `AlarmReceiver:KeyCertificatePassword` angeben.
-- Firewall (z. B. nftables/ufw): Web-Port sowie die VdS-Empfangsports freigeben.
+- Firewall (z. B. nftables/ufw): Web-Ports (5080, 5443) sowie die VdS-Empfangsports freigeben.
 
 ## Entwicklung
 

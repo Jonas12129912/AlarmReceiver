@@ -7,11 +7,15 @@ namespace AlarmReceiver.Core.Data;
 
 public static class DatabaseInitializer
 {
-    /// <summary>Führt Migrationen aus und legt Grunddaten an (Administrator, Empfangsports, Dashboard).</summary>
+    /// <summary>
+    /// Führt Migrationen aus und legt Grunddaten an (Administrator, Empfangsports, Dashboard). Stehen Migrationen für eine
+    /// bestehende Datenbank an, wird diese vorher nach <paramref name="backupDirectory"/> gesichert.
+    /// </summary>
     public static async Task InitializeAsync(IDbContextFactory<AlarmDbContext> factory, UserService users,
-        string initialAdminPassword, ILogger logger, CancellationToken ct = default)
+        string initialAdminPassword, ILogger logger, string? backupDirectory = null, CancellationToken ct = default)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
+        if (backupDirectory is not null) await BackupBeforeMigrationAsync(db, backupDirectory, logger, ct);
         await db.Database.MigrateAsync(ct);
         await db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;", ct);
 
@@ -55,6 +59,33 @@ public static class DatabaseInitializer
             db.SmtpSettings.Add(new SmtpSettings());
 
         await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>
+    /// Sichert eine bestehende Datenbank vor ausstehenden Migrationen. Einige Migrationen laufen nicht vollständig in
+    /// einer Transaktion; ein Abbruch kann die Datenbank halb migriert zurücklassen. Schlägt die Sicherung fehl, wird
+    /// nicht migriert.
+    /// </summary>
+    /// <returns>Pfad der Sicherung oder null, wenn keine nötig war.</returns>
+    public static async Task<string?> BackupBeforeMigrationAsync(AlarmDbContext db, string backupDirectory, ILogger logger, CancellationToken ct = default)
+    {
+        var pending = (await db.Database.GetPendingMigrationsAsync(ct)).ToList();
+        if (pending.Count == 0 || !(await db.Database.GetAppliedMigrationsAsync(ct)).Any()) return null;
+
+        Directory.CreateDirectory(backupDirectory);
+        var file = Path.Combine(backupDirectory, $"vor-migration-{DateTime.Now:yyyyMMdd-HHmmss}-{pending[^1]}.db");
+        try
+        {
+            // VACUUM INTO erzeugt eine konsistente, kompakte Kopie (auch im WAL-Modus); Ziel als SQL-Literal maskiert.
+            var sql = "VACUUM INTO '" + file.Replace("'", "''") + "'";
+            await db.Database.ExecuteSqlRawAsync(sql, ct);
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException($"Sicherung vor der Datenbankmigration nach {file} fehlgeschlagen; es wurde nicht migriert.", ex);
+        }
+        logger.LogWarning("Datenbank vor {Count} Migration(en) gesichert: {File}", pending.Count, file);
+        return file;
     }
 
     /// <summary>Legt ein Demo-Objekt an, sofern noch keine Objekte existieren (nur für Test/Inbetriebnahme).</summary>

@@ -24,6 +24,10 @@ ImportCredential=alarmreceiver-keyring.pfx
 Restart=always
 RestartSec=5
 TimeoutStopSec=30
+# Start inkl. Datenbanksicherung vor Migrationen; danach meldet der Dienst sich alle 30 s, solange die
+# Meldungsverarbeitung antwortet. Bleibt die Meldung 60 s aus, startet systemd den Dienst neu.
+TimeoutStartSec=15min
+WatchdogSec=60
 
 # Härtung
 NoNewPrivileges=true

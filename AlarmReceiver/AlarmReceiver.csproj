@@ -29,4 +29,9 @@
     <EmbeddedResource Include="Ui\Fonts\*.ttf" LogicalName="AlarmReceiver.Ui.Fonts.%(Filename)%(Extension)" />
   </ItemGroup>
 
+  <!-- Linux-Veröffentlichung: Installationsskript und Unit-Datei unter deploy/linux mitliefern -->
+  <ItemGroup Condition="$(RuntimeIdentifier.StartsWith('linux'))">
+    <None Include="..\deploy\linux\*" Link="deploy\linux\%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" CopyToOutputDirectory="Never" />
+  </ItemGroup>
+
 </Project>

@@ -3,6 +3,7 @@ using AlarmReceiver.Components;
 using AlarmReceiver.Core;
 using AlarmReceiver.Core.Data;
 using AlarmReceiver.Core.Services;
+using AlarmReceiver.Health;
 using AlarmReceiver.Modules.Vds2465;
 using AlarmReceiver.Security;
 using AlarmReceiver.Ui;
@@ -30,6 +31,14 @@ if (string.IsNullOrWhiteSpace(dataDir))
 dataDir = Path.GetFullPath(dataDir, builder.Environment.ContentRootPath);
 Directory.CreateDirectory(dataDir);
 
+// HTTPS: ohne eigenes Standardzertifikat (Kestrel:Certificates:Default) das selbstsignierte Erstzertifikat verwenden;
+// ein Zertifikat direkt am Endpunkt hat ohnehin Vorrang.
+if (!builder.Configuration.GetSection("Kestrel:Certificates:Default").Exists())
+{
+    var selfSigned = new Lazy<System.Security.Cryptography.X509Certificates.X509Certificate2>(() => HttpsCertificate.LoadOrCreate(dataDir));
+    builder.WebHost.ConfigureKestrel(k => k.ConfigureHttpsDefaults(h => h.ServerCertificate ??= selfSigned.Value));
+}
+
 var connectionString = builder.Configuration.GetConnectionString("AlarmDb")
     ?? $"Data Source={Path.Combine(dataDir, "alarmreceiver.db")};Cache=Shared;Default Timeout=30";
 
@@ -45,6 +54,7 @@ builder.Services.AddSingleton<ISecretProtector, DataProtectionSecretProtector>()
 
 builder.Services.AddAlarmReceiverCore(connectionString, dataDir);
 builder.Services.AddVds2465Module(builder.Configuration);
+builder.Services.AddAlarmReceiverHealth();
 
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
     .AddCookie(o =>
@@ -71,7 +81,8 @@ await DatabaseInitializer.InitializeAsync(
     app.Services.GetRequiredService<IDbContextFactory<AlarmDbContext>>(),
     app.Services.GetRequiredService<UserService>(),
     app.Configuration["AlarmReceiver:InitialAdminPassword"] ?? "admin",
-    app.Logger);
+    app.Logger,
+    Path.Combine(dataDir, "backups"));
 if (app.Configuration.GetValue<bool>("AlarmReceiver:SeedDemoData"))
     await DatabaseInitializer.SeedDemoAsync(app.Services.GetRequiredService<IDbContextFactory<AlarmDbContext>>());
 
@@ -94,6 +105,7 @@ app.MapPost("/account/logout", async (HttpContext ctx, IAntiforgery antiforgery)
 });
 
 app.MapPortalApi();
+app.MapAlarmReceiverHealth();
 // Logo (Administration → Darstellung); öffentlich für die Anmeldeseite, Versionsparameter ?v= für den Browser-Cache
 app.MapGet("/branding/logo", async (BrandingService branding, HttpContext ctx) =>
 {
