@@ -1,6 +1,4 @@
 using System.Text.Json;
-using AlarmReceiver.Core.Data;
-using AlarmReceiver.Core.Domain;
 using AlarmReceiver.Core.Modules;
 using AlarmReceiver.Core.Services;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
@@ -84,25 +82,15 @@ public sealed class ModulesHealthCheck(ModuleManager modules) : IHealthCheck
 }
 
 /// <summary>E-Mail-Benachrichtigungen gehen hinaus: keine aufgegebenen oder wiederholt fehlschlagenden Nachrichten.</summary>
-public sealed class EmailHealthCheck(IDbContextFactory<AlarmDbContext> dbFactory, TimeProvider time) : IHealthCheck
+public sealed class EmailHealthCheck(EmailSender email) : IHealthCheck
 {
     public async Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken ct = default)
     {
-        await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var smtp = await db.SmtpSettings.AsNoTracking().OrderBy(s => s.Id).FirstOrDefaultAsync(ct);
-        var mails = db.Outbox.Where(o => o.Channel == NotificationChannel.Email && o.SentUtc == null);
-        var since = time.GetUtcNow().UtcDateTime.AddHours(-24);
-
-        var waiting = await mails.CountAsync(o => !o.Abandoned, ct);
-        if (smtp is null || !smtp.Enabled || string.IsNullOrWhiteSpace(smtp.Host) || string.IsNullOrWhiteSpace(smtp.FromAddress))
-            return waiting > 0
-                ? HealthCheckResult.Degraded($"E-Mail-Versand nicht eingerichtet, {waiting} Nachricht(en) warten")
-                : HealthCheckResult.Healthy("E-Mail-Versand nicht eingerichtet");
-
-        var failing = await mails.CountAsync(o => !o.Abandoned && o.Attempts > 0, ct);
-        var abandoned = await mails.CountAsync(o => o.Abandoned && o.CreatedUtc >= since, ct);
-        if (failing > 0 || abandoned > 0)
-            return HealthCheckResult.Degraded($"E-Mail-Versand gestört: {failing} Nachricht(en) in Wiederholung, {abandoned} in 24 h aufgegeben");
-        return HealthCheckResult.Healthy(waiting > 0 ? $"{waiting} Nachricht(en) in Zustellung" : "E-Mail-Versand bereit");
+        var s = await email.GetStatusAsync(ct);
+        if (s.NotConfiguredButWaiting) return HealthCheckResult.Degraded($"E-Mail-Versand nicht eingerichtet, {s.Waiting} Nachricht(en) warten");
+        if (!s.Configured) return HealthCheckResult.Healthy("E-Mail-Versand nicht eingerichtet");
+        if (s.HasProblem)
+            return HealthCheckResult.Degraded($"E-Mail-Versand gestört: {s.Retrying} Nachricht(en) in Wiederholung, {s.AbandonedLast24h} in 24 h aufgegeben");
+        return HealthCheckResult.Healthy(s.Waiting > 0 ? $"{s.Waiting} Nachricht(en) in Zustellung" : "E-Mail-Versand bereit");
     }
 }

@@ -128,6 +128,8 @@
         _s = eff;
         _s.Id = row.Id;
         _password = null;
+        // wartende Benachrichtigungen nicht erst nach Ablauf ihrer Wartezeit mit den neuen Einstellungen versuchen
+        await Sender.RetryNowAsync();
         _ok = true;
         _message = "Gespeichert.";
     }

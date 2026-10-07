@@ -4,8 +4,18 @@
 @implements IDisposable
 @inject IDbContextFactory<AlarmDbContext> DbFactory
 @inject LiveUpdates Live
+@inject EmailSender Email
 
 <PageTitle>Übersicht – AlarmReceiver</PageTitle>
+
+@if (_email is { HasProblem: true } mail)
+{
+    <div class="alert @(mail.AbandonedLast24h > 0 ? "error" : "warn")">
+        <strong>E-Mail-Benachrichtigung gestört:</strong> @EmailProblem(mail)
+        <AuthorizeView Roles="@Roles.Operator" Context="op"><a href="/notifications">Benachrichtigungen</a></AuthorizeView>
+        <AuthorizeView Roles="@Roles.Administrator" Context="admin"> · <a href="/admin/email">E-Mail-Versand</a></AuthorizeView>
+    </div>
+}
 
 <div class="tabs">
     @foreach (var d in _dashboards)
@@ -85,6 +95,7 @@ else
     private Dashboard? _current;
     private List<Site> _sites = [];
     private List<AlarmEvent> _events = [];
+    private EmailStatus? _email;
     private DateTime _refreshed = DateTime.Now;
     private volatile bool _dirty;
     private readonly CancellationTokenSource _cts = new();
@@ -99,14 +110,28 @@ else
 
     private void OnLiveChange() => _dirty = true;
 
-    // Änderungen gebündelt höchstens einmal pro Sekunde übernehmen.
+    // Änderungen gebündelt höchstens einmal pro Sekunde übernehmen; der E-Mail-Versand meldet keine Änderungen,
+    // sein Stand wird alle 30 s neu abgefragt.
     private async Task RefreshLoopAsync()
     {
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        var ticks = 0;
         try
         {
             while (await timer.WaitForNextTickAsync(_cts.Token))
             {
+                if (++ticks % 30 == 0)
+                {
+                    try
+                    {
+                        var email = await Email.GetStatusAsync(_cts.Token);
+                        if (email != _email) await InvokeAsync(() => { _email = email; StateHasChanged(); });
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        // z. B. Datenbank kurz gesperrt: nächster Versuch in 30 s, die Live-Aktualisierung läuft weiter
+                    }
+                }
                 if (!_dirty) continue;
                 _dirty = false;
                 await InvokeAsync(async () =>
@@ -119,8 +144,18 @@ else
         catch (OperationCanceledException) { }
     }
 
+    private static string EmailProblem(EmailStatus s)
+    {
+        if (s.NotConfiguredButWaiting) return $"Versand nicht eingerichtet, {s.Waiting} Benachrichtigung(en) warten.";
+        var parts = new List<string>();
+        if (s.Retrying > 0) parts.Add($"{s.Retrying} Benachrichtigung(en) werden wiederholt");
+        if (s.AbandonedLast24h > 0) parts.Add($"{s.AbandonedLast24h} in den letzten 24 h nicht zustellbar");
+        return string.Join(", ", parts) + "." + (s.LastError is { } e ? $" Letzter Fehler: {e}" : "");
+    }
+
     private async Task LoadAsync()
     {
+        _email = await Email.GetStatusAsync();
         await using var db = await DbFactory.CreateDbContextAsync();
         _dashboards = await db.Dashboards.AsNoTracking().OrderBy(d => d.SortOrder).ThenBy(d => d.Name).ToListAsync();
         _current = _dashboards.FirstOrDefault(d => d.Id == Id) ?? _dashboards.FirstOrDefault();
