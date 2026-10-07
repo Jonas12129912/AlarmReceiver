@@ -1,0 +1,5 @@
+# Dateien für Linux-Server immer mit LF, auch in einem Windows-Checkout
+*.service text eol=lf
+*.sh text eol=lf
+
+*.ttf binary
