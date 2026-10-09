@@ -411,3 +411,10 @@ dotnet run --project tools/AlarmReceiver.Simulator -- securip 127.0.0.1 4200 <Id
 ```
 
 Migrationen: `dotnet ef migrations add <Name> --project src/AlarmReceiver.Core --startup-project AlarmReceiver --output-dir Data/Migrations`
+
+### Symbole
+
+Weboberfläche und App verwenden ausgewählte [Fluent UI System Icons](https://github.com/microsoft/fluentui-system-icons)
+von Microsoft (MIT-Lizenz, Paket `@fluentui/svg-icons`; Lizenztext in `AlarmReceiver/wwwroot/icons` bzw.
+`app/AlarmReceiver.App/Resources`). Im Web: `<Icon Name="…" />` mit einer SVG-Datei aus `wwwroot/icons` (Größe 20,
+„regular“), das Symbol übernimmt die Textfarbe. Weitere Symbole aus dem Paket in denselben Ordner kopieren.

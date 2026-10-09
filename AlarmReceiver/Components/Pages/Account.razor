@@ -14,7 +14,7 @@
 
 <div class="card narrow">
     <p>Angemeldet als <strong>@_name</strong> (@_role)</p>
-    <h3>Passwort ändern</h3>
+    <h3><Icon Name="key" />Passwort ändern</h3>
     @if (_message is not null)
     {
         <div class="alert @(_ok ? "ok" : "error")">@_message</div>
@@ -29,7 +29,7 @@
 @if (_user is not null)
 {
     <div class="card narrow">
-        <h3>Zwei-Faktor-Anmeldung (2FA)</h3>
+        <h3><Icon Name="shield_lock" />Zwei-Faktor-Anmeldung (2FA)</h3>
         @if (_tfaMessage is not null)
         {
             <div class="alert @(_tfaOk ? "ok" : "error")">@_tfaMessage</div>
@@ -74,7 +74,7 @@
     @if (AppAccess.Settings.Enabled && _user.AppAccessAllowed)
     {
         <div class="card narrow">
-            <h3>App</h3>
+            <h3><Icon Name="phone" />App</h3>
             <p class="muted small">Mit der AlarmReceiver-App sehen Sie Übersicht, Meldungen und Objekte auf dem Handy (nur lesend).
                 Höchstens @AppAccessService.MaxDevicesPerUser Geräte; nach @AppAccessService.InactiveAfter.TotalDays.ToString("0") Tagen
                 ohne Nutzung wird eine Verbindung gelöscht.</p>

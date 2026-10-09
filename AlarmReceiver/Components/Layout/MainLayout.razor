@@ -8,15 +8,15 @@
         <AuthorizeView>
             <Authorized>
                 <nav class="mainnav">
-                    <NavLink href="/" Match="NavLinkMatch.All">Übersicht</NavLink>
-                    <NavLink href="/events">Meldungen</NavLink>
-                    <NavLink href="/sites">Objekte</NavLink>
+                    <NavLink href="/" Match="NavLinkMatch.All"><Icon Name="board" />Übersicht</NavLink>
+                    <NavLink href="/events"><Icon Name="alert" />Meldungen</NavLink>
+                    <NavLink href="/sites"><Icon Name="building" />Objekte</NavLink>
                     <AuthorizeView Roles="@Roles.Operator" Context="op">
-                        <NavLink href="/holidays">Feiertage</NavLink>
-                        <NavLink href="/notifications">Benachrichtigungen</NavLink>
+                        <NavLink href="/holidays"><Icon Name="calendar" />Feiertage</NavLink>
+                        <NavLink href="/notifications"><Icon Name="mail" />Benachrichtigungen</NavLink>
                     </AuthorizeView>
                     <AuthorizeView Roles="@Roles.Administrator" Context="adm">
-                        <NavLink href="/admin">Administration</NavLink>
+                        <NavLink href="/admin"><Icon Name="settings" />Administration</NavLink>
                     </AuthorizeView>
                 </nav>
                 <div class="userbox">

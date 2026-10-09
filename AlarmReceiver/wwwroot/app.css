@@ -40,8 +40,8 @@ h4 { margin: 14px 0 6px; }
 }
 .brand { display: flex; align-items: center; }
 .brand img { display: block; height: 32px; width: auto; background: #fff; border-radius: 4px; padding: 3px 8px; box-sizing: content-box; }
-.mainnav { display: flex; gap: 4px; flex: 1; flex-wrap: wrap; }
-.mainnav a { color: var(--header-text); opacity: 0.85; padding: 6px 10px; border-radius: 4px; }
+.mainnav { display: flex; gap: 2px; flex: 1; flex-wrap: wrap; }
+.mainnav a { color: var(--header-text); opacity: 0.85; padding: 6px 8px; border-radius: 4px; white-space: nowrap; }
 .mainnav a.active, .mainnav a:hover { background: var(--header-hover); color: var(--header-text); opacity: 1; text-decoration: none; }
 .userbox { display: flex; align-items: center; gap: 12px; }
 .userbox a { color: var(--header-text); opacity: 0.85; }
@@ -97,6 +97,12 @@ fieldset:disabled input, fieldset:disabled select, fieldset:disabled textarea { 
 .btn.danger { color: var(--red); border-color: #f5b5b5; }
 .btn.danger:hover { background: var(--red-bg); }
 .btn.small { padding: 2px 7px; font-size: 0.85rem; }
+/* Symbole (Fluent UI System Icons) in Textfarbe */
+.icon { display: inline-block; flex: none; width: 1.15em; height: 1.15em; vertical-align: -0.22em; background-color: currentColor;
+    -webkit-mask: var(--icon) no-repeat center / contain; mask: var(--icon) no-repeat center / contain; }
+.btn .icon, .tab .icon, .exportmenu summary .icon { margin-right: 5px; }
+.mainnav .icon { margin-right: 4px; }
+h3 .icon { margin-right: 6px; }
 
 .alert { padding: 8px 12px; border-radius: 4px; margin: 8px 0; }
 .alert.error { background: var(--red-bg); color: #991b1b; }
@@ -227,6 +233,8 @@ pre.trace { max-height: 28rem; overflow: auto; font-size: 0.75rem; background: #
 .admingrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; }
 .admincard { color: var(--text); display: block; }
 .admincard:hover { text-decoration: none; border-color: var(--accent); }
+.admincard h3 { display: flex; align-items: center; gap: 8px; }
+.admincard h3 .icon { width: 22px; height: 22px; margin-right: 0; color: var(--accent); }
 .admincard h3 { margin-top: 0; }
 tr.clickable { cursor: pointer; }
 tr.selected td { outline: 1px solid var(--accent); outline-offset: -1px; }

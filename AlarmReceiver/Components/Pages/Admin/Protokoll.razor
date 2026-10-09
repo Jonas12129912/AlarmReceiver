@@ -44,8 +44,8 @@
         </select>
     </label>
     <label>Text <input @bind="_text" placeholder="Suche in Aktion und Details …" /></label>
-    <button class="btn primary" @onclick="() => SearchAsync(0)">Suchen</button>
-    <button class="btn" @onclick="ClearAsync" disabled="@(!HasFilter)">Filter löschen</button>
+    <button class="btn primary" @onclick="() => SearchAsync(0)"><Icon Name="search" />Suchen</button>
+    <button class="btn" @onclick="ClearAsync" disabled="@(!HasFilter)"><Icon Name="filter_dismiss" />Filter löschen</button>
     <ExportMenu UrlFor="ExportUrl" />
 </div>
 

@@ -1,0 +1,9 @@
+@* Symbol aus wwwroot/icons (Fluent UI System Icons, MIT); nimmt die Textfarbe an. *@
+<span class="icon @Class" style="--icon: url('/icons/@(Name).svg')" aria-hidden="true"></span>
+
+@code {
+    /// <summary>Dateiname ohne Endung, z. B. „filter“.</summary>
+    [Parameter, EditorRequired] public string Name { get; set; } = "";
+
+    [Parameter] public string? Class { get; set; }
+}

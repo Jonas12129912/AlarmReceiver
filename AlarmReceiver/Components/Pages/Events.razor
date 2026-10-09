@@ -33,8 +33,8 @@
     </label>
     <label>Text <input @bind="_query.Text" placeholder="Suche …" /></label>
     <label class="check"><input type="checkbox" @bind="_query.IncludeTests" /> Testmeldungen</label>
-    <button class="btn primary" @onclick="SearchAsync">Suchen</button>
-    <button class="btn" @onclick="ClearAsync" disabled="@(!HasFilter)">Filter löschen</button>
+    <button class="btn primary" @onclick="SearchAsync"><Icon Name="search" />Suchen</button>
+    <button class="btn" @onclick="ClearAsync" disabled="@(!HasFilter)"><Icon Name="filter_dismiss" />Filter löschen</button>
     <ExportMenu UrlFor="ExportUrl" />
 </div>
 
