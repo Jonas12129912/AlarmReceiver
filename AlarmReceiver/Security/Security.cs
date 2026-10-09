@@ -26,6 +26,9 @@ public static class Roles
 
 public static class UserPrincipal
 {
+    /// <summary>Gültigkeit bei „Angemeldet bleiben“; verlängert sich bei Nutzung (gleitender Ablauf).</summary>
+    public static readonly TimeSpan RememberMeDuration = TimeSpan.FromDays(30);
+
     public static ClaimsPrincipal Create(AppUser user)
     {
         var claims = new List<Claim>
