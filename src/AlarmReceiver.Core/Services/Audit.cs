@@ -240,6 +240,7 @@ public static class Audit
         ["AccentColor"] = "Akzentfarbe", ["HeaderColor"] = "Kopfzeile", ["HeaderTextColor"] = "Schrift der Kopfzeile",
         ["LogoData"] = "Logo", ["LogoContentType"] = "Logo-Format", ["ModuleId"] = "Modul", ["BindAddress"] = "IP-Adresse",
         ["Date"] = "Datum", ["ShowEventLog"] = "Meldungsliste anzeigen", ["ShowTestMessages"] = "Testmeldungen anzeigen",
+        ["PinAbnormalSites"] = "Objekte mit Alarm/Störung oben",
         ["Key"] = "Schlüssel", ["Value"] = "Wert",
     };
 }

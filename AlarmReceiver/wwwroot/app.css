@@ -161,6 +161,8 @@ table.matrix .cell.unavailable { opacity: 0.45; }
 .siterow.red { border-left-color: var(--red); background: #fff7f7; }
 .siterow.yellow { border-left-color: var(--yellow); background: #fffdf0; }
 .siterow.disabled { opacity: 0.55; }
+.pinnedsites { display: flex; flex-direction: column; gap: 6px; padding: 8px; margin-bottom: 8px; border: 2px solid var(--red); border-radius: 8px; background: #fff5f5; }
+.pinnedhead { font-weight: 700; color: var(--red); font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.03em; }
 .siteinfo { display: flex; gap: 10px; align-items: center; min-width: 0; }
 .sitename { font-weight: 600; }
 .paths { display: flex; gap: 4px; }

@@ -411,6 +411,9 @@ public class Dashboard
     public bool ShowEventLog { get; set; } = true;
     public bool ShowTestMessages { get; set; }
 
+    /// <summary>Objekte mit Alarm oder Störung in einem eigenen Bereich oben anzeigen.</summary>
+    public bool PinAbnormalSites { get; set; }
+
     public List<DashboardSite> Sites { get; set; } = [];
 }
 

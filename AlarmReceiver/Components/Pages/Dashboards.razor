@@ -32,6 +32,9 @@
                 <label>Reihenfolge <input type="number" @bind="_current.SortOrder" class="short" /></label>
                 <label class="check"><input type="checkbox" @bind="_current.ShowEventLog" /> Meldungsfenster anzeigen</label>
                 <label class="check"><input type="checkbox" @bind="_current.ShowTestMessages" /> Testmeldungen im Meldungsfenster</label>
+                <label class="check" title="Objekte mit Alarm oder Störung rücken in einen eigenen Bereich oben; die übrigen bleiben in der eingestellten Reihenfolge">
+                    <input type="checkbox" @bind="_current.PinAbnormalSites" /> Objekte mit Alarm oder Störung oben absetzen
+                </label>
             </div>
 
             <h3>Objekte in dieser Ansicht</h3>
@@ -150,6 +153,7 @@
         d.SortOrder = _current.SortOrder;
         d.ShowEventLog = _current.ShowEventLog;
         d.ShowTestMessages = _current.ShowTestMessages;
+        d.PinAbnormalSites = _current.PinAbnormalSites;
         d.Sites.Clear();
         for (int i = 0; i < _members.Count; i++)
             d.Sites.Add(new DashboardSite { SiteId = _members[i], SortOrder = i });

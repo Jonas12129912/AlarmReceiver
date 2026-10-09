@@ -488,6 +488,9 @@ namespace AlarmReceiver.Core.Data.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("PinAbnormalSites")
+                        .HasColumnType("INTEGER");
+
                     b.Property<bool>("ShowEventLog")
                         .HasColumnType("INTEGER");
 

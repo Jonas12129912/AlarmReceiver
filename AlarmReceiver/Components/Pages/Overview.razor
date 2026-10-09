@@ -43,10 +43,40 @@ else
                     <AuthorizeView Roles="@Roles.Operator"><a href="/dashboards?id=@_current.Id">Objekte hinzufügen</a></AuthorizeView>
                 </div>
             }
-            @foreach (var s in _sites)
+            @{
+                var pinned = _current.PinAbnormalSites ? _sites.Where(IsAbnormal).ToList() : [];
+            }
+            @if (pinned.Count > 0)
             {
-                var color = Format.Color(Format.SiteSeverity(s));
-                <div class="siterow @(color == "green" ? "" : color) @(s.Enabled ? "" : "disabled")" @key="s.Id">
+                <div class="pinnedsites">
+                    <div class="pinnedhead">Alarm / Störung (@pinned.Count)</div>
+                    @foreach (var s in pinned)
+                    {
+                        @SiteRow(s)
+                    }
+                </div>
+            }
+            @foreach (var s in _sites.Except(pinned))
+            {
+                @SiteRow(s)
+            }
+        </section>
+
+        @if (_current.ShowEventLog)
+        {
+            <section class="logpanel">
+                <h3>Meldungen</h3>
+                <EventTable Events="_events" ShowDetails="false" />
+            </section>
+        }
+    </div>
+}
+
+@code {
+    private RenderFragment SiteRow(Site s)
+    {
+        var color = Format.Color(Format.SiteSeverity(s));
+        return @<div class="siterow @(color == "green" ? "" : color) @(s.Enabled ? "" : "disabled")" @key="s.Id">
                     <div class="siteinfo">
                         <span class="lamp big @color"></span>
                         <div>
@@ -74,18 +104,11 @@ else
                             }
                         }
                     </div>
-                </div>
-            }
-        </section>
+                </div>;
+    }
 
-        @if (_current.ShowEventLog)
-        {
-            <section class="logpanel">
-                <h3>Meldungen</h3>
-                <EventTable Events="_events" ShowDetails="false" />
-            </section>
-        }
-    </div>
+    /// <summary>Alarm, Zeitfensterverletzung oder Störung; abgeschaltete Objekte bleiben an ihrem Platz.</summary>
+    private static bool IsAbnormal(Site s) => s.Enabled && Format.SiteSeverity(s) != EventSeverity.Normal;
 }
 
 @code {
