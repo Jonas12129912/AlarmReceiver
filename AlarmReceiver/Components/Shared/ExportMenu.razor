@@ -1,0 +1,23 @@
+@* Ein Knopf „Exportieren“ mit Auswahl des Formats; der Export öffnet sich in einem neuen Fenster. *@
+<details class="exportmenu">
+    <summary class="btn">Exportieren ▾</summary>
+    <div class="exportlist">
+        @foreach (var (format, label) in Formats)
+        {
+            <a href="@UrlFor(format)" target="_blank" onclick="this.closest('details').removeAttribute('open')">@label</a>
+        }
+    </div>
+</details>
+
+@code {
+    /// <summary>Export-URL zum Format („csv“, „xlsx“, „pdf“, „json“) mit den aktuellen Filtern.</summary>
+    [Parameter, EditorRequired] public Func<string, string> UrlFor { get; set; } = default!;
+
+    private static readonly (string Format, string Label)[] Formats =
+    [
+        ("csv", "CSV (Textdatei)"),
+        ("xlsx", "Excel (XLSX)"),
+        ("pdf", "PDF"),
+        ("json", "JSON"),
+    ];
+}

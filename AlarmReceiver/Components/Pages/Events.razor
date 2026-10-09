@@ -34,9 +34,8 @@
     <label>Text <input @bind="_query.Text" placeholder="Suche …" /></label>
     <label class="check"><input type="checkbox" @bind="_query.IncludeTests" /> Testmeldungen</label>
     <button class="btn primary" @onclick="SearchAsync">Suchen</button>
-    <a class="btn" href="@ExportUrl("csv")" target="_blank">CSV</a>
-    <a class="btn" href="@ExportUrl("xlsx")" target="_blank">XLSX</a>
-    <a class="btn" href="@ExportUrl("pdf")" target="_blank">PDF</a>
+    <button class="btn" @onclick="ClearAsync" disabled="@(!HasFilter)">Filter löschen</button>
+    <ExportMenu UrlFor="ExportUrl" />
 </div>
 
 <EventTable Events="_events" />
@@ -90,6 +89,19 @@
     {
         _page = 0;
         await LoadAsync();
+    }
+
+    private bool HasFilter => _siteId is { Length: > 0 } || _query.From is not null || _query.To is not null
+                              || _query.Category != EventCategory.All || _query.IncludeTests || !string.IsNullOrWhiteSpace(_query.Text);
+
+    private async Task ClearAsync()
+    {
+        _siteId = null;
+        _query.From = _query.To = null;
+        _query.Category = EventCategory.All;
+        _query.IncludeTests = false;
+        _query.Text = null;
+        await SearchAsync();
     }
 
     private async Task GoAsync(int page)

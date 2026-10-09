@@ -12,7 +12,7 @@ using MigraDoc.Rendering;
 
 namespace AlarmReceiver.Ui;
 
-/// <summary>Export der Meldungshistorie (CSV, XLSX, PDF) mit denselben Filtern wie die Oberfläche.</summary>
+/// <summary>Export der Meldungshistorie (CSV, XLSX, PDF, JSON) mit denselben Filtern wie die Oberfläche.</summary>
 public static class EventExport
 {
     public const int MaxRows = 100_000;
@@ -202,6 +202,50 @@ public static class EventExport
         using var ms = new MemoryStream();
         renderer.PdfDocument.Save(ms, false);
         return Results.File(ms.ToArray(), "application/pdf", FileName("pdf"));
+    }
+
+    /// <summary>JSON für die Weiterverarbeitung: Filter, Anzahl und alle Felder je Meldung, Zeitpunkte ISO 8601 mit Zeitzone.</summary>
+    public static async Task<IResult> ExportJsonAsync(
+        IDbContextFactory<AlarmDbContext> dbFactory, EventCodeCatalog eventCodes,
+        int? site, DateOnly? from, DateOnly? to, EventCategory? category, bool? tests, string? text,
+        CancellationToken ct)
+    {
+        var x = await LoadAsync(dbFactory, eventCodes, site, from, to, category, tests, text, MaxRows, ct);
+        var q = x.Query;
+        var document = new
+        {
+            created = DateTimeOffset.Now,
+            filter = new
+            {
+                siteId = q.SiteId, siteName = x.SiteName, from = q.From, to = q.To, category = q.Category.ToString(),
+                text = string.IsNullOrWhiteSpace(q.Text) ? null : q.Text.Trim(), includeTests = q.IncludeTests,
+            },
+            count = x.Rows.Count,
+            total = x.Total,
+            truncated = x.Total > x.Rows.Count,
+            events = x.Rows.Select(r => new
+            {
+                id = r.Event.Id,
+                received = JsonExport.Local(r.Event.ReceivedUtc),
+                transmitterTime = r.Event.TransmitterTimestamp,
+                siteId = r.Event.SiteId,
+                siteName = r.Event.SiteName,
+                path = r.Event.Path?.ToString(),
+                lineNumber = r.Event.LineNumber,
+                lineType = r.Event.LineType?.ToString(),
+                area = r.Event.AreaName,
+                kind = r.Event.Kind.ToString(),
+                kindText = r.Kind,
+                messageCode = r.Event.MessageCode is { } mc ? $"{mc:X2}" : null,
+                messageType = r.MessageText,
+                lineText = r.Event.ConfiguredText,
+                transmittedText = r.Event.TransmittedText,
+                details = r.Event.Details,
+                severity = r.Event.Severity.ToString(),
+                remoteEndPoint = r.Event.RemoteEndPoint,
+            }),
+        };
+        return Results.File(JsonExport.Serialize(document), "application/json; charset=utf-8", FileName("json"));
     }
 
     private static async Task<Export> LoadAsync(

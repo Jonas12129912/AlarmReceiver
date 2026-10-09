@@ -45,9 +45,8 @@
     </label>
     <label>Text <input @bind="_text" placeholder="Suche in Aktion und Details …" /></label>
     <button class="btn primary" @onclick="() => SearchAsync(0)">Suchen</button>
-    <a class="btn" href="@ExportUrl("csv")" target="_blank">CSV</a>
-    <a class="btn" href="@ExportUrl("xlsx")" target="_blank">XLSX</a>
-    <a class="btn" href="@ExportUrl("pdf")" target="_blank">PDF</a>
+    <button class="btn" @onclick="ClearAsync" disabled="@(!HasFilter)">Filter löschen</button>
+    <ExportMenu UrlFor="ExportUrl" />
 </div>
 
 <table class="grid audit">
@@ -114,6 +113,16 @@
         _total = await q.CountAsync();
         _page = Math.Max(0, Math.Min(page, (_total - 1) / PageSize));
         _rows = await q.Skip(_page * PageSize).Take(PageSize).ToListAsync();
+    }
+
+    private bool HasFilter => _from is not null || _to is not null || !string.IsNullOrEmpty(_actor) || !string.IsNullOrEmpty(_siteId)
+                              || !string.IsNullOrEmpty(_area) || !string.IsNullOrWhiteSpace(_text);
+
+    private Task ClearAsync()
+    {
+        _from = _to = null;
+        _actor = _siteId = _area = _text = null;
+        return SearchAsync(0);
     }
 
     private string ExportUrl(string format)

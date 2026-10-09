@@ -77,6 +77,12 @@ fieldset:disabled input, fieldset:disabled select, fieldset:disabled textarea { 
 .formgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 4px 14px; align-items: end; }
 .filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
 .filters label { margin-bottom: 0; }
+.exportmenu { position: relative; }
+.exportmenu > summary { list-style: none; cursor: pointer; }
+.exportmenu > summary::-webkit-details-marker { display: none; }
+.exportlist { position: absolute; left: 0; top: calc(100% + 4px); z-index: 20; min-width: 170px; background: var(--card); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12); padding: 4px 0; }
+.exportlist a { display: block; padding: 7px 14px; color: var(--text); text-decoration: none; white-space: nowrap; }
+.exportlist a:hover { background: var(--accent-soft); }
 .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
 .actions label { margin-bottom: 0; }
 

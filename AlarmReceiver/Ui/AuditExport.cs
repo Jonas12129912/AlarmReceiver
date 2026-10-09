@@ -10,7 +10,7 @@ using MigraDoc.Rendering;
 
 namespace AlarmReceiver.Ui;
 
-/// <summary>Export des Protokolls (CSV, XLSX, PDF) mit denselben Filtern wie die Seite Administration → Protokoll.</summary>
+/// <summary>Export des Protokolls (CSV, XLSX, PDF, JSON) mit denselben Filtern wie die Seite Administration → Protokoll.</summary>
 public static class AuditExport
 {
     public const int MaxRows = 100_000;
@@ -81,6 +81,41 @@ public static class AuditExport
         wb.SaveAs(ms);
         return Results.File(ms.ToArray(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", FileName("xlsx"));
     }
+
+    /// <summary>JSON für die Weiterverarbeitung: Filter, Anzahl und alle Felder je Eintrag, Zeitpunkte ISO 8601 mit Zeitzone.</summary>
+    public static async Task<IResult> ExportJsonAsync(IDbContextFactory<AlarmDbContext> dbFactory, AuditLog log,
+        DateOnly? from, DateOnly? to, string? actor, int? site, string? area, string? text, CancellationToken ct)
+    {
+        var x = await LoadAsync(dbFactory, log, new AuditQuery(from, to, actor, site, area, text), MaxRows, ct);
+        var q = x.Query;
+        var document = new
+        {
+            created = DateTimeOffset.Now,
+            filter = new
+            {
+                from = q.From, to = q.To, actor = Blank(q.Actor), siteId = q.SiteId, siteName = x.SiteName, area = Blank(q.Area),
+                text = Blank(q.Text),
+            },
+            count = x.Rows.Count,
+            total = x.Total,
+            truncated = x.Total > x.Rows.Count,
+            entries = x.Rows.Select(a => new
+            {
+                id = a.Id,
+                time = JsonExport.Local(a.TimeUtc),
+                actor = a.Actor,
+                remote = a.Remote,
+                area = a.Area,
+                siteId = a.SiteId,
+                siteName = a.SiteName,
+                action = a.Action,
+                details = a.Details,
+            }),
+        };
+        return Results.File(JsonExport.Serialize(document), "application/json; charset=utf-8", FileName("json"));
+    }
+
+    private static string? Blank(string? v) => string.IsNullOrWhiteSpace(v) ? null : v.Trim();
 
     public static async Task<IResult> ExportPdfAsync(IDbContextFactory<AlarmDbContext> dbFactory, AuditLog log,
         DateOnly? from, DateOnly? to, string? actor, int? site, string? area, string? text, CancellationToken ct)

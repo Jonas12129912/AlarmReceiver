@@ -118,8 +118,10 @@ Sicherungs-/Internbereich → Scharf/Unscharf bzw. Abschaltung, Medizin → Alar
 
 ## Meldungsliste
 
-Filter nach Objekt, Zeitraum, Art, Text und Testmeldungen; Export der gefilterten Liste als CSV, XLSX (bis 100.000
-Meldungen, mit Autofilter und Blatt „Filter“) oder PDF (A4 quer, bis 5.000 Meldungen; Schrift Liberation Sans ist eingebettet, Lizenz in `AlarmReceiver/Ui/Fonts`).
+Filter nach Objekt, Zeitraum, Art, Text und Testmeldungen, „Filter löschen“ setzt alles zurück; „Exportieren“ bietet die
+gefilterte Liste als CSV, XLSX (bis 100.000
+Meldungen, mit Autofilter und Blatt „Filter“), PDF (A4 quer, bis 5.000 Meldungen; Schrift Liberation Sans ist eingebettet, Lizenz in `AlarmReceiver/Ui/Fonts`)
+oder JSON (bis 100.000 Meldungen, alle Felder, Zeitpunkte ISO 8601 mit Zeitzone, mit Filter und Anzahl) an.
 
 Unter „Art“ zeigen zwei Filter atypische Schaltfolgen je Objekt und Scharf/Unscharf-Linie (Empfangszeit; wiederholte
 Meldungen desselben Zustands zählen nicht als Wechsel):
@@ -163,7 +165,7 @@ Für `admin` sind Passwortwechsel und Zwei-Faktor-Anmeldung nicht erzwungen; bei
 ## Protokoll (Audit-Log)
 
 Administration → Protokoll zeigt, wer wann was geändert hat – mit Filter nach Zeitraum, Benutzer, Objekt, Bereich und
-Text sowie Export als CSV, XLSX und PDF. Protokolliert werden:
+Text („Filter löschen“) sowie „Exportieren“ als CSV, XLSX, PDF oder JSON. Protokolliert werden:
 
 - alle Konfigurationsänderungen an Objekten (Stammdaten, Übertragungswege, Linien, Sicherungsbereiche, Ansprechpartner,
   Benachrichtigung, Zeitpläne, Kalender), an Benutzern, API-Zugängen, E-Mail-Versand, Vorlagen, Darstellung,

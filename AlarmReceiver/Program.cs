@@ -167,9 +167,11 @@ app.MapGet("/branding/logo", async (BrandingService branding, HttpContext ctx) =
 app.MapGet("/api/events.csv", EventExport.ExportCsvAsync).RequireAuthorization();
 app.MapGet("/api/events.xlsx", EventExport.ExportXlsxAsync).RequireAuthorization();
 app.MapGet("/api/events.pdf", EventExport.ExportPdfAsync).RequireAuthorization();
+app.MapGet("/api/events.json", EventExport.ExportJsonAsync).RequireAuthorization();
 app.MapGet("/api/audit.csv", AuditExport.ExportCsvAsync).RequireAuthorization(p => p.RequireRole(Roles.Administrator));
 app.MapGet("/api/audit.xlsx", AuditExport.ExportXlsxAsync).RequireAuthorization(p => p.RequireRole(Roles.Administrator));
 app.MapGet("/api/audit.pdf", AuditExport.ExportPdfAsync).RequireAuthorization(p => p.RequireRole(Roles.Administrator));
+app.MapGet("/api/audit.json", AuditExport.ExportJsonAsync).RequireAuthorization(p => p.RequireRole(Roles.Administrator));
 // Sofort-Sicherung erstellen und herunterladen (Administration → Zustand): vollständiger Datenexport inkl. Schlüsselring,
 // daher nur Administratoren, nur per HTTPS, mit Antiforgery-Prüfung und protokolliert.
 app.MapPost("/admin/backup/download", async (HttpContext ctx, IAntiforgery antiforgery, DatabaseBackupService backup, AuditLog audit, ILogger<DatabaseBackupService> logger) =>
