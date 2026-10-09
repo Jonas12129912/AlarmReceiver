@@ -154,6 +154,10 @@ nur die verschlüsselt gespeicherten Werte:
   Dokumentation der Inbetriebnahme bzw. der Parametrierung der Übertragungseinrichtung).
 - **VdS-SecurIP:** Der MASTER_KEY ist nicht wiederherstellbar. Im Objekt unter „SecurIP“ eine neue
   Erstinbetriebnahme starten, einen neuen INIT_KEY erzeugen und an der Übertragungseinrichtung eingeben.
+- **Zwei-Faktor-Anmeldung (2FA):** Codes aus der Authenticator-App werden nicht mehr angenommen. Anmelden mit einem
+  Wiederherstellungscode oder als Administrator ohne 2FA (z. B. „admin“), dann unter Administration → Benutzer bei
+  den betroffenen Benutzern „2FA zurücksetzen“. Sie richten die 2FA bei der nächsten Anmeldung neu ein (in der App
+  den alten Eintrag löschen).
 
 ## 6. Prüfung nach dem Zurückspielen
 

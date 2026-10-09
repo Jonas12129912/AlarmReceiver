@@ -23,6 +23,7 @@ public static class CoreServiceCollectionExtensions
         services.AddSingleton<ConfigurationSignal>();
         services.AddSingleton<TransmitterDirectory>();
         services.AddSingleton<UserService>();
+        services.AddSingleton<TwoFactorService>();
         services.AddSingleton<SiteAdminService>();
         services.AddSingleton<ApiClientService>();
         services.AddSingleton<BrandingService>();

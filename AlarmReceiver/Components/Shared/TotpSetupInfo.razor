@@ -1,0 +1,16 @@
+@* Einrichtung der Authenticator-App: QR-Code und Schlüssel zum Abtippen. *@
+<ol class="totpsteps">
+    <li>Authenticator-App auf dem Handy öffnen (z. B. Microsoft Authenticator, Google Authenticator, Aegis, FreeOTP).</li>
+    <li>QR-Code scannen.
+        <img class="totpqr" src="@QrCode.PngDataUri(Totp.AuthenticatorUri(Secret, UserName, TwoFactorService.Issuer))" alt="QR-Code für die Authenticator-App" />
+        <span class="muted small">Ohne Kamera: Schlüssel von Hand eingeben (zeitbasiert, 6 Ziffern):</span>
+        <code class="totpsecret">@Totp.Grouped(Secret)</code>
+    </li>
+    <li>Den 6-stelligen Code aus der App unten eingeben.</li>
+</ol>
+
+@code {
+    [Parameter, EditorRequired] public string Secret { get; set; } = "";
+
+    [Parameter, EditorRequired] public string UserName { get; set; } = "";
+}

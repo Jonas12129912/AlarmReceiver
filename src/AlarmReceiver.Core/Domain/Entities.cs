@@ -398,6 +398,23 @@ public class AppUser
     public bool Enabled { get; set; } = true;
     public DateTime CreatedUtc { get; set; }
     public DateTime? LastLoginUtc { get; set; }
+
+    /// <summary>Anmeldung nur mit zweitem Faktor (TOTP); ohne eingerichteten Faktor wird er bei der Anmeldung eingerichtet.</summary>
+    public bool TwoFactorRequired { get; set; } = true;
+
+    /// <summary>Bei der nächsten Anmeldung muss ein neues Passwort gesetzt werden (vom Administrator vergebenes Passwort).</summary>
+    public bool MustChangePassword { get; set; }
+
+    /// <summary>TOTP-Schlüssel (Base32), verschlüsselt; null = kein zweiter Faktor eingerichtet.</summary>
+    public string? ProtectedTotpSecret { get; set; }
+
+    /// <summary>Zuletzt angenommener TOTP-Zeitschritt; schützt vor erneuter Verwendung desselben Codes.</summary>
+    public long TotpLastStep { get; set; }
+
+    /// <summary>SHA-256 der noch unbenutzten Wiederherstellungscodes, durch „;“ getrennt.</summary>
+    public string? RecoveryCodesHash { get; set; }
+
+    public bool HasTotp => ProtectedTotpSecret is not null;
 }
 
 public class Dashboard

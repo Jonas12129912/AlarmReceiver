@@ -143,6 +143,21 @@ VdS-SecurIP (VdS 2465 Teile 2–5) vorgeschrieben.
 - **Nur Lesen**: Übersicht, Objektstatus, Meldungen
 
 Erstanmeldung: `admin` / Passwort aus `AlarmReceiver:InitialAdminPassword` (Standard `admin`) – sofort unter „Mein Konto“ ändern.
+Für `admin` sind Passwortwechsel und Zwei-Faktor-Anmeldung nicht erzwungen; beides liegt in der Verantwortung des Einrichters.
+
+### Anmeldung
+
+- **Angemeldet bleiben:** dauerhafte Anmeldung für 30 Tage (verlängert sich bei Nutzung), sonst bis zum Schließen des
+  Browsers. Änderung von Passwort, Rolle, Status, 2FA-Pflicht oder Pflicht-Passwortwechsel beendet bestehende Anmeldungen.
+- **Vom Administrator vergebenes Passwort** (neuer Benutzer oder Rücksetzung): Der Benutzer muss bei der nächsten
+  Anmeldung ein eigenes Passwort festlegen.
+- **Zwei-Faktor-Anmeldung (2FA, TOTP nach RFC 6238):** je Benutzer schaltbar (Administration → Benutzer, für neue
+  Benutzer voreingestellt). Ist sie erforderlich und noch nicht eingerichtet, wird sie bei der Anmeldung nach dem
+  Passwort(wechsel) eingerichtet: QR-Code mit einer Authenticator-App scannen (z. B. Microsoft/Google Authenticator,
+  Aegis, FreeOTP), Code bestätigen, Wiederherstellungscodes sichern. Rein lokal – Schlüssel und QR-Code verlassen den
+  Server nicht. Freiwillig und zum Gerätewechsel unter „Mein Konto“; der Administrator kann die 2FA eines Benutzers
+  zurücksetzen. Codes gelten ±30 s (Serverzeit per NTP synchron halten) und nur einmal; nach 5 falschen Codes ist die
+  Eingabe 5 Minuten gesperrt. Der 2FA-Schlüssel ist per Data Protection verschlüsselt (siehe Sicherheit).
 
 ## Protokoll (Audit-Log)
 
@@ -299,7 +314,7 @@ sc.exe start AlarmReceiver
 ```
 
 - Daten (Datenbank, Schlüsselring): `%ProgramData%\AlarmReceiver` bzw. `AlarmReceiver:DataDirectory`.
-  AES-Schlüssel und SMTP-Passwort sind per ASP.NET Data Protection (DPAPI, Maschinenebene) geschützt – Schlüsselring mitsichern.
+  AES-Schlüssel, SMTP-Passwort und 2FA-Schlüssel sind per ASP.NET Data Protection (DPAPI, Maschinenebene) geschützt – Schlüsselring mitsichern.
 - Rechte: Beim Start erhält das Datenverzeichnis eigene, nicht von `%ProgramData%` geerbte Rechte – nur SYSTEM,
   Administratoren und das Dienstkonto (sonst könnten alle angemeldeten Benutzer Datenbank und Schlüsselring lesen
   und, da DPAPI auf Maschinenebene schützt, auch AES-Schlüssel und SMTP-Passwort entschlüsseln). Gelingt das nicht,

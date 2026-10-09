@@ -46,10 +46,13 @@ public static class UserPrincipal
     public static int? UserId(this ClaimsPrincipal p) =>
         int.TryParse(p.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;
 
-    /// <summary>Ändert sich bei Passwort-, Rollen- oder Statusänderung und macht bestehende Anmeldungen ungültig.</summary>
-    private static string Stamp(AppUser u) =>
+    /// <summary>
+    /// Ändert sich bei Passwort-, Rollen- oder Statusänderung sowie bei neu verlangtem Passwortwechsel oder 2FA und macht
+    /// bestehende Anmeldungen ungültig.
+    /// </summary>
+    public static string Stamp(AppUser u) =>
         Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
-            System.Text.Encoding.UTF8.GetBytes($"{u.PasswordHash}|{u.Role}|{u.Enabled}")))[..16];
+            System.Text.Encoding.UTF8.GetBytes($"{u.PasswordHash}|{u.Role}|{u.Enabled}|{u.TwoFactorRequired}|{u.MustChangePassword}")))[..16];
 
     public static async Task ValidateAsync(CookieValidatePrincipalContext ctx)
     {

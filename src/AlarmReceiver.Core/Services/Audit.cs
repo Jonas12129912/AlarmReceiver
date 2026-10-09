@@ -138,7 +138,7 @@ public static class Audit
     [
         "IsActive", "LastChangeUtc", "LastTransmittedText", "ArmViolation", "IsConnected", "IsFailed", "FailedSinceUtc",
         "LastActivityUtc", "LastTestMessageUtc", "StateChangedUtc", "RemoteEndPoint", "DeviceInfo", "ClockOffsetSeconds",
-        "LastLoginUtc", "LastUsedUtc", "CreatedUtc", "UpdatedUtc", "LogoUpdatedUtc", "SecurIpCommissionedUtc",
+        "LastLoginUtc", "LastUsedUtc", "CreatedUtc", "UpdatedUtc", "LogoUpdatedUtc", "SecurIpCommissionedUtc", "TotpLastStep",
     ];
 
     private static bool IsSecret(IProperty p) =>
@@ -241,6 +241,8 @@ public static class Audit
         ["LogoData"] = "Logo", ["LogoContentType"] = "Logo-Format", ["ModuleId"] = "Modul", ["BindAddress"] = "IP-Adresse",
         ["Date"] = "Datum", ["ShowEventLog"] = "Meldungsliste anzeigen", ["ShowTestMessages"] = "Testmeldungen anzeigen",
         ["PinAbnormalSites"] = "Objekte mit Alarm/Störung oben",
+        ["TwoFactorRequired"] = "2FA erforderlich", ["MustChangePassword"] = "Passwortwechsel erforderlich",
+        ["ProtectedTotpSecret"] = "2FA-Schlüssel", ["RecoveryCodesHash"] = "Wiederherstellungscodes",
         ["Key"] = "Schlüssel", ["Value"] = "Wert",
     };
 }

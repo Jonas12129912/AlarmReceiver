@@ -90,6 +90,17 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
         o.Cookie.HttpOnly = true;
         o.Cookie.SameSite = SameSiteMode.Strict;
         o.Events.OnValidatePrincipal = UserPrincipal.ValidateAsync;
+    })
+    .AddCookie(LoginFlow.Scheme, o =>
+    {
+        // Zwischenstand der mehrstufigen Anmeldung (Code, Passwortwechsel, 2FA-Einrichtung)
+        o.LoginPath = "/login";
+        o.ExpireTimeSpan = LoginFlow.StepTimeout;
+        o.SlidingExpiration = false;
+        o.Cookie.Name = "AlarmReceiver.LoginStep";
+        o.Cookie.Path = "/login";
+        o.Cookie.HttpOnly = true;
+        o.Cookie.SameSite = SameSiteMode.Strict;
     });
 builder.Services.AddAuthorization();
 builder.Services.AddPortalApi();

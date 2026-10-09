@@ -177,11 +177,26 @@ namespace AlarmReceiver.Core.Data.Migrations
                     b.Property<DateTime?>("LastLoginUtc")
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("MustChangePassword")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("PasswordHash")
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("ProtectedTotpSecret")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("RecoveryCodesHash")
+                        .HasColumnType("TEXT");
+
                     b.Property<int>("Role")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("TotpLastStep")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("TwoFactorRequired")
                         .HasColumnType("INTEGER");
 
                     b.Property<string>("UserName")

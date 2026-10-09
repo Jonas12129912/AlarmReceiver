@@ -3,6 +3,7 @@
 @inject IDbContextFactory<AlarmDbContext> DbFactory
 @inject CurrentActor Actor
 @inject UserService UserService
+@inject TwoFactorService TwoFactor
 @inject AuthenticationStateProvider Auth
 
 <PageTitle>Benutzer – AlarmReceiver</PageTitle>
@@ -12,7 +13,7 @@
 <div class="cols">
     <div class="card grow">
         <table class="grid">
-            <thead><tr><th>Benutzername</th><th>Anzeigename</th><th>Rolle</th><th>aktiv</th><th>Letzte Anmeldung</th><th></th></tr></thead>
+            <thead><tr><th>Benutzername</th><th>Anzeigename</th><th>Rolle</th><th>aktiv</th><th>2FA</th><th>Letzte Anmeldung</th><th></th></tr></thead>
             <tbody>
                 @foreach (var u in _users)
                 {
@@ -21,6 +22,7 @@
                         <td>@u.DisplayName</td>
                         <td>@Roles.Display(u.Role)</td>
                         <td>@(u.Enabled ? "ja" : "nein")</td>
+                        <td>@TwoFactorText(u)@(u.MustChangePassword ? ", Passwortwechsel ausstehend" : "")</td>
                         <td>@Format.LocalTime(u.LastLoginUtc)</td>
                         <td><button class="btn small" @onclick="() => Edit(u)">Bearbeiten</button></td>
                     </tr>
@@ -49,9 +51,29 @@
                 </select>
             </label>
             <label class="check"><input type="checkbox" @bind="_edit.Enabled" /> aktiv</label>
+            <label class="check"><input type="checkbox" @bind="_edit.TwoFactorRequired" /> Zwei-Faktor-Anmeldung (2FA) erforderlich</label>
             <label>@(_edit.Id == 0 ? "Passwort" : "Neues Passwort (leer = unverändert)")
                 <input type="password" @bind="_password" autocomplete="new-password" />
             </label>
+            @if (_edit.Id != _myId)
+            {
+                <p class="muted small">Ein hier vergebenes Passwort muss der Benutzer bei der nächsten Anmeldung ändern@(_edit.TwoFactorRequired ? "; danach richtet er die 2FA ein" : "").</p>
+            }
+            @if (_editHasTotp)
+            {
+                <p class="small">2FA ist eingerichtet.
+                    @if (_confirmReset)
+                    {
+                        <button class="btn small danger" @onclick="ResetTwoFactorAsync">Wirklich zurücksetzen</button>
+                        <button class="btn small" @onclick="() => _confirmReset = false">Abbrechen</button>
+                    }
+                    else
+                    {
+                        <button class="btn small" @onclick="() => _confirmReset = true">2FA zurücksetzen …</button>
+                    }
+                </p>
+            }
+            @if (_info is not null) { <div class="alert ok">@_info</div> }
             @if (_error is not null) { <div class="alert error">@_error</div> }
             <div class="actions">
                 <button class="btn primary" @onclick="SaveAsync">Speichern</button>
@@ -68,8 +90,9 @@
 @code {
     private List<AppUser> _users = [];
     private AppUser? _edit;
-    private string? _password, _error;
+    private string? _password, _error, _info;
     private int? _myId;
+    private bool _editHasTotp, _confirmReset;
 
     protected override async Task OnInitializedAsync()
     {
@@ -85,9 +108,28 @@
 
     private void Edit(AppUser u)
     {
-        _error = null;
+        _error = _info = null;
         _password = null;
-        _edit = new AppUser { Id = u.Id, UserName = u.UserName, DisplayName = u.DisplayName, Role = u.Role, Enabled = u.Enabled };
+        _confirmReset = false;
+        _editHasTotp = u.HasTotp;
+        _edit = new AppUser
+        {
+            Id = u.Id, UserName = u.UserName, DisplayName = u.DisplayName, Role = u.Role, Enabled = u.Enabled,
+            TwoFactorRequired = u.TwoFactorRequired,
+        };
+    }
+
+    private static string TwoFactorText(AppUser u) =>
+        u.HasTotp ? "eingerichtet" : u.TwoFactorRequired ? "erforderlich, noch nicht eingerichtet" : "–";
+
+    private async Task ResetTwoFactorAsync()
+    {
+        await TwoFactor.RemoveAsync(_edit!.Id, await Actor.GetAsync(), "Zwei-Faktor-Anmeldung zurückgesetzt");
+        _confirmReset = _editHasTotp = false;
+        _info = _edit.TwoFactorRequired
+            ? "2FA zurückgesetzt. Der Benutzer richtet sie bei der nächsten Anmeldung neu ein."
+            : "2FA zurückgesetzt.";
+        await LoadAsync();
     }
 
     private async Task SaveAsync()
@@ -121,7 +163,13 @@
         user.DisplayName = e.DisplayName;
         user.Role = e.Role;
         user.Enabled = e.Enabled;
-        if (!string.IsNullOrEmpty(_password)) user.PasswordHash = UserService.Hash(user, _password);
+        user.TwoFactorRequired = e.TwoFactorRequired;
+        if (!string.IsNullOrEmpty(_password))
+        {
+            user.PasswordHash = UserService.Hash(user, _password);
+            // vom Administrator vergebenes Passwort: der Benutzer legt bei der nächsten Anmeldung ein eigenes fest
+            user.MustChangePassword = user.Id != _myId;
+        }
 
         if (!await HasOtherAdminAsync(db, user)) { _error = "Es muss mindestens ein aktiver Administrator bestehen bleiben."; return; }
 

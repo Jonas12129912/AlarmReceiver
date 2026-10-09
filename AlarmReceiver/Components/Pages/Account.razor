@@ -1,6 +1,7 @@
 @page "/account"
 @attribute [Authorize]
 @inject UserService Users
+@inject TwoFactorService TwoFactor
 @inject CurrentActor Actor
 @inject AuthenticationStateProvider Auth
 
@@ -21,10 +22,61 @@
     <p class="muted">Nach der Änderung ist eine erneute Anmeldung erforderlich.</p>
 </div>
 
+@if (_user is not null)
+{
+    <div class="card narrow">
+        <h3>Zwei-Faktor-Anmeldung (2FA)</h3>
+        @if (_tfaMessage is not null)
+        {
+            <div class="alert @(_tfaOk ? "ok" : "error")">@_tfaMessage</div>
+        }
+        @if (_recoveryCodes is not null)
+        {
+            <RecoveryCodeList Codes="_recoveryCodes" />
+        }
+
+        @if (_secret is not null)
+        {
+            <TotpSetupInfo Secret="@_secret" UserName="@_user.UserName" />
+            <label>Code aus der App <input @bind="_setupCode" autocomplete="one-time-code" inputmode="numeric" /></label>
+            <div class="actions">
+                <button class="btn primary" @onclick="EnableAsync">Einrichten</button>
+                <button class="btn" @onclick="() => _secret = null">Abbrechen</button>
+            </div>
+        }
+        else if (_user.HasTotp)
+        {
+            <p>Eingerichtet. Noch @TwoFactorService.RecoveryCodesLeft(_user) von @TwoFactorService.RecoveryCodeCount Wiederherstellungscodes übrig.
+                @if (_user.TwoFactorRequired) { <span class="muted">Für Ihr Konto vorgeschrieben.</span> }
+            </p>
+            <p class="muted small">Zum Ändern den aktuellen Code der App (oder einen Wiederherstellungscode) eingeben.</p>
+            <label>Code <input @bind="_code" autocomplete="one-time-code" /></label>
+            <div class="actions">
+                <button class="btn" @onclick="StartReplaceAsync">Neues Gerät einrichten</button>
+                <button class="btn" @onclick="RenewCodesAsync">Neue Wiederherstellungscodes</button>
+                @if (!_user.TwoFactorRequired)
+                {
+                    <button class="btn danger" @onclick="DisableAsync">Abschalten</button>
+                }
+            </div>
+        }
+        else
+        {
+            <p>Nicht eingerichtet. Mit 2FA ist bei der Anmeldung zusätzlich ein Code aus einer Authenticator-App nötig.</p>
+            <button class="btn primary" @onclick="StartSetup">Einrichten …</button>
+        }
+    </div>
+}
+
 @code {
     private string? _current, _new, _repeat, _message, _name, _role;
     private bool _ok;
     private int? _userId;
+
+    private AppUser? _user;
+    private string? _secret, _setupCode, _code, _tfaMessage;
+    private bool _tfaOk;
+    private IReadOnlyList<string>? _recoveryCodes;
 
     protected override async Task OnInitializedAsync()
     {
@@ -32,7 +84,10 @@
         _userId = user.UserId();
         _name = user.Identity?.Name;
         _role = user.IsInRole(Roles.Administrator) ? "Administrator" : user.IsInRole(Roles.Operator) ? "Bediener" : "Nur Lesen";
+        await LoadUserAsync();
     }
+
+    private async Task LoadUserAsync() => _user = _userId is { } id ? await Users.GetAsync(id) : null;
 
     private async Task ChangeAsync()
     {
@@ -45,5 +100,69 @@
             _message = "Passwort geändert.";
             _current = _new = _repeat = null;
         }
+    }
+
+    private void ShowTfa(string message, bool ok)
+    {
+        _tfaMessage = message;
+        _tfaOk = ok;
+    }
+
+    private void StartSetup()
+    {
+        _tfaMessage = null;
+        _recoveryCodes = null;
+        _setupCode = null;
+        _secret = Totp.NewSecret();
+    }
+
+    /// <summary>Prüft den eingegebenen Code; Wiederherstellungscodes werden dabei verbraucht.</summary>
+    private async Task<bool> CheckCodeAsync()
+    {
+        var result = await TwoFactor.VerifyAsync(_user!.Id, _code, await Actor.GetAsync());
+        _code = null;
+        if (result is TwoFactorResult.Ok or TwoFactorResult.OkRecoveryCode) return true;
+        ShowTfa(result == TwoFactorResult.Locked
+            ? $"Zu viele falsche Codes. Bitte in {TwoFactorService.LockDuration.TotalMinutes:0} Minuten erneut versuchen."
+            : "Der Code ist falsch oder abgelaufen.", false);
+        return false;
+    }
+
+    private async Task StartReplaceAsync()
+    {
+        if (!await CheckCodeAsync()) return;
+        await LoadUserAsync();
+        StartSetup();
+    }
+
+    private async Task EnableAsync()
+    {
+        var codes = await TwoFactor.EnableAsync(_user!.Id, _secret!, _setupCode, await Actor.GetAsync());
+        if (codes is null)
+        {
+            ShowTfa("Der Code passt nicht. Bitte den aktuellen Code eingeben; bei wiederholtem Fehler die Uhrzeit des Handys prüfen.", false);
+            return;
+        }
+        _secret = null;
+        _recoveryCodes = codes;
+        ShowTfa("Zwei-Faktor-Anmeldung eingerichtet.", true);
+        await LoadUserAsync();
+    }
+
+    private async Task RenewCodesAsync()
+    {
+        if (!await CheckCodeAsync()) return;
+        _recoveryCodes = await TwoFactor.RenewRecoveryCodesAsync(_user!.Id, await Actor.GetAsync());
+        ShowTfa("Neue Wiederherstellungscodes erzeugt; die bisherigen gelten nicht mehr.", true);
+        await LoadUserAsync();
+    }
+
+    private async Task DisableAsync()
+    {
+        if (_user!.TwoFactorRequired || !await CheckCodeAsync()) return;
+        await TwoFactor.RemoveAsync(_user.Id, await Actor.GetAsync(), "Zwei-Faktor-Anmeldung abgeschaltet");
+        _recoveryCodes = null;
+        ShowTfa("Zwei-Faktor-Anmeldung abgeschaltet.", true);
+        await LoadUserAsync();
     }
 }

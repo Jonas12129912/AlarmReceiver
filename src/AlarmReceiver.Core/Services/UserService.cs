@@ -41,8 +41,34 @@ public sealed class UserService(IDbContextFactory<AlarmDbContext> dbFactory, Tim
         if (_hasher.VerifyHashedPassword(user, user.PasswordHash, current) == PasswordVerificationResult.Failed)
             return "Das aktuelle Passwort ist falsch.";
         user.PasswordHash = _hasher.HashPassword(user, next);
+        user.MustChangePassword = false;
         Audit.Add(db, actor, "Benutzer", $"Eigenes Passwort geändert ({user.UserName})", time.GetUtcNow().UtcDateTime);
         await db.SaveChangesAsync(ct);
         return null;
+    }
+
+    /// <summary>
+    /// Pflichtwechsel bei der Anmeldung (vom Administrator vergebenes Passwort); das bisherige Passwort wurde unmittelbar
+    /// vorher geprüft und darf nicht wiederverwendet werden.
+    /// </summary>
+    public async Task<string?> ChangeRequiredPasswordAsync(int userId, string next, AuditActor actor, CancellationToken ct = default)
+    {
+        if (ValidatePassword(next) is { } error) return error;
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var user = await db.Users.FindAsync([userId], ct);
+        if (user is not { MustChangePassword: true }) return "Kein Passwortwechsel erforderlich.";
+        if (_hasher.VerifyHashedPassword(user, user.PasswordHash, next) != PasswordVerificationResult.Failed)
+            return "Das neue Passwort muss sich vom bisherigen unterscheiden.";
+        user.PasswordHash = _hasher.HashPassword(user, next);
+        user.MustChangePassword = false;
+        Audit.Add(db, actor, "Benutzer", $"Passwort bei der Anmeldung geändert ({user.UserName})", time.GetUtcNow().UtcDateTime);
+        await db.SaveChangesAsync(ct);
+        return null;
+    }
+
+    public async Task<AppUser?> GetAsync(int userId, CancellationToken ct = default)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        return await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId, ct);
     }
 }

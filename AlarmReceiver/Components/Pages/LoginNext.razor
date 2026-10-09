@@ -1,0 +1,169 @@
+@page "/login/next"
+@attribute [AllowAnonymous]
+@attribute [ExcludeFromInteractiveRouting]
+@inject UserService Users
+@inject TwoFactorService TwoFactor
+@inject AuditLog AuditLog
+@inject NavigationManager Navigation
+@inject ILogger<LoginNext> Logger
+@inject BrandingService Branding
+
+<PageTitle>Anmeldung – AlarmReceiver</PageTitle>
+
+<div class="login @(_step == LoginStep.SetupTwoFactor || _recoveryCodes is not null ? "wide" : "")">
+    <img class="loginlogo" src="/branding/logo?v=@_logoVersion" alt="AlarmReceiver" />
+    @if (_recoveryCodes is not null)
+    {
+        <h1>Zwei-Faktor-Anmeldung eingerichtet</h1>
+        <RecoveryCodeList Codes="_recoveryCodes" />
+        <a class="btn primary" href="@_state!.ReturnUrl">Weiter</a>
+    }
+    else if (_step == LoginStep.Code)
+    {
+        <h1>Bestätigungscode</h1>
+        <EditForm Model="CodeInput" FormName="code" OnSubmit="VerifyCodeAsync" method="post">
+            @if (_error is not null) { <div class="alert error">@_error</div> }
+            <p class="muted small">Code aus der Authenticator-App eingeben. Ohne Handy: einen der Wiederherstellungscodes.</p>
+            <label>Code
+                <InputText @bind-Value="CodeInput.Code" autocomplete="one-time-code" autofocus />
+            </label>
+            <button type="submit" class="btn primary">Bestätigen</button>
+        </EditForm>
+    }
+    else if (_step == LoginStep.ChangePassword)
+    {
+        <h1>Neues Passwort</h1>
+        <EditForm Model="PasswordInput" FormName="password" OnSubmit="ChangePasswordAsync" method="post">
+            @if (_error is not null) { <div class="alert error">@_error</div> }
+            <p class="muted small">Ihr Passwort wurde von einem Administrator vergeben. Bitte legen Sie ein eigenes fest
+                (mindestens @UserService.MinPasswordLength Zeichen).</p>
+            <input type="text" name="username" value="@_user!.UserName" autocomplete="username" hidden />
+            <label>Neues Passwort
+                <InputText type="password" @bind-Value="PasswordInput.New" autocomplete="new-password" autofocus />
+            </label>
+            <label>Wiederholung
+                <InputText type="password" @bind-Value="PasswordInput.Repeat" autocomplete="new-password" />
+            </label>
+            <button type="submit" class="btn primary">Passwort festlegen</button>
+        </EditForm>
+    }
+    else if (_step == LoginStep.SetupTwoFactor)
+    {
+        <h1>Zwei-Faktor-Anmeldung einrichten</h1>
+        <EditForm Model="SetupInput" FormName="setup" OnSubmit="EnableAsync" method="post">
+            @if (_error is not null) { <div class="alert error">@_error</div> }
+            <p class="muted small">Für Ihr Konto ist eine Anmeldung mit zweitem Faktor vorgeschrieben.</p>
+            <TotpSetupInfo Secret="@(_state!.PendingSecret!)" UserName="@_user!.UserName" />
+            <label>Code aus der App
+                <InputText @bind-Value="SetupInput.Code" autocomplete="one-time-code" inputmode="numeric" autofocus />
+            </label>
+            <button type="submit" class="btn primary">Einrichten</button>
+        </EditForm>
+    }
+    @if (_recoveryCodes is null)
+    {
+        <p class="small center"><a href="/login">Abbrechen</a></p>
+    }
+</div>
+
+@code {
+    [CascadingParameter] private HttpContext HttpContext { get; set; } = default!;
+
+    [SupplyParameterFromForm(FormName = "code")] private CodeModel CodeInput { get; set; } = default!;
+    [SupplyParameterFromForm(FormName = "password")] private PasswordModel PasswordInput { get; set; } = default!;
+    [SupplyParameterFromForm(FormName = "setup")] private CodeModel SetupInput { get; set; } = default!;
+
+    private AppUser? _user;
+    private LoginState? _state;
+    private LoginStep _step;
+    private IReadOnlyList<string>? _recoveryCodes;
+    private string? _error;
+    private string _logoVersion = "p";
+
+    private sealed class CodeModel
+    {
+        public string? Code { get; set; }
+    }
+
+    private sealed class PasswordModel
+    {
+        public string? New { get; set; }
+        public string? Repeat { get; set; }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        CodeInput ??= new();
+        PasswordInput ??= new();
+        SetupInput ??= new();
+        _logoVersion = (await Branding.GetAsync()).Version;
+
+        if (await LoginFlow.ResumeAsync(HttpContext) is not { } resumed)
+        {
+            // abgelaufen (10 Minuten) oder Benutzer inzwischen geändert: von vorn
+            Navigation.NavigateTo("/login", forceLoad: true);
+            return;
+        }
+        (_user, _state) = resumed;
+        _step = LoginFlow.Next(_user, _state.CodeVerified);
+        if (_step == LoginStep.Done)
+        {
+            Navigation.NavigateTo("/login", forceLoad: true);
+            return;
+        }
+        if (_step == LoginStep.SetupTwoFactor && _state.PendingSecret is null)
+        {
+            // Schlüssel bleibt bis zur Bestätigung im verschlüsselten Schritt-Cookie, damit der QR-Code beim Neuladen gleich bleibt
+            _state = _state with { PendingSecret = Totp.NewSecret() };
+            await LoginFlow.SaveAsync(HttpContext, _user, _state);
+        }
+    }
+
+    private AuditActor Actor => CurrentActor.From(HttpContext, _user!.UserName);
+
+    private async Task VerifyCodeAsync()
+    {
+        var result = await TwoFactor.VerifyAsync(_user!.Id, CodeInput.Code, Actor);
+        if (result is TwoFactorResult.Wrong or TwoFactorResult.Locked)
+        {
+            Logger.LogWarning("Falscher Bestätigungscode für {User} von {Ip}", _user.UserName, HttpContext.Connection.RemoteIpAddress);
+            await AuditLog.WriteAsync(Actor, "Anmeldung", result == TwoFactorResult.Locked
+                ? "Anmeldung fehlgeschlagen (Bestätigungscode, vorübergehend gesperrt)"
+                : "Anmeldung fehlgeschlagen (Bestätigungscode falsch)");
+            await Task.Delay(1000);
+            _error = result == TwoFactorResult.Locked
+                ? $"Zu viele falsche Codes. Bitte in {TwoFactorService.LockDuration.TotalMinutes:0} Minuten erneut versuchen."
+                : "Der Code ist falsch oder abgelaufen.";
+            return;
+        }
+        await ContinueAsync(_state! with { CodeVerified = true });
+    }
+
+    private async Task ChangePasswordAsync()
+    {
+        if (PasswordInput.New != PasswordInput.Repeat) { _error = "Die Passwörter stimmen nicht überein."; return; }
+        _error = await Users.ChangeRequiredPasswordAsync(_user!.Id, PasswordInput.New ?? "", Actor);
+        if (_error is null) await ContinueAsync(_state!);
+    }
+
+    private async Task EnableAsync()
+    {
+        _recoveryCodes = await TwoFactor.EnableAsync(_user!.Id, _state!.PendingSecret!, SetupInput.Code, Actor);
+        if (_recoveryCodes is null)
+        {
+            _error = "Der Code passt nicht. Bitte den aktuellen Code eingeben; bei wiederholtem Fehler die Uhrzeit des Handys prüfen.";
+            return;
+        }
+        // Anmeldung abschließen, die Seite zeigt danach einmalig die Wiederherstellungscodes
+        await ContinueAsync(_state with { CodeVerified = true, PendingSecret = null });
+    }
+
+    private async Task ContinueAsync(LoginState state)
+    {
+        var user = await Users.GetAsync(_user!.Id);
+        if (user is null) { Navigation.NavigateTo("/login", forceLoad: true); return; }
+        var step = await LoginFlow.ContinueAsync(HttpContext, user, state);
+        if (step != LoginStep.Done) Navigation.NavigateTo(LoginFlow.StepPath, forceLoad: true);
+        else if (_recoveryCodes is null) Navigation.NavigateTo(state.ReturnUrl, forceLoad: true);
+    }
+}

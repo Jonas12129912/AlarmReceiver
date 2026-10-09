@@ -1,0 +1,16 @@
+@* Einmalige Anzeige neuer Wiederherstellungscodes. *@
+<div class="alert warn">
+    <strong>Wiederherstellungscodes – jetzt sichern!</strong>
+    <p class="small">Jeder Code gilt einmal anstelle des Codes aus der App, z. B. wenn das Handy verloren ist. Die Codes werden
+        nur jetzt angezeigt; bitte ausdrucken oder sicher ablegen.</p>
+    <ul class="recoverycodes">
+        @foreach (var c in Codes)
+        {
+            <li><code>@c</code></li>
+        }
+    </ul>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<string> Codes { get; set; } = [];
+}

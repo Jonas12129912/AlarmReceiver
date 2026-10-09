@@ -197,6 +197,7 @@ table.matrix .cell.unavailable { opacity: 0.45; }
 .login { max-width: 340px; margin: 12vh auto; background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 24px; }
 .login h1 { text-align: center; }
 .login .btn { width: 100%; margin-top: 6px; }
+.login a.btn { display: block; text-align: center; }
 .validation-message { color: var(--red); font-size: 0.85rem; }
 
 #blazor-error-ui {
@@ -228,6 +229,14 @@ textarea.mono { width: 100%; font-size: 0.85rem; }
 .pagehead { display: flex; align-items: center; gap: 14px; justify-content: space-between; flex-wrap: wrap; }
 .tab.manage { margin-left: 10px; }
 .loginlogo { display: block; max-width: 100%; max-height: 72px; margin: 0 auto 12px; }
+.login.wide { max-width: 460px; }
+.login .center { text-align: center; }
+.totpsteps { padding-left: 20px; margin: 8px 0 12px; }
+.totpsteps li { margin-bottom: 8px; }
+.totpqr { display: block; width: 180px; height: 180px; margin: 6px 0; image-rendering: pixelated; }
+.totpsecret { display: block; margin-top: 4px; font-size: 0.95rem; letter-spacing: 0.05em; word-break: break-all; }
+.recoverycodes { columns: 2; list-style: none; padding: 0; margin: 8px 0 0; }
+.recoverycodes code { font-size: 0.95rem; }
 .logopreview { border: 1px dashed var(--border); border-radius: 6px; padding: 12px; margin-bottom: 8px; background: #fff; text-align: center; }
 .logopreview img { max-width: 100%; max-height: 96px; }
 .colorpick { display: flex; gap: 6px; align-items: center; }

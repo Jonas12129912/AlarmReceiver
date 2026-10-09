@@ -27,6 +27,8 @@ public static class DatabaseInitializer
                 DisplayName = "Administrator",
                 Role = UserRole.Administrator,
                 CreatedUtc = DateTime.UtcNow,
+                // Passwortwechsel und 2FA liegen beim Erstbenutzer in der Verantwortung des Einrichters.
+                TwoFactorRequired = false,
             };
             admin.PasswordHash = users.Hash(admin, initialAdminPassword);
             db.Users.Add(admin);

@@ -1,8 +1,6 @@
 @page "/login"
 @attribute [AllowAnonymous]
 @attribute [ExcludeFromInteractiveRouting]
-@using Microsoft.AspNetCore.Authentication
-@using Microsoft.AspNetCore.Authentication.Cookies
 @inject UserService Users
 @inject AuditLog AuditLog
 @inject NavigationManager Navigation
@@ -74,15 +72,10 @@
             return;
         }
 
-        // Ohne „Angemeldet bleiben“ endet die Anmeldung mit dem Schließen des Browsers.
-        var properties = Input.RememberMe
-            ? new AuthenticationProperties { IsPersistent = true, ExpiresUtc = DateTimeOffset.UtcNow.Add(UserPrincipal.RememberMeDuration) }
-            : null;
-        await HttpContext.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, UserPrincipal.Create(user), properties);
-        Logger.LogInformation("Benutzer {User} angemeldet", user.UserName);
-        await AuditLog.WriteAsync(CurrentActor.From(HttpContext, user.UserName), "Anmeldung",
-            Input.RememberMe ? "Angemeldet (angemeldet bleiben)" : "Angemeldet");
+        // Ohne „Angemeldet bleiben“ endet die Anmeldung mit dem Schließen des Browsers. Weitere Schritte (Code,
+        // Passwortwechsel, 2FA-Einrichtung) folgen auf der Schrittseite.
         var target = !string.IsNullOrEmpty(ReturnUrl) && ReturnUrl.StartsWith('/') && !ReturnUrl.StartsWith("//") ? ReturnUrl : "/";
-        Navigation.NavigateTo(target, forceLoad: true);
+        var step = await LoginFlow.ContinueAsync(HttpContext, user, new LoginState(Input.RememberMe, false, null, target));
+        Navigation.NavigateTo(step == LoginStep.Done ? target : LoginFlow.StepPath, forceLoad: true);
     }
 }
