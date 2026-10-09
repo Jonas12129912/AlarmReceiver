@@ -26,6 +26,27 @@
 		<SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">24.0</SupportedOSPlatformVersion>
 	</PropertyGroup>
 
+	<!--
+		Signatur der Release-APK mit dem eigenen Schlüssel. Keystore und Passwortdatei liegen außerhalb des Repositorys
+		(Standard: %USERPROFILE%\.android-signing\alarmreceiver, abweichend über die Umgebungsvariable
+		ALARMRECEIVER_SIGNING_DIR). Ohne diesen Schlüssel lassen sich installierte Apps nicht aktualisieren – sichern!
+	-->
+	<PropertyGroup Condition="'$(Configuration)' == 'Release' and $([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">
+		<AlarmReceiverSigningDir Condition="'$(ALARMRECEIVER_SIGNING_DIR)' != ''">$(ALARMRECEIVER_SIGNING_DIR)</AlarmReceiverSigningDir>
+		<AlarmReceiverSigningDir Condition="'$(AlarmReceiverSigningDir)' == ''">$(USERPROFILE)\.android-signing\alarmreceiver</AlarmReceiverSigningDir>
+		<AndroidPackageFormats>apk;aab</AndroidPackageFormats>
+		<AndroidKeyStore Condition="Exists('$(AlarmReceiverSigningDir)\alarmreceiver-release.keystore')">true</AndroidKeyStore>
+		<AndroidSigningKeyStore>$(AlarmReceiverSigningDir)\alarmreceiver-release.keystore</AndroidSigningKeyStore>
+		<AndroidSigningKeyAlias>alarmreceiver</AndroidSigningKeyAlias>
+		<AndroidSigningStorePass>file:$(AlarmReceiverSigningDir)\keystore.password</AndroidSigningStorePass>
+		<AndroidSigningKeyPass>file:$(AlarmReceiverSigningDir)\keystore.password</AndroidSigningKeyPass>
+	</PropertyGroup>
+
+	<Target Name="WarnMissingReleaseKey" BeforeTargets="Build"
+	        Condition="'$(Configuration)' == 'Release' and $([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android' and '$(AndroidKeyStore)' != 'true'">
+		<Warning Text="Release-Signaturschlüssel nicht gefunden ($(AlarmReceiverSigningDir)); die APK wird nur mit dem Debug-Schlüssel signiert und eignet sich nicht zur Weitergabe." />
+	</Target>
+
 	<ItemGroup>
 		<MauiIcon Include="Resources\AppIcon\appicon.svg" ForegroundFile="Resources\AppIcon\appiconfg.svg" Color="#164194" />
 		<MauiSplashScreen Include="Resources\Splash\splash.svg" Color="#164194" BaseSize="128,128" />

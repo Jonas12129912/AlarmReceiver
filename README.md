@@ -222,6 +222,18 @@ dotnet build app/AlarmReceiver.App/AlarmReceiver.App.csproj -f net10.0-android -
 adb reverse tcp:5444 tcp:5444   # Test: App-Port des Entwicklungsrechners als https://localhost:5444 auf dem Gerät
 ```
 
+Release-APK zur Weitergabe (signiert mit dem eigenen Schlüssel, zusätzlich AAB für einen späteren Play Store):
+
+```bash
+dotnet publish app/AlarmReceiver.App/AlarmReceiver.App.csproj -f net10.0-android -c Release
+# Ergebnis: app/AlarmReceiver.App/bin/Release/net10.0-android/publish/de.tikayevent.alarmreceiver-Signed.apk
+```
+
+Der Signaturschlüssel liegt außerhalb des Repositorys in `%USERPROFILE%\.android-signing\alarmreceiver`
+(`alarmreceiver-release.keystore`, Passwort in `keystore.password`; abweichender Ort über `ALARMRECEIVER_SIGNING_DIR`).
+Fehlt er, warnt der Build und signiert nur mit dem Debug-Schlüssel. **Schlüssel und Passwort sichern:** Ohne sie lassen
+sich installierte Apps nicht mehr aktualisieren; eine neue Signatur erfordert Deinstallation und Neukopplung.
+
 ## Meldelinien und Einstufung
 
 Linienarten: Einbruch, Überfall, Sabotage, Brand, Wasser, Gas, Alarm (rot); Störung, technische Meldung, Abschaltung
