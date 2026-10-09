@@ -44,7 +44,7 @@
         <div class="lines">
             @foreach (var l in _lines.Where(l => l.Enabled))
             {
-                <span class="linelamp @Format.LineCss(l)" title="@l.Text">@l.Number@(l.Type == LineType.ArmState ? (l.IsActive ? "S" : "U") : "")</span>
+                <LineLamp Line="l" Title="@l.Text" />
             }
         </div>
         <table class="grid compact">

@@ -70,7 +70,7 @@ else
                             }
                             @foreach (var l in group.Lines)
                             {
-                                <span class="linelamp @Format.LineCss(l)" title="@LineTitle(l, s)">@l.Number@(l.Type == LineType.ArmState ? (l.IsActive ? "S" : "U") : "")</span>
+                                <LineLamp Line="l" Title="@LineTitle(l, s)" />
                             }
                         }
                     </div>

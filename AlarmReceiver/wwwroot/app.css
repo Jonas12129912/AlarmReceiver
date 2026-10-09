@@ -187,6 +187,7 @@ table.matrix .cell.unavailable { opacity: 0.45; }
 .linegroup:first-child { margin-left: 0; }
 .linelamp.unknown { opacity: 0.6; }
 .linelamp.disarmed:not(.red) { background: #fff; color: var(--green); border: 2px solid var(--green); }
+.linelamp .lock { width: 13px; height: 11px; margin-left: 3px; flex: none; }
 
 @keyframes blink { 50% { opacity: 0.55; } }
 
