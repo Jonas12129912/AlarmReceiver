@@ -204,6 +204,24 @@ Dienstes) und je Benutzer („App erlaubt“). Benutzer verbinden Geräte unter 
 Verbindung gelöscht. Hinter einem Reverse Proxy dessen Adresse eintragen, sonst wird `X-Forwarded-For` ignoriert.
 Dokumentation und Proxy-Beispiel: [`docs/api/app-api.md`](docs/api/app-api.md).
 
+### App (`app/AlarmReceiver.App`, .NET MAUI)
+
+Eigene Projektmappe `AlarmReceiver.App.slnx`, damit Server-Build und Tests ohne MAUI auskommen. Reiter Übersicht (Ansicht
+wählen, Objekte mit Alarm/Störung oben, Aktualisierung alle 15 s), Meldungen (Filter wie in der Weboberfläche, Filter
+löschen, Nachladen beim Scrollen), Objekte
+(Suche, Details mit Wegen, Linien, letzten Meldungen und Sprung zu allen Meldungen) und Dienste (mehrere AlarmReceiver, wechseln, entfernen).
+Kopplung per QR-Code (Scanner in der App, ZXing, rein lokal) oder über den Link `alarmreceiver://pair…`, den die
+Kamera-App öffnet. Geräteschlüssel im geschützten Speicher des Geräts; wird das Gerät im Dienst entfernt, zeigt die App
+die Verbindung als getrennt.
+
+Voraussetzungen: Workload `maui-mobile` (`dotnet workload install maui-mobile`), Android-SDK und JDK 21 (z. B. mit
+Visual Studio). iOS nur auf einem Mac mit Xcode.
+
+```bash
+dotnet build app/AlarmReceiver.App/AlarmReceiver.App.csproj -f net10.0-android -t:Run   # auf angeschlossenes Gerät
+adb reverse tcp:5444 tcp:5444   # Test: App-Port des Entwicklungsrechners als https://localhost:5444 auf dem Gerät
+```
+
 ## Meldelinien und Einstufung
 
 Linienarten: Einbruch, Überfall, Sabotage, Brand, Wasser, Gas, Alarm (rot); Störung, technische Meldung, Abschaltung

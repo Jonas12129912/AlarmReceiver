@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:vm="clr-namespace:AlarmReceiver.App.ViewModels"
+             x:Class="AlarmReceiver.App.Pages.EventsPage"
+             x:DataType="vm:EventsViewModel"
+             Title="Meldungen"
+             BackgroundColor="#F3F4F6">
+    <Grid RowDefinitions="Auto,Auto,Auto,*" Padding="10,10,10,0" RowSpacing="8">
+        <Border Style="{StaticResource Card}" IsVisible="{Binding NoConnection}">
+            <VerticalStackLayout Spacing="10">
+                <Label Text="Noch kein AlarmReceiver verbunden" Style="{StaticResource Heading}" />
+                <Button Text="Dienst verbinden" ImageSource="btn_qr_code_white.png" ContentLayout="Left,8" Command="{Binding AddConnectionCommand}" BackgroundColor="#164194" />
+            </VerticalStackLayout>
+        </Border>
+
+        <!-- wirksamer Filter, Filter ein-/ausblenden, löschen -->
+        <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" IsVisible="{Binding HasConnection}">
+            <Button Text="Filter ▾" ImageSource="btn_filter_blue.png" ContentLayout="Left,6" Command="{Binding ToggleFiltersCommand}" BackgroundColor="White" TextColor="#164194"
+                    BorderColor="#164194" BorderWidth="1" HeightRequest="38" Padding="12,0" FontSize="14" />
+            <VerticalStackLayout Grid.Column="1" VerticalOptions="Center">
+                <Label Text="{Binding FilterSummary}" FontSize="13" TextColor="#1F2933" LineBreakMode="TailTruncation" />
+                <Label Text="{Binding Updated}" FontSize="11" TextColor="#6B7280" />
+            </VerticalStackLayout>
+            <Button Grid.Column="2" Text="Filter löschen" ImageSource="btn_filter_dismiss_red.png" ContentLayout="Left,6" Command="{Binding ClearFilterCommand}" IsVisible="{Binding HasFilter}"
+                    BackgroundColor="White" TextColor="#DC2626" BorderColor="#DC2626" BorderWidth="1" HeightRequest="38"
+                    Padding="10,0" FontSize="13" />
+        </Grid>
+
+        <Border Grid.Row="1" Style="{StaticResource Card}" Margin="0" IsVisible="{Binding ShowFilters}">
+            <VerticalStackLayout Spacing="6">
+                <Label Text="Objekt" Style="{StaticResource Muted}" />
+                <Picker ItemsSource="{Binding Sites}" SelectedItem="{Binding Site}" ItemDisplayBinding="{Binding Name, x:DataType=vm:SiteOption}"
+                        TextColor="#1F2933" />
+                <Label Text="Art" Style="{StaticResource Muted}" />
+                <Picker ItemsSource="{Binding Categories}" SelectedItem="{Binding Category}" ItemDisplayBinding="{Binding Name, x:DataType=vm:CategoryOption}"
+                        TextColor="#1F2933" />
+                <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="4">
+                    <CheckBox IsChecked="{Binding UseFrom}" Color="#164194" />
+                    <Label Grid.Column="1" Text="Von" VerticalOptions="Center" WidthRequest="36" />
+                    <DatePicker Grid.Column="2" Date="{Binding FromDate}" Format="dd.MM.yyyy" IsEnabled="{Binding UseFrom}" TextColor="#1F2933" />
+                </Grid>
+                <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="4">
+                    <CheckBox IsChecked="{Binding UseTo}" Color="#164194" />
+                    <Label Grid.Column="1" Text="Bis" VerticalOptions="Center" WidthRequest="36" />
+                    <DatePicker Grid.Column="2" Date="{Binding ToDate}" Format="dd.MM.yyyy" IsEnabled="{Binding UseTo}" TextColor="#1F2933" />
+                </Grid>
+                <Label Text="Text" Style="{StaticResource Muted}" />
+                <Entry x:Name="TextEntry" Text="{Binding Text}" Placeholder="Suche in Objekt, Linientext, übertragenem Text …"
+                       ReturnType="Search" ReturnCommand="{Binding SearchCommand}" TextColor="#1F2933" ClearButtonVisibility="WhileEditing" />
+                <Grid ColumnDefinitions="Auto,*">
+                    <CheckBox IsChecked="{Binding IncludeTests}" Color="#164194" />
+                    <Label Grid.Column="1" Text="Testmeldungen" VerticalOptions="Center" />
+                </Grid>
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="8" Margin="0,4,0,0">
+                    <Button Text="Suchen" ImageSource="btn_search_white.png" ContentLayout="Left,6" Command="{Binding SearchCommand}" BackgroundColor="#164194" />
+                    <Button Grid.Column="1" Text="Filter löschen" ImageSource="btn_filter_dismiss_red.png" ContentLayout="Left,6" Command="{Binding ClearFilterCommand}"
+                            BackgroundColor="White" TextColor="#DC2626" BorderColor="#DC2626" BorderWidth="1" />
+                </Grid>
+            </VerticalStackLayout>
+        </Border>
+
+        <Border Grid.Row="2" BackgroundColor="#FDE8E8" Stroke="#DC2626" StrokeShape="RoundRectangle 6" Padding="10" IsVisible="{Binding HasMessage}">
+            <Label Text="{Binding Message}" TextColor="#991B1B" />
+        </Border>
+
+        <RefreshView Grid.Row="3" IsRefreshing="{Binding IsRefreshing}" Command="{Binding RefreshCommand}" RefreshColor="#164194">
+            <CollectionView ItemsSource="{Binding Items}" ItemTemplate="{StaticResource EventRowTemplate}"
+                            RemainingItemsThreshold="10" RemainingItemsThresholdReachedCommand="{Binding LoadMoreCommand}">
+                <CollectionView.EmptyView>
+                    <Label Text="Keine Meldungen für diesen Filter." Style="{StaticResource Muted}" Margin="4" />
+                </CollectionView.EmptyView>
+            </CollectionView>
+        </RefreshView>
+    </Grid>
+</ContentPage>

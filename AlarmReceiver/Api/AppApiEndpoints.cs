@@ -255,7 +255,7 @@ public static class AppApiEndpoints
             e.Id, e.ReceivedUtc, e.TransmitterTimestamp, e.SiteId, e.SiteName, e.LineNumber,
             Format.Kind(e) + (e.Path is { } p ? $" ({Format.Role(p)})" : ""),
             e.MessageCode is { } mc ? codes.ForVds2465(mc)?.DisplayText : null,
-            e.ConfiguredText, e.TransmittedText, e.AreaName, Severity(e.Severity), Style(e))).ToList();
+            e.ConfiguredText, e.TransmittedText, e.AreaName, Severity(e.Severity), Style(e), e.Details)).ToList();
         return Results.Ok(new AppEventPage(items, events.Count > take ? items[^1].Id : null));
     }
 

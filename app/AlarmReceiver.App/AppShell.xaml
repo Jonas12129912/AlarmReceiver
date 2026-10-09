@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<Shell x:Class="AlarmReceiver.App.AppShell"
+       xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+       xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+       xmlns:pages="clr-namespace:AlarmReceiver.App.Pages"
+       Shell.BackgroundColor="#164194"
+       Shell.ForegroundColor="White"
+       Shell.TitleColor="White"
+       Shell.TabBarBackgroundColor="White"
+       Shell.TabBarForegroundColor="#164194"
+       Shell.TabBarTitleColor="#164194"
+       Shell.TabBarUnselectedColor="#6B7280">
+    <TabBar>
+        <ShellContent Title="Übersicht" Route="overview" Icon="tab_overview.png" ContentTemplate="{DataTemplate pages:OverviewPage}" />
+        <ShellContent Title="Meldungen" Route="events" Icon="tab_events.png" ContentTemplate="{DataTemplate pages:EventsPage}" />
+        <ShellContent Title="Objekte" Route="sites" Icon="tab_sites.png" ContentTemplate="{DataTemplate pages:SitesPage}" />
+        <ShellContent Title="Dienste" Route="connections" Icon="tab_connections.png" ContentTemplate="{DataTemplate pages:ConnectionsPage}" />
+    </TabBar>
+</Shell>

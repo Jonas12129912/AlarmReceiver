@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:zxing="clr-namespace:ZXing.Net.Maui.Controls;assembly=ZXing.Net.MAUI.Controls"
+             x:Class="AlarmReceiver.App.Pages.ScanPage"
+             Title="QR-Code scannen"
+             BackgroundColor="Black">
+    <Grid RowDefinitions="*,Auto">
+        <zxing:CameraBarcodeReaderView x:Name="Reader" BarcodesDetected="OnBarcodesDetected" />
+        <Label Grid.Row="1" x:Name="Hint" Padding="16" BackgroundColor="#CC000000" TextColor="White" FontSize="14"
+               Text="QR-Code aus „Mein Konto“ → „App verbinden …“ in den Bildausschnitt halten." />
+    </Grid>
+</ContentPage>

@@ -124,10 +124,11 @@ public enum AppEventStyle { Normal, Critical, Fault, Restore, Info, Warning }
 
 /// <param name="Status">Art der Meldung, z. B. „Einbruch (Primär)“.</param>
 /// <param name="MessageType">Klartext der übertragenen Meldungsart (Eventcodetabelle), falls vorhanden.</param>
+/// <param name="Details">Zusatzangaben, z. B. Inhalt von Systemmeldungen.</param>
 public sealed record AppEvent(
     long Id, DateTime ReceivedUtc, DateTimeOffset? TransmitterTime, int? SiteId, string? SiteName, int? LineNumber,
     string Status, string? MessageType, string? LineText, string? TransmittedText, string? Area,
-    AppSeverity Severity, AppEventStyle Style);
+    AppSeverity Severity, AppEventStyle Style, string? Details = null);
 
 /// <param name="NextBefore">Für die nächste Seite als „before“ übergeben; null = keine weiteren Meldungen.</param>
 public sealed record AppEventPage(IReadOnlyList<AppEvent> Items, long? NextBefore);

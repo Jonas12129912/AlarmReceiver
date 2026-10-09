@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!-- Lampen und Objektzeile wie in der Weboberfläche; von Übersicht und Objektliste gemeinsam genutzt. -->
+<ResourceDictionary
+    xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+    xmlns:m="clr-namespace:AlarmReceiver.App.Models"
+    xmlns:app="clr-namespace:AlarmReceiver.App">
+
+    <!-- Linienlampe 26 × 26; Scharf/Unscharf-Linien mit Vorhängeschloss (offen: Bügel nach rechts versetzt) -->
+    <DataTemplate x:Key="LineLampTemplate" x:DataType="m:LineItem">
+        <Border Margin="0,0,3,3" Padding="4,0" MinimumWidthRequest="26" HeightRequest="26"
+                StrokeShape="RoundRectangle 4" StrokeThickness="2"
+                BackgroundColor="{Binding Fill}" Stroke="{Binding StrokeBrush}" Opacity="{Binding Opacity}">
+            <HorizontalStackLayout HorizontalOptions="Center" VerticalOptions="Center" Spacing="3">
+                <Label Text="{Binding Number}" TextColor="{Binding Foreground}" FontSize="13" FontAttributes="Bold"
+                       VerticalOptions="Center" />
+                <Grid IsVisible="{Binding IsArm}" WidthRequest="13" HeightRequest="12" VerticalOptions="Center">
+                    <Path IsVisible="{Binding ShowClosedLock}" Aspect="None" StrokeThickness="1.5"
+                          Stroke="{Binding ForegroundBrush}" Data="M3,6 V4 A2,2 0 0 1 7,4 V6" />
+                    <Path IsVisible="{Binding ShowOpenLock}" Aspect="None" StrokeThickness="1.5"
+                          Stroke="{Binding ForegroundBrush}" Data="M7,6 V4 A2,2 0 0 1 11,4 V6" />
+                    <Path Aspect="None" Fill="{Binding ForegroundBrush}"
+                          Data="M1,6 H9 V9.5 A2,2 0 0 1 7,11.5 H3 A2,2 0 0 1 1,9.5 Z" />
+                </Grid>
+            </HorizontalStackLayout>
+        </Border>
+    </DataTemplate>
+
+    <!-- Lampe eines Übertragungswegs -->
+    <DataTemplate x:Key="PathLampTemplate" x:DataType="m:PathItem">
+        <Border WidthRequest="26" HeightRequest="26" StrokeShape="Ellipse" StrokeThickness="2.5"
+                BackgroundColor="{Binding Fill}" Stroke="{Binding StrokeBrush}">
+            <Label Text="{Binding Label}" TextColor="{Binding Foreground}" FontSize="12" FontAttributes="Bold"
+                   HorizontalOptions="Center" VerticalOptions="Center" />
+        </Border>
+    </DataTemplate>
+
+    <DataTemplate x:Key="LineGroupTemplate" x:DataType="m:LineGroup">
+        <VerticalStackLayout Spacing="2">
+            <Label Text="{Binding Label}" IsVisible="{Binding HasLabel}" FontSize="11" TextColor="#6B7280" />
+            <FlexLayout Wrap="Wrap" BindableLayout.ItemsSource="{Binding Lines}"
+                        BindableLayout.ItemTemplate="{StaticResource LineLampTemplate}" />
+        </VerticalStackLayout>
+    </DataTemplate>
+
+    <!-- Objektzeile: Farbstreifen links, Lampe, Name, Wege, Linien; Tippen öffnet das Objekt -->
+    <DataTemplate x:Key="SiteRowTemplate" x:DataType="m:SiteItem">
+        <Border Margin="0,0,0,6" StrokeShape="RoundRectangle 6" Stroke="#D9DDE3" StrokeThickness="1"
+                BackgroundColor="{Binding Background}" Opacity="{Binding Opacity}">
+            <Border.GestureRecognizers>
+                <TapGestureRecognizer Command="{x:Static app:AppCommands.OpenSite}" CommandParameter="{Binding Id}" />
+            </Border.GestureRecognizers>
+            <Grid ColumnDefinitions="5,*">
+                <BoxView Color="{Binding Accent}" />
+                <VerticalStackLayout Grid.Column="1" Padding="10,8" Spacing="6">
+                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                        <Ellipse Fill="{Binding LampBrush}" WidthRequest="14" HeightRequest="14" VerticalOptions="Center" />
+                        <VerticalStackLayout Grid.Column="1" VerticalOptions="Center">
+                            <Label Text="{Binding Name}" FontAttributes="Bold" FontSize="15" TextColor="#164194" />
+                            <Label Text="{Binding Subtitle}" IsVisible="{Binding HasSubtitle}" FontSize="12" TextColor="#6B7280" />
+                        </VerticalStackLayout>
+                        <HorizontalStackLayout Grid.Column="2" Spacing="4" VerticalOptions="Center"
+                                               BindableLayout.ItemsSource="{Binding Paths}"
+                                               BindableLayout.ItemTemplate="{StaticResource PathLampTemplate}" />
+                    </Grid>
+                    <VerticalStackLayout Spacing="4" BindableLayout.ItemsSource="{Binding LineGroups}"
+                                         BindableLayout.ItemTemplate="{StaticResource LineGroupTemplate}" />
+                </VerticalStackLayout>
+            </Grid>
+        </Border>
+    </DataTemplate>
+
+    <!-- Meldungszeile -->
+    <DataTemplate x:Key="EventRowTemplate" x:DataType="m:EventItem">
+        <Border Margin="0,0,0,1" Padding="10,6" StrokeThickness="0" BackgroundColor="{Binding Background}">
+            <VerticalStackLayout Spacing="1">
+                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                    <Label Text="{Binding Time}" FontSize="12" TextColor="#6B7280" />
+                    <Label Grid.Column="1" Text="{Binding Site}" FontSize="12" TextColor="#164194" LineBreakMode="TailTruncation" />
+                    <Label Grid.Column="2" Text="{Binding Line}" FontSize="12" TextColor="#6B7280" />
+                </Grid>
+                <Label Text="{Binding Status}" TextColor="{Binding StatusColor}" FontAttributes="{Binding StatusFont}" FontSize="14" />
+                <Label Text="{Binding Text}" IsVisible="{Binding HasText}" FontSize="12" TextColor="#1F2933" />
+            </VerticalStackLayout>
+        </Border>
+    </DataTemplate>
+
+    <Style x:Key="Card" TargetType="Border">
+        <Setter Property="BackgroundColor" Value="White" />
+        <Setter Property="Stroke" Value="#D9DDE3" />
+        <Setter Property="StrokeThickness" Value="1" />
+        <Setter Property="StrokeShape" Value="RoundRectangle 8" />
+        <Setter Property="Padding" Value="12" />
+        <Setter Property="Margin" Value="0,0,0,10" />
+    </Style>
+
+    <Style x:Key="Muted" TargetType="Label">
+        <Setter Property="TextColor" Value="#6B7280" />
+        <Setter Property="FontSize" Value="13" />
+    </Style>
+
+    <Style x:Key="Heading" TargetType="Label">
+        <Setter Property="FontAttributes" Value="Bold" />
+        <Setter Property="FontSize" Value="16" />
+        <Setter Property="TextColor" Value="#1F2933" />
+        <Setter Property="Margin" Value="0,0,0,6" />
+    </Style>
+</ResourceDictionary>

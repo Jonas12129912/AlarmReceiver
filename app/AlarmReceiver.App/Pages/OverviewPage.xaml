@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:vm="clr-namespace:AlarmReceiver.App.ViewModels"
+             xmlns:c="clr-namespace:AlarmReceiver.AppContracts;assembly=AlarmReceiver.AppContracts"
+             x:Class="AlarmReceiver.App.Pages.OverviewPage"
+             x:DataType="vm:OverviewViewModel"
+             Title="Übersicht"
+             BackgroundColor="#F3F4F6">
+    <RefreshView IsRefreshing="{Binding IsRefreshing}" Command="{Binding RefreshCommand}" RefreshColor="#164194">
+        <ScrollView>
+            <VerticalStackLayout Padding="10" Spacing="8">
+                <!-- keine Verbindung -->
+                <Border Style="{StaticResource Card}" IsVisible="{Binding NoConnection}">
+                    <VerticalStackLayout Spacing="10">
+                        <Label Text="Noch kein AlarmReceiver verbunden" Style="{StaticResource Heading}" />
+                        <Label Text="Im AlarmReceiver unter „Mein Konto“ → „App verbinden …“ einen QR-Code anzeigen und hier unter „Dienste“ scannen."
+                               Style="{StaticResource Muted}" />
+                        <Button Text="Dienst verbinden" ImageSource="btn_qr_code_white.png" ContentLayout="Left,8" Command="{Binding AddConnectionCommand}" BackgroundColor="#164194" />
+                    </VerticalStackLayout>
+                </Border>
+
+                <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding HasConnection}">
+                    <Label Text="{Binding ServerTitle}" FontSize="12" TextColor="#6B7280" LineBreakMode="TailTruncation" />
+                    <Label Grid.Column="1" Text="{Binding Updated}" FontSize="12" TextColor="#6B7280" />
+                </Grid>
+
+                <Border BackgroundColor="#FDE8E8" Stroke="#DC2626" StrokeShape="RoundRectangle 6" Padding="10" IsVisible="{Binding HasMessage}">
+                    <Label Text="{Binding Message}" TextColor="#991B1B" />
+                </Border>
+
+                <Picker Title="Ansicht" ItemsSource="{Binding Dashboards}" ItemDisplayBinding="{Binding Name, x:DataType=c:AppDashboardSummary}"
+                        SelectedItem="{Binding SelectedDashboard}" IsVisible="{Binding HasSeveralDashboards}"
+                        BackgroundColor="White" TextColor="#1F2933" />
+
+                <!-- abgesetzter Bereich: Objekte mit Alarm oder Störung -->
+                <Border IsVisible="{Binding HasPinned}" Stroke="#DC2626" StrokeThickness="2" StrokeShape="RoundRectangle 8"
+                        BackgroundColor="#FFF5F5" Padding="8,8,8,2">
+                    <VerticalStackLayout>
+                        <Label Text="{Binding PinnedHeader}" TextColor="#DC2626" FontAttributes="Bold" FontSize="13" Margin="0,0,0,6" />
+                        <VerticalStackLayout BindableLayout.ItemsSource="{Binding Pinned}"
+                                             BindableLayout.ItemTemplate="{StaticResource SiteRowTemplate}" />
+                    </VerticalStackLayout>
+                </Border>
+
+                <VerticalStackLayout BindableLayout.ItemsSource="{Binding Others}"
+                                     BindableLayout.ItemTemplate="{StaticResource SiteRowTemplate}" />
+
+                <Label Text="Dieser Ansicht sind keine Objekte zugeordnet." IsVisible="{Binding IsEmpty}" Style="{StaticResource Muted}" />
+            </VerticalStackLayout>
+        </ScrollView>
+    </RefreshView>
+</ContentPage>

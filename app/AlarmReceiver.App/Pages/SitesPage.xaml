@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:vm="clr-namespace:AlarmReceiver.App.ViewModels"
+             x:Class="AlarmReceiver.App.Pages.SitesPage"
+             x:DataType="vm:SitesViewModel"
+             Title="Objekte"
+             BackgroundColor="#F3F4F6">
+    <Grid RowDefinitions="Auto,Auto,*" Padding="10,10,10,0" RowSpacing="8">
+        <Border Style="{StaticResource Card}" IsVisible="{Binding NoConnection}">
+            <VerticalStackLayout Spacing="10">
+                <Label Text="Noch kein AlarmReceiver verbunden" Style="{StaticResource Heading}" />
+                <Button Text="Dienst verbinden" ImageSource="btn_qr_code_white.png" ContentLayout="Left,8" Command="{Binding AddConnectionCommand}" BackgroundColor="#164194" />
+            </VerticalStackLayout>
+        </Border>
+        <SearchBar Grid.Row="0" Placeholder="Objekt suchen" Text="{Binding Search}" IsVisible="{Binding HasConnection}"
+                   BackgroundColor="White" />
+        <Border Grid.Row="1" BackgroundColor="#FDE8E8" Stroke="#DC2626" StrokeShape="RoundRectangle 6" Padding="10" IsVisible="{Binding HasMessage}">
+            <Label Text="{Binding Message}" TextColor="#991B1B" />
+        </Border>
+        <RefreshView Grid.Row="2" IsRefreshing="{Binding IsRefreshing}" Command="{Binding RefreshCommand}" RefreshColor="#164194">
+            <CollectionView ItemsSource="{Binding Sites}" ItemTemplate="{StaticResource SiteRowTemplate}">
+                <CollectionView.EmptyView>
+                    <Label Text="Keine Objekte." Style="{StaticResource Muted}" Margin="4" />
+                </CollectionView.EmptyView>
+            </CollectionView>
+        </RefreshView>
+    </Grid>
+</ContentPage>

@@ -1,0 +1,7 @@
+<Solution>
+  <!-- AlarmReceiver-App (.NET MAUI); getrennt von AlarmReceiver.slnx, damit Server-Build und Tests ohne MAUI auskommen -->
+  <Folder Name="/src/">
+    <Project Path="src/AlarmReceiver.AppContracts/AlarmReceiver.AppContracts.csproj" />
+  </Folder>
+  <Project Path="app/AlarmReceiver.App/AlarmReceiver.App.csproj" />
+</Solution>

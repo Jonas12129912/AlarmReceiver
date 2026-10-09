@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:vm="clr-namespace:AlarmReceiver.App.ViewModels"
+             xmlns:m="clr-namespace:AlarmReceiver.App.Models"
+             x:Class="AlarmReceiver.App.Pages.SiteDetailPage"
+             x:DataType="vm:SiteDetailViewModel"
+             Title="{Binding Title}"
+             BackgroundColor="#F3F4F6">
+    <RefreshView IsRefreshing="{Binding IsRefreshing}" Command="{Binding RefreshCommand}" RefreshColor="#164194">
+        <ScrollView>
+            <VerticalStackLayout Padding="10" Spacing="8">
+                <Border BackgroundColor="#FDE8E8" Stroke="#DC2626" StrokeShape="RoundRectangle 6" Padding="10" IsVisible="{Binding HasMessage}">
+                    <Label Text="{Binding Message}" TextColor="#991B1B" />
+                </Border>
+
+                <!-- Zustand wie in der Übersicht -->
+                <VerticalStackLayout BindableLayout.ItemsSource="{Binding Site.AsList}"
+                                     BindableLayout.ItemTemplate="{StaticResource SiteRowTemplate}" />
+
+                <Border Style="{StaticResource Card}">
+                    <VerticalStackLayout Spacing="4">
+                        <Label Text="Objekt" Style="{StaticResource Heading}" />
+                        <Label Text="{Binding Info}" FontSize="13" TextColor="#1F2933" />
+                        <Label Text="{Binding Updated}" Style="{StaticResource Muted}" FontSize="12" />
+                    </VerticalStackLayout>
+                </Border>
+
+                <Border Style="{StaticResource Card}">
+                    <VerticalStackLayout Spacing="8">
+                        <Label Text="Übertragungswege" Style="{StaticResource Heading}" />
+                        <VerticalStackLayout Spacing="10" BindableLayout.ItemsSource="{Binding Paths}">
+                            <BindableLayout.ItemTemplate>
+                                <DataTemplate x:DataType="m:PathItem">
+                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                                        <HorizontalStackLayout VerticalOptions="Start" BindableLayout.ItemsSource="{Binding AsList}"
+                                                               BindableLayout.ItemTemplate="{StaticResource PathLampTemplate}" />
+                                        <VerticalStackLayout Grid.Column="1">
+                                            <Label Text="{Binding Name}" FontAttributes="Bold" />
+                                            <Label Text="{Binding State}" TextColor="{Binding StateColor}" FontSize="13" />
+                                            <Label Text="{Binding Details}" Style="{StaticResource Muted}" FontSize="12" />
+                                            <Label Text="{Binding LastActivity}" Style="{StaticResource Muted}" FontSize="12" />
+                                        </VerticalStackLayout>
+                                    </Grid>
+                                </DataTemplate>
+                            </BindableLayout.ItemTemplate>
+                        </VerticalStackLayout>
+                    </VerticalStackLayout>
+                </Border>
+
+                <Border Style="{StaticResource Card}">
+                    <VerticalStackLayout Spacing="8">
+                        <Label Text="Meldelinien" Style="{StaticResource Heading}" />
+                        <VerticalStackLayout Spacing="8" BindableLayout.ItemsSource="{Binding Lines}">
+                            <BindableLayout.ItemTemplate>
+                                <DataTemplate x:DataType="m:LineItem">
+                                    <Grid ColumnDefinitions="52,*" ColumnSpacing="8">
+                                        <HorizontalStackLayout VerticalOptions="Start" BindableLayout.ItemsSource="{Binding AsList}"
+                                                               BindableLayout.ItemTemplate="{StaticResource LineLampTemplate}" />
+                                        <VerticalStackLayout Grid.Column="1">
+                                            <Label Text="{Binding Description}" FontSize="13" TextColor="#1F2933" />
+                                            <Label FontSize="12" TextColor="#6B7280">
+                                                <Label.FormattedText>
+                                                    <FormattedString>
+                                                        <Span Text="{Binding State}" />
+                                                        <Span Text=" · " />
+                                                        <Span Text="{Binding LastChange}" />
+                                                    </FormattedString>
+                                                </Label.FormattedText>
+                                            </Label>
+                                        </VerticalStackLayout>
+                                    </Grid>
+                                </DataTemplate>
+                            </BindableLayout.ItemTemplate>
+                        </VerticalStackLayout>
+                    </VerticalStackLayout>
+                </Border>
+
+                <Label Text="Letzte Meldungen" Style="{StaticResource Heading}" Margin="2,4,0,0" />
+                <VerticalStackLayout BindableLayout.ItemsSource="{Binding Events}"
+                                     BindableLayout.ItemTemplate="{StaticResource EventRowTemplate}" />
+                <Button Text="Alle Meldungen dieses Objekts" ImageSource="btn_alert_white.png" ContentLayout="Left,8" Command="{Binding AllEventsCommand}" BackgroundColor="#164194" Margin="0,4,0,10" />
+            </VerticalStackLayout>
+        </ScrollView>
+    </RefreshView>
+</ContentPage>
