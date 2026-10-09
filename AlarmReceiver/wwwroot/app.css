@@ -176,8 +176,8 @@ table.matrix .cell.unavailable { opacity: 0.45; }
 .pathlamp.yellow.hollow { color: #854d0e; border-color: var(--yellow); background: #fff; }
 .lines { display: flex; flex-wrap: wrap; gap: 3px; }
 .linelamp {
-    min-width: 26px; height: 22px; padding: 0 4px; border-radius: 4px; display: inline-flex; align-items: center; justify-content: center;
-    color: #fff; font-size: 0.75rem; font-weight: 600; cursor: default;
+    min-width: 26px; height: 26px; padding: 0 4px; border-radius: 4px; display: inline-flex; align-items: center; justify-content: center;
+    color: #fff; font-size: 0.8rem; font-weight: 600; cursor: default;
 }
 .linelamp.green { background: var(--green); }
 .linelamp.red { background: var(--red); animation: blink 1s step-start infinite; }
@@ -187,7 +187,7 @@ table.matrix .cell.unavailable { opacity: 0.45; }
 .linegroup:first-child { margin-left: 0; }
 .linelamp.unknown { opacity: 0.6; }
 .linelamp.disarmed:not(.red) { background: #fff; color: var(--green); border: 2px solid var(--green); }
-.linelamp .lock { width: 13px; height: 11px; margin-left: 3px; flex: none; }
+.linelamp .lock { width: 15px; height: 13px; margin-left: 3px; flex: none; }
 
 @keyframes blink { 50% { opacity: 0.55; } }
 
