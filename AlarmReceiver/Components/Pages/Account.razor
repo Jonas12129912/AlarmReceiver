@@ -1,7 +1,11 @@
 @page "/account"
 @attribute [Authorize]
+@implements IDisposable
+@using AlarmReceiver.AppContracts
 @inject UserService Users
 @inject TwoFactorService TwoFactor
+@inject AppAccessService AppAccess
+@inject AlarmReceiver.Api.AppServerCertificate Certificate
 @inject CurrentActor Actor
 @inject AuthenticationStateProvider Auth
 
@@ -66,6 +70,58 @@
             <button class="btn primary" @onclick="StartSetup">Einrichten …</button>
         }
     </div>
+
+    @if (AppAccess.Settings.Enabled && _user.AppAccessAllowed)
+    {
+        <div class="card narrow">
+            <h3>App</h3>
+            <p class="muted small">Mit der AlarmReceiver-App sehen Sie Übersicht, Meldungen und Objekte auf dem Handy (nur lesend).
+                Höchstens @AppAccessService.MaxDevicesPerUser Geräte; nach @AppAccessService.InactiveAfter.TotalDays.ToString("0") Tagen
+                ohne Nutzung wird eine Verbindung gelöscht.</p>
+            @if (_appMessage is not null)
+            {
+                <div class="alert @(_appOk ? "ok" : "error")">@_appMessage</div>
+            }
+            @if (_devices.Count > 0)
+            {
+                <table class="grid compact">
+                    <tbody>
+                        @foreach (var d in _devices)
+                        {
+                            <tr>
+                                <td>@d.Name <div class="muted small">verbunden @Format.LocalTime(d.CreatedUtc), zuletzt @Format.LocalTime(d.LastUsedUtc)</div></td>
+                                <td class="nowrap">
+                                    @if (_confirmRemove == d.Id)
+                                    {
+                                        <button class="btn small danger" @onclick="() => RemoveDeviceAsync(d.Id)">Wirklich entfernen</button>
+                                    }
+                                    else
+                                    {
+                                        <button class="btn small" @onclick="() => _confirmRemove = d.Id">Entfernen …</button>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+            @if (_pairingLink is not null)
+            {
+                <ol class="totpsteps">
+                    <li>AlarmReceiver-App öffnen und „Dienst hinzufügen“ wählen.</li>
+                    <li>QR-Code scannen.
+                        <img class="totpqr" src="@QrCode.PngDataUri(_pairingLink)" alt="QR-Code für die AlarmReceiver-App" />
+                        <span class="muted small">Gültig bis @_pairingExpires.ToString("HH:mm") Uhr, nur einmal verwendbar. Nicht weitergeben.</span>
+                    </li>
+                </ol>
+                <button class="btn" @onclick="ClosePairing">Schließen</button>
+            }
+            else if (_devices.Count < AppAccessService.MaxDevicesPerUser)
+            {
+                <button class="btn primary" @onclick="StartPairingAsync">App verbinden …</button>
+            }
+        </div>
+    }
 }
 
 @code {
@@ -85,6 +141,75 @@
         _name = user.Identity?.Name;
         _role = user.IsInRole(Roles.Administrator) ? "Administrator" : user.IsInRole(Roles.Operator) ? "Bediener" : "Nur Lesen";
         await LoadUserAsync();
+        await LoadDevicesAsync();
+        AppAccess.DevicesChanged += OnDevicesChanged;
+    }
+
+    // ---------------------------------------------------------------- App
+
+    private List<AppDevice> _devices = [];
+    private string? _pairingCode, _pairingLink, _appMessage;
+    private DateTime _pairingExpires;
+    private bool _appOk;
+    private int? _confirmRemove;
+
+    private async Task LoadDevicesAsync() => _devices = _userId is { } id ? await AppAccess.ListAsync(id) : [];
+
+    /// <summary>Kopplung in der App abgeschlossen oder Gerät entfernt: Liste aktualisieren, QR-Code schließen.</summary>
+    private void OnDevicesChanged(int userId)
+    {
+        if (userId != _userId) return;
+        _ = InvokeAsync(async () =>
+        {
+            var before = _devices.Count;
+            await LoadDevicesAsync();
+            if (_pairingLink is not null && _devices.Count > before)
+            {
+                _pairingCode = _pairingLink = null;
+                _appOk = true;
+                _appMessage = $"App „{_devices[^1].Name}“ verbunden.";
+            }
+            StateHasChanged();
+        });
+    }
+
+    private async Task StartPairingAsync()
+    {
+        _appMessage = null;
+        var (code, error) = await AppAccess.CreatePairingCodeAsync(_userId!.Value);
+        if (code is null)
+        {
+            _appOk = false;
+            _appMessage = error;
+            return;
+        }
+        var s = AppAccess.Settings;
+        _pairingCode = code;
+        _pairingLink = new AppPairingLink(s.PublicUrl!, code, s.PinCertificate ? Certificate.Pin : null).ToUri();
+        _pairingExpires = Format.Local(DateTime.UtcNow + AppAccessService.PairingCodeLifetime);
+    }
+
+    private void ClosePairing()
+    {
+        if (_pairingCode is not null) AppAccess.CancelPairingCode(_pairingCode);
+        _pairingCode = _pairingLink = null;
+    }
+
+    private async Task RemoveDeviceAsync(int id)
+    {
+        _confirmRemove = null;
+        if (await AppAccess.RemoveAsync(id, await Actor.GetAsync(), "App-Verbindung entfernt", _userId))
+        {
+            _appOk = true;
+            _appMessage = "App-Verbindung entfernt.";
+        }
+        await LoadDevicesAsync();
+    }
+
+    public void Dispose()
+    {
+        AppAccess.DevicesChanged -= OnDevicesChanged;
+        ClosePairing();
     }
 
     private async Task LoadUserAsync() => _user = _userId is { } id ? await Users.GetAsync(id) : null;

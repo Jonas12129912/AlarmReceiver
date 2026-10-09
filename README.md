@@ -8,6 +8,7 @@ Modularer Empfangsdienst für Meldungen von Alarmübertragungseinrichtungen (AÜ
 | Projekt | Inhalt |
 |---|---|
 | `src/AlarmReceiver.Core` | Kerndienst: Datenmodell, Meldungsverarbeitung (`AlarmProcessor`), Wegeüberwachung (`PathSupervisor`), Zeitfensterüberwachung (`ArmWindowMonitor`), Feiertage, E-Mail-Versand, Modulverwaltung (`ModuleManager`), Modulschnittstelle (`Modules/Contracts.cs`) |
+| `src/AlarmReceiver.AppContracts` | Datenformat der App-API (`/app/v1`), gemeinsam für Dienst und App |
 | `src/AlarmReceiver.Modules.Vds2465` | Empfangsmodule VdS 2465-S2 (TCP/IP) und VdS-SecurIP (`SecurIp/`), inkl. ÜE-Simulatoren (`Simulation/`) |
 | `AlarmReceiver` | Host: Windows-/systemd-Dienst, Weboberfläche, Anmeldung/Rollen |
 | `tests/AlarmReceiver.Tests` | Unit- und Integrationstests (Protokoll, Zeitpläne, Überwachung, Ende-zu-Ende) |
@@ -190,6 +191,16 @@ REST-API unter `/api/v1` für ein externes Kundenportal. Freigegeben sind nur fo
 Zugänge legt ein Administrator unter „API“ an. Pro Zugang gibt es einen Schlüssel `ar_…` als Bearer-Token (nur der SHA-256-Hash wird gespeichert), die Freigabe für einzelne oder alle Objekte, ein optionales Ablaufdatum und eine Sperre. Je IP-Adresse sind 300 Anfragen pro Minute erlaubt. Jede Änderung wird mit dem Namen des Zugangs protokolliert. Die API nur über HTTPS bereitstellen.
 
 Dokumentation für die Portalentwicklung: [`docs/api/kundenportal-api.md`](docs/api/kundenportal-api.md), OpenAPI unter `/api/v1/openapi.json`.
+
+## App-Funktion
+
+Nur lesender Einblick in Übersicht, Meldungen und Objekte für die AlarmReceiver-App, über einen **eigenen HTTPS-Port**
+(Standard 5444) mit eigener API unter `/app/v1`; dort ist nichts anderes erreichbar. Schaltbar insgesamt unter
+Administration → App (Port, öffentliche URL, Reverse Proxys, Zertifikat anheften; Port und Ein/Aus wirken nach Neustart des
+Dienstes) und je Benutzer („App erlaubt“). Benutzer verbinden Geräte unter „Mein Konto“ per QR-Code (Einmalcode,
+10 Minuten gültig, keine Zugangsdaten in der App), höchstens 3 je Benutzer; nach 180 Tagen ohne Nutzung wird eine
+Verbindung gelöscht. Hinter einem Reverse Proxy dessen Adresse eintragen, sonst wird `X-Forwarded-For` ignoriert.
+Dokumentation und Proxy-Beispiel: [`docs/api/app-api.md`](docs/api/app-api.md).
 
 ## Meldelinien und Einstufung
 

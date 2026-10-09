@@ -39,10 +39,17 @@ if (!builder.Configuration.GetSection("Kestrel:Certificates:Default").Exists())
 {
     var selfSigned = new Lazy<System.Security.Cryptography.X509Certificates.X509Certificate2>(() => HttpsCertificate.LoadOrCreate(dataDir));
     builder.WebHost.ConfigureKestrel(k => k.ConfigureHttpsDefaults(h => h.ServerCertificate ??= selfSigned.Value));
+    builder.Services.AddSingleton(new AppServerCertificate(() => selfSigned.Value));
 }
-
+else
+{
+    builder.Services.AddSingleton(new AppServerCertificate(null));
+}
 var connectionString = builder.Configuration.GetConnectionString("AlarmDb")
     ?? $"Data Source={Path.Combine(dataDir, "alarmreceiver.db")};Cache=Shared;Default Timeout=30";
+
+// eigener HTTPS-Port der App-API (Administration → App), festgelegt beim Start
+var appPort = AppPort.Configure(builder, connectionString);
 
 var keyDir = new DirectoryInfo(Path.Combine(dataDir, "keys"));
 var dataProtection = builder.Services.AddDataProtection()
@@ -104,6 +111,7 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
     });
 builder.Services.AddAuthorization();
 builder.Services.AddPortalApi();
+builder.Services.AddAppApi();
 builder.Services.AddCascadingAuthenticationState();
 builder.Services.AddHttpContextAccessor();
 
@@ -122,10 +130,14 @@ await DatabaseInitializer.InitializeAsync(
 if (app.Configuration.GetValue<bool>("AlarmReceiver:SeedDemoData"))
     await DatabaseInitializer.SeedDemoAsync(app.Services.GetRequiredService<IDbContextFactory<AlarmDbContext>>());
 
+await AppPort.StartAsync(app, appPort);
+
 if (!app.Environment.IsDevelopment())
 {
     app.UseExceptionHandler("/error", createScopeForErrors: true);
 }
+
+app.UseAppPort(appPort);
 
 // vor der Anmeldung, damit auch Versuche mit ungültigem Schlüssel begrenzt werden
 app.UseRateLimiter();
@@ -142,6 +154,7 @@ app.MapPost("/account/logout", async (HttpContext ctx, IAntiforgery antiforgery,
 });
 
 app.MapPortalApi();
+app.MapAppApi();
 app.MapAlarmReceiverHealth();
 // Logo (Administration → Darstellung); öffentlich für die Anmeldeseite, Versionsparameter ?v= für den Browser-Cache
 app.MapGet("/branding/logo", async (BrandingService branding, HttpContext ctx) =>

@@ -38,6 +38,7 @@ public class AlarmDbContext(DbContextOptions<AlarmDbContext> options) : DbContex
     public DbSet<NotificationOutbox> Outbox => Set<NotificationOutbox>();
     public DbSet<AppSetting> Settings => Set<AppSetting>();
     public DbSet<ApiClient> ApiClients => Set<ApiClient>();
+    public DbSet<AppDevice> AppDevices => Set<AppDevice>();
     public DbSet<NotificationTemplate> NotificationTemplates => Set<NotificationTemplate>();
     public DbSet<BrandingSettings> Branding => Set<BrandingSettings>();
     public DbSet<AuditEntry> Audit => Set<AuditEntry>();
@@ -110,6 +111,11 @@ public class AlarmDbContext(DbContextOptions<AlarmDbContext> options) : DbContex
         });
 
         b.Entity<AppUser>().HasIndex(x => x.UserName).IsUnique();
+        b.Entity<AppDevice>(e =>
+        {
+            e.HasIndex(x => x.TokenHash).IsUnique();
+            e.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
 
         b.Entity<Dashboard>().HasMany(x => x.Sites).WithOne(x => x.Dashboard).HasForeignKey(x => x.DashboardId).OnDelete(DeleteBehavior.Cascade);
         b.Entity<DashboardSite>().HasOne(x => x.Site).WithMany().HasForeignKey(x => x.SiteId).OnDelete(DeleteBehavior.Cascade);

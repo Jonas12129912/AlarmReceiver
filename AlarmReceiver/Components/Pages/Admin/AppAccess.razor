@@ -1,0 +1,179 @@
+@page "/admin/app"
+@attribute [Authorize(Roles = Roles.Administrator)]
+@using AlarmReceiver.Api
+@inject AppAccessService Access
+@inject AppServerCertificate Certificate
+@inject CurrentActor Actor
+@inject IConfiguration Configuration
+@inject IHostApplicationLifetime Lifetime
+@inject AuditLog AuditLog
+@inject ILogger<AppAccess> Logger
+
+<PageTitle>App – AlarmReceiver</PageTitle>
+<AdminNav />
+<h2>App</h2>
+
+<div class="cols">
+    <div class="card">
+        <h3>Einstellungen</h3>
+        @if (Access.ActivePort is { } port)
+        {
+            <div class="alert ok">App-API aktiv auf HTTPS-Port @port.</div>
+        }
+        else
+        {
+            <div class="alert @(Access.Settings.Enabled ? "error" : "")">App-API nicht aktiv@(Access.Settings.Enabled ? $" – Port {Access.Settings.Port} war beim Start belegt oder die Funktion wurde nach dem Start eingeschaltet" : "").</div>
+        }
+        @if (Access.RestartRequired)
+        {
+            <div class="alert warn">
+                Port, Ein/Aus und Reverse Proxys werden erst nach einem Neustart des Dienstes wirksam.
+                @if (_systemd)
+                {
+                    @if (_confirmRestart)
+                    {
+                        <div class="actions">
+                            <button class="btn danger" @onclick="RestartAsync">Jetzt neu starten</button>
+                            <button class="btn" @onclick="() => _confirmRestart = false">Abbrechen</button>
+                        </div>
+                        <p class="small">Während des Neustarts (einige Sekunden) werden keine Meldungen angenommen; die Übertragungseinrichtungen wiederholen bzw. verbinden sich neu.</p>
+                    }
+                    else
+                    {
+                        <div class="actions"><button class="btn" @onclick="() => _confirmRestart = true">Dienst neu starten …</button></div>
+                    }
+                }
+                else
+                {
+                    <span>Bitte den Dienst neu starten (Linux: <span class="mono">systemctl restart alarmreceiver</span>, Windows: Dienste → AlarmReceiver).</span>
+                }
+            </div>
+        }
+
+        <label class="check"><input type="checkbox" @bind="_s.Enabled" /> App-Funktion eingeschaltet</label>
+        <div class="formgrid">
+            <label>HTTPS-Port der App-API <input type="number" @bind="_s.Port" min="1024" max="65535" class="short" /></label>
+            <label>Anzeigename in der App <input @bind="_s.ServerName" maxlength="100" /></label>
+        </div>
+        <label>Öffentliche URL (wie die App den Dienst erreicht)
+            <input @bind="_s.PublicUrl" placeholder="https://alarm.example.org:8443" />
+        </label>
+        <p class="muted small">Adresse des Reverse Proxys bzw. bei Direktzugriff dieses Servers mit dem Port oben. Der Proxy leitet
+            <span class="mono">/app/v1/…</span> unverändert an <span class="mono">https://&lt;dieser Server&gt;:@_s.Port</span> weiter.</p>
+        <label>Reverse Proxys (IP-Adressen, durch Komma getrennt)
+            <input @bind="_s.TrustedProxies" placeholder="z. B. 10.0.0.2" />
+        </label>
+        <p class="muted small">Nur von diesen Adressen wird die Client-Adresse aus <span class="mono">X-Forwarded-For</span> übernommen
+            (Protokoll, Begrenzung der Anfragen). Läuft der Proxy auf diesem Server: 127.0.0.1.</p>
+        <label class="check">
+            <input type="checkbox" @bind="_s.PinCertificate" disabled="@(_pin is null)" />
+            Zertifikat in der App anheften (nur bei Direktzugriff ohne Reverse Proxy)
+        </label>
+        <p class="muted small">
+            @if (_pin is null)
+            {
+                <span>Nicht verfügbar: Es ist ein eigenes Zertifikat konfiguriert, das die App normal prüft.</span>
+            }
+            else
+            {
+                <span>Die App akzeptiert dann nur das selbstsignierte Zertifikat dieses Dienstes (Schlüssel-Fingerabdruck
+                    <span class="mono">@_pin[..12]…</span>). Mit Reverse Proxy ausschalten – die App prüft dann das Zertifikat des Proxys normal.</span>
+            }
+        </p>
+        @if (_error is not null) { <div class="alert error">@_error</div> }
+        @if (_saved) { <div class="alert ok">Gespeichert.</div> }
+        <div class="actions"><button class="btn primary" @onclick="SaveAsync">Speichern</button></div>
+        <p class="muted small">
+            Die App zeigt nur lesend Übersicht, Meldungen und Objekte. Benutzer verbinden sie unter „Mein Konto“ per QR-Code
+            (höchstens @AppAccessService.MaxDevicesPerUser Geräte je Benutzer); die Freigabe je Benutzer steht unter Benutzer.
+            Verbindungen ohne Nutzung werden nach @AppAccessService.InactiveAfter.TotalDays.ToString("0") Tagen gelöscht.
+        </p>
+    </div>
+
+    <div class="card grow">
+        <h3>Verbundene Geräte</h3>
+        <table class="grid">
+            <thead><tr><th>Benutzer</th><th>Gerät</th><th>Verbunden</th><th>Letzte Nutzung</th><th></th></tr></thead>
+            <tbody>
+                @foreach (var d in _devices)
+                {
+                    <tr class="@(d.User is { Enabled: true, AppAccessAllowed: true } ? "" : "disabled")">
+                        <td>@d.User?.UserName</td>
+                        <td>@d.Name <div class="muted small">@string.Join(" ", new[] { d.Platform, d.AppVersion }.Where(x => x is not null))</div></td>
+                        <td>@Format.LocalTime(d.CreatedUtc)</td>
+                        <td>@Format.LocalTime(d.LastUsedUtc)@(d.LastUsedFrom is null ? "" : $" ({d.LastUsedFrom})")</td>
+                        <td>
+                            @if (_confirmRemove == d.Id)
+                            {
+                                <button class="btn small danger" @onclick="() => RemoveAsync(d.Id)">Wirklich entfernen</button>
+                            }
+                            else
+                            {
+                                <button class="btn small" @onclick="() => _confirmRemove = d.Id">Entfernen …</button>
+                            }
+                        </td>
+                    </tr>
+                }
+                @if (_devices.Count == 0)
+                {
+                    <tr><td colspan="5" class="muted">Keine App verbunden.</td></tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</div>
+
+@code {
+    private sealed class Input
+    {
+        public bool Enabled { get; set; }
+        public int Port { get; set; }
+        public string? PublicUrl { get; set; }
+        public bool PinCertificate { get; set; }
+        public string? TrustedProxies { get; set; }
+        public string ServerName { get; set; } = "";
+    }
+
+    private Input _s = new();
+    private List<AppDevice> _devices = [];
+    private string? _error, _pin;
+    private bool _saved, _confirmRestart, _systemd;
+    private int? _confirmRemove;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _systemd = Microsoft.Extensions.Hosting.Systemd.SystemdHelpers.IsSystemdService();
+        _pin = Certificate.Pin;
+        var s = Access.Settings;
+        _s = new Input
+        {
+            Enabled = s.Enabled, Port = s.Port, PublicUrl = s.PublicUrl, PinCertificate = s.PinCertificate,
+            TrustedProxies = s.TrustedProxies, ServerName = s.ServerName,
+        };
+        _devices = await Access.ListAsync();
+    }
+
+    private async Task SaveAsync()
+    {
+        _saved = false;
+        var input = new AppAccessSettings(_s.Enabled, _s.Port, _s.PublicUrl, _s.PinCertificate && _pin is not null, _s.TrustedProxies, _s.ServerName);
+        _error = await Access.SaveSettingsAsync(input, await Actor.GetAsync(), AppPort.WebPorts(Configuration));
+        _saved = _error is null;
+    }
+
+    private async Task RemoveAsync(int id)
+    {
+        await Access.RemoveAsync(id, await Actor.GetAsync(), "App-Verbindung vom Administrator entfernt");
+        _confirmRemove = null;
+        _devices = await Access.ListAsync();
+    }
+
+    private async Task RestartAsync()
+    {
+        var actor = await Actor.GetAsync();
+        await AuditLog.WriteAsync(actor, "App", "Dienst zur Übernahme der App-Einstellungen neu gestartet");
+        Logger.LogWarning("Neustart des Dienstes durch {User} (App-Einstellungen)", actor.Name);
+        // systemd startet den Dienst neu (Restart=always)
+        Lifetime.StopApplication();
+    }
+}

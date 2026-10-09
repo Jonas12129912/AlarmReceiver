@@ -1,5 +1,6 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/AlarmReceiver.AppContracts/AlarmReceiver.AppContracts.csproj" />
     <Project Path="src/AlarmReceiver.Core/AlarmReceiver.Core.csproj" />
     <Project Path="src/AlarmReceiver.Modules.Vds2465/AlarmReceiver.Modules.Vds2465.csproj" />
   </Folder>

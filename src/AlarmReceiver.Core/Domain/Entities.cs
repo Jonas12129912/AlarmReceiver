@@ -414,6 +414,9 @@ public class AppUser
     /// <summary>SHA-256 der noch unbenutzten Wiederherstellungscodes, durch „;“ getrennt.</summary>
     public string? RecoveryCodesHash { get; set; }
 
+    /// <summary>Darf Apps koppeln (wirkt nur, wenn die App-Funktion insgesamt eingeschaltet ist).</summary>
+    public bool AppAccessAllowed { get; set; } = true;
+
     public bool HasTotp => ProtectedTotpSecret is not null;
 }
 
@@ -557,6 +560,33 @@ public class ApiClient
     public DateTime? ExpiresUtc { get; set; }
 
     public DateTime? LastUsedUtc { get; set; }
+    [MaxLength(100)] public string? LastUsedFrom { get; set; }
+}
+
+/// <summary>
+/// Mit einem Benutzer gekoppelte App (nur lesender Zugriff über /app/v1). Authentifizierung mit einem zufälligen
+/// Geräteschlüssel als Bearer-Token; gespeichert wird nur dessen SHA-256-Hash.
+/// </summary>
+public class AppDevice
+{
+    public int Id { get; set; }
+    public int UserId { get; set; }
+    public AppUser? User { get; set; }
+
+    [Required, MaxLength(100)]
+    public string Name { get; set; } = "";
+
+    [MaxLength(50)] public string? Platform { get; set; }
+    [MaxLength(50)] public string? AppVersion { get; set; }
+
+    /// <summary>SHA-256 des Geräteschlüssels (hex).</summary>
+    [Required, MaxLength(64)]
+    public string TokenHash { get; set; } = "";
+
+    public DateTime CreatedUtc { get; set; }
+
+    /// <summary>Letzte Nutzung; nach <c>AppAccessService.InactiveAfter</c> ohne Nutzung wird das Gerät gelöscht.</summary>
+    public DateTime LastUsedUtc { get; set; }
     [MaxLength(100)] public string? LastUsedFrom { get; set; }
 }
 

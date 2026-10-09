@@ -24,6 +24,8 @@ public static class CoreServiceCollectionExtensions
         services.AddSingleton<TransmitterDirectory>();
         services.AddSingleton<UserService>();
         services.AddSingleton<TwoFactorService>();
+        services.AddSingleton<AppAccessService>();
+        services.AddHostedService<AppDeviceCleanup>();
         services.AddSingleton<SiteAdminService>();
         services.AddSingleton<ApiClientService>();
         services.AddSingleton<BrandingService>();

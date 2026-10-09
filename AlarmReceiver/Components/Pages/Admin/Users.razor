@@ -4,6 +4,7 @@
 @inject CurrentActor Actor
 @inject UserService UserService
 @inject TwoFactorService TwoFactor
+@inject AppAccessService AppAccess
 @inject AuthenticationStateProvider Auth
 
 <PageTitle>Benutzer – AlarmReceiver</PageTitle>
@@ -13,7 +14,7 @@
 <div class="cols">
     <div class="card grow">
         <table class="grid">
-            <thead><tr><th>Benutzername</th><th>Anzeigename</th><th>Rolle</th><th>aktiv</th><th>2FA</th><th>Letzte Anmeldung</th><th></th></tr></thead>
+            <thead><tr><th>Benutzername</th><th>Anzeigename</th><th>Rolle</th><th>aktiv</th><th>2FA</th><th>App</th><th>Letzte Anmeldung</th><th></th></tr></thead>
             <tbody>
                 @foreach (var u in _users)
                 {
@@ -23,6 +24,7 @@
                         <td>@Roles.Display(u.Role)</td>
                         <td>@(u.Enabled ? "ja" : "nein")</td>
                         <td>@TwoFactorText(u)@(u.MustChangePassword ? ", Passwortwechsel ausstehend" : "")</td>
+                        <td>@(!u.AppAccessAllowed ? "nicht erlaubt" : _appDevices.GetValueOrDefault(u.Id) is > 0 and var n ? $"{n} Gerät(e)" : "–")</td>
                         <td>@Format.LocalTime(u.LastLoginUtc)</td>
                         <td><button class="btn small" @onclick="() => Edit(u)">Bearbeiten</button></td>
                     </tr>
@@ -52,6 +54,7 @@
             </label>
             <label class="check"><input type="checkbox" @bind="_edit.Enabled" /> aktiv</label>
             <label class="check"><input type="checkbox" @bind="_edit.TwoFactorRequired" /> Zwei-Faktor-Anmeldung (2FA) erforderlich</label>
+            <label class="check"><input type="checkbox" @bind="_edit.AppAccessAllowed" /> App erlaubt (nur lesender Zugriff, wenn die App-Funktion eingeschaltet ist)</label>
             <label>@(_edit.Id == 0 ? "Passwort" : "Neues Passwort (leer = unverändert)")
                 <input type="password" @bind="_password" autocomplete="new-password" />
             </label>
@@ -89,6 +92,7 @@
 
 @code {
     private List<AppUser> _users = [];
+    private Dictionary<int, int> _appDevices = [];
     private AppUser? _edit;
     private string? _password, _error, _info;
     private int? _myId;
@@ -104,6 +108,7 @@
     {
         await using var db = await DbFactory.CreateDbContextAsync();
         _users = await db.Users.AsNoTracking().OrderBy(u => u.UserName).ToListAsync();
+        _appDevices = (await AppAccess.ListAsync()).GroupBy(d => d.UserId).ToDictionary(g => g.Key, g => g.Count());
     }
 
     private void Edit(AppUser u)
@@ -115,7 +120,7 @@
         _edit = new AppUser
         {
             Id = u.Id, UserName = u.UserName, DisplayName = u.DisplayName, Role = u.Role, Enabled = u.Enabled,
-            TwoFactorRequired = u.TwoFactorRequired,
+            TwoFactorRequired = u.TwoFactorRequired, AppAccessAllowed = u.AppAccessAllowed,
         };
     }
 
@@ -164,6 +169,7 @@
         user.Role = e.Role;
         user.Enabled = e.Enabled;
         user.TwoFactorRequired = e.TwoFactorRequired;
+        user.AppAccessAllowed = e.AppAccessAllowed;
         if (!string.IsNullOrEmpty(_password))
         {
             user.PasswordHash = UserService.Hash(user, _password);

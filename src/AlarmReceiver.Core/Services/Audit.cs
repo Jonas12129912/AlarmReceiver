@@ -138,7 +138,7 @@ public static class Audit
     [
         "IsActive", "LastChangeUtc", "LastTransmittedText", "ArmViolation", "IsConnected", "IsFailed", "FailedSinceUtc",
         "LastActivityUtc", "LastTestMessageUtc", "StateChangedUtc", "RemoteEndPoint", "DeviceInfo", "ClockOffsetSeconds",
-        "LastLoginUtc", "LastUsedUtc", "CreatedUtc", "UpdatedUtc", "LogoUpdatedUtc", "SecurIpCommissionedUtc", "TotpLastStep",
+        "LastLoginUtc", "LastUsedUtc", "CreatedUtc", "UpdatedUtc", "LogoUpdatedUtc", "SecurIpCommissionedUtc", "TotpLastStep", "LastUsedFrom",
     ];
 
     private static bool IsSecret(IProperty p) =>
@@ -175,7 +175,7 @@ public static class Audit
             : null;
         var label = TypeLabels.GetValueOrDefault(type, type);
         var number = Prop("Number");
-        var name = Prop("Name") ?? Prop("UserName") ?? Prop("Text");
+        var name = Prop("Name") ?? Prop("UserName") ?? Prop("Text") ?? (Prop("Key") is { } key ? SettingLabels.GetValueOrDefault(key, key) : null);
         // Datensätze ohne Namen: kennzeichnendes Feld (Weg, Wochentag, Art, Datum) mit angeben
         var qualifier = number is null && name is not { Length: > 0 }
             ? new[] { "Role", "DayOfWeek", "Kind", "Date", "StartDate" }
@@ -204,6 +204,14 @@ public static class Audit
 
     private static string Cut(string s, int max) => s.Length <= max ? s : s[..max];
 
+    /// <summary>Anzeigenamen gespeicherter Einstellungen (AppSetting.Key).</summary>
+    private static readonly Dictionary<string, string> SettingLabels = new()
+    {
+        ["app.enabled"] = "App-Funktion", ["app.port"] = "App-Port", ["app.publicUrl"] = "öffentliche URL der App",
+        ["app.pinCertificate"] = "Zertifikat in der App anheften", ["app.trustedProxies"] = "Reverse Proxys der App",
+        ["app.serverName"] = "Anzeigename in der App", ["app.instanceId"] = "Kennung der Installation",
+    };
+
     private static readonly Dictionary<string, string> TypeLabels = new()
     {
         ["Site"] = "Objekt", ["Contact"] = "Ansprechpartner", ["Line"] = "Linie", ["TransmissionPath"] = "Übertragungsweg",
@@ -212,6 +220,7 @@ public static class Audit
         ["SmtpSettings"] = "E-Mail-Versand", ["NotificationTemplate"] = "Vorlage", ["BrandingSettings"] = "Darstellung",
         ["ReceiverEndpoint"] = "Empfangsport", ["CustomHoliday"] = "Feiertag", ["Dashboard"] = "Ansicht",
         ["DashboardSite"] = "Objekt in Ansicht", ["AppSetting"] = "Einstellung", ["ApiClientSite"] = "Objektfreigabe",
+        ["AppDevice"] = "App-Verbindung",
     };
 
     private static readonly Dictionary<string, string> PropertyLabels = new()
@@ -243,6 +252,7 @@ public static class Audit
         ["PinAbnormalSites"] = "Objekte mit Alarm/Störung oben",
         ["TwoFactorRequired"] = "2FA erforderlich", ["MustChangePassword"] = "Passwortwechsel erforderlich",
         ["ProtectedTotpSecret"] = "2FA-Schlüssel", ["RecoveryCodesHash"] = "Wiederherstellungscodes",
+        ["AppAccessAllowed"] = "App erlaubt", ["Platform"] = "Plattform", ["AppVersion"] = "App-Version",
         ["Key"] = "Schlüssel", ["Value"] = "Wert",
     };
 }
