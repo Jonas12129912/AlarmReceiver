@@ -37,15 +37,39 @@ public static class ThirdPartyNotices
         App.Licenses.Concat(Components.SelectMany(c => c.Licenses)).Distinct().ToList();
 
     /// <summary>Lizenztext aus den App-Ressourcen; harte Zeilenumbrüche innerhalb von Absätzen werden für die
-    /// schmale Anzeige aufgehoben.</summary>
+    /// schmale Anzeige aufgehoben, Überschriften, Aufzählungen und eingerückte Zeilen bleiben eigene Zeilen.</summary>
     public static async Task<string> LoadTextAsync(string spdxId)
     {
         await using var stream = await FileSystem.OpenAppPackageFileAsync($"licenses/{spdxId}.txt");
         using var reader = new StreamReader(stream);
         var text = (await reader.ReadToEndAsync()).Replace("\r\n", "\n");
         var paragraphs = text.Split("\n\n", StringSplitOptions.RemoveEmptyEntries)
-            .Select(p => string.Join(' ', p.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0)))
+            .Select(Reflow)
             .Where(p => p.Length > 0);
         return string.Join("\n\n", paragraphs);
     }
+
+    private static string Reflow(string paragraph)
+    {
+        var sb = new System.Text.StringBuilder();
+        string? previous = null;
+        foreach (var raw in paragraph.Split('\n'))
+        {
+            var line = raw.Trim();
+            if (line.Length == 0)
+                continue;
+            if (previous is not null)
+            {
+                bool keepBreak = previous.Length < 45 || previous.EndsWith(':') || raw.StartsWith("    ") || IsListItem(line);
+                sb.Append(keepBreak ? '\n' : ' ');
+            }
+            sb.Append(line);
+            previous = line;
+        }
+        return sb.ToString();
+    }
+
+    private static bool IsListItem(string line) =>
+        line[0] is '—' or '–' or '-' or '*' or '•'
+        || System.Text.RegularExpressions.Regex.IsMatch(line, @"^(\d+\.|\(?[a-z0-9]{1,3}\))\s?\S");
 }
