@@ -139,6 +139,10 @@ AlarmReceiver dient als **Zweitinformationsquelle**. Die primäre Aufschaltung e
 DIN EN 50518 zertifizierte, VdS-anerkannte Alarmempfangsstelle. Für Neuanlagen nach VdS 2311:2025-06 ist dort
 VdS-SecurIP (VdS 2465 Teile 2–5) vorgeschrieben.
 
+VdS ist eine eingetragene Marke der VdS Schadenverhütung GmbH. Die Nennung der VdS-Richtlinien und -Protokolle
+beschreibt lediglich die Kompatibilität; AlarmReceiver ist weder von VdS zertifiziert oder anerkannt noch mit
+VdS verbunden. Die Richtlinien selbst sind nicht Bestandteil dieses Projekts und beim VdS-Verlag zu beziehen.
+
 ## Rollen
 
 - **Administrator**: gesamte Konfiguration (Objekte, Wege, Linien, Benachrichtigung, Zeitpläne) und „Administration“ (Empfang, E-Mail-/SMS-Versand, Vorlagen, Eventcodes, Benutzer, API); ausgelöste Meldelinien manuell zurücksetzen (Objekt → Status, z. B. wenn die Zentrale keine Rücksetzung sendet; ohne Benachrichtigung, wird protokolliert)
