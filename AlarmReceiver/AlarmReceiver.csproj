@@ -36,6 +36,12 @@
     <None Include="..\docs\notfall-wiederherstellung.md" Link="NOTFALL-WIEDERHERSTELLUNG.md" CopyToPublishDirectory="PreserveNewest" CopyToOutputDirectory="Never" />
   </ItemGroup>
 
+  <!-- Lizenz (EUPL-1.2) und Lizenztext der eingebetteten PDF-Schrift (OFL verlangt ihn bei der Weitergabe) beilegen -->
+  <ItemGroup>
+    <None Include="..\LICENSE" Link="LICENSE" CopyToPublishDirectory="PreserveNewest" CopyToOutputDirectory="Never" />
+    <None Include="Ui\Fonts\LICENSE-LiberationSans.txt" Link="licenses\LICENSE-LiberationSans.txt" CopyToPublishDirectory="PreserveNewest" CopyToOutputDirectory="Never" />
+  </ItemGroup>
+
   <!-- Linux-Veröffentlichung: Installationsskript und Unit-Datei unter deploy/linux mitliefern -->
   <ItemGroup Condition="$(RuntimeIdentifier.StartsWith('linux'))">
     <None Include="..\deploy\linux\*" Link="deploy\linux\%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" CopyToOutputDirectory="Never" />
