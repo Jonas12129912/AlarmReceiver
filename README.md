@@ -353,12 +353,28 @@ Gilt für Windows und Linux:
 
 ## Betrieb unter Windows
 
+Auf dem Build-Rechner eigenständig veröffentlichen (keine .NET-Installation auf dem Server nötig); das
+Installationsskript wird unter `deploy\windows` mitgeliefert:
+
 ```powershell
-dotnet publish AlarmReceiver -c Release -o C:\AlarmReceiver
-sc.exe create AlarmReceiver binPath= "C:\AlarmReceiver\AlarmReceiver.exe" start= delayed-auto
-sc.exe failure AlarmReceiver reset= 86400 actions= restart/5000/restart/5000/restart/30000
-sc.exe start AlarmReceiver
+dotnet publish AlarmReceiver -c Release -r win-x64 --self-contained -o out
 ```
+
+Auf dem Server den Ordner (bzw. das ZIP-Paket entpackt) bereitstellen und `deploy\windows\install.cmd` per
+Doppelklick starten (fordert Administratorrechte an) oder in einer PowerShell als Administrator:
+
+```powershell
+.\deploy\windows\install.ps1                 # Installation bzw. Update
+.\deploy\windows\install.ps1 -Rollback       # vorherige Programmversion wiederherstellen
+.\deploy\windows\install.ps1 -NoFirewall     # ohne Firewall-Regeln
+.\deploy\windows\install.ps1 -InstallDir D:\AlarmReceiver   # anderer Programmordner (nur Neuinstallation)
+```
+
+Das Skript kopiert das Programm nach `%ProgramFiles%\AlarmReceiver` (bei einem Update in den Ordner des
+vorhandenen Dienstes; die bisherige Version bleibt als `…\AlarmReceiver.prev` erhalten, `appsettings.Production.json`
+wird übernommen), legt den Dienst `AlarmReceiver` an (LocalSystem, automatisch verzögert, Neustart nach Absturz),
+gibt die Standardports 5080/5443 und 4100/4101/4200/4201 in der Windows-Firewall frei und prüft den Start über
+`/health`.
 
 - Daten (Datenbank, Schlüsselring): `%ProgramData%\AlarmReceiver` bzw. `AlarmReceiver:DataDirectory`.
   AES-Schlüssel, SMTP-Passwort und 2FA-Schlüssel sind per ASP.NET Data Protection (DPAPI, Maschinenebene) geschützt – Schlüsselring mitsichern.
@@ -368,7 +384,8 @@ sc.exe start AlarmReceiver
   steht eine Warnung im Ereignisprotokoll.
 - Die Windows-Dienststeuerung startet den Dienst nur nach einem Absturz neu; eine hängende Meldungsverarbeitung zeigt
   `/health` an (für externe Überwachung).
-- Firewall: Web-Ports (5080, 5443) sowie die VdS-Empfangsports freigeben.
+- Firewall: Das Installationsskript gibt die Standardports frei; abweichende Empfangsports und den App-Port
+  (Standard 5444) selbst freigeben.
 
 ## Betrieb unter Linux (Debian 13)
 

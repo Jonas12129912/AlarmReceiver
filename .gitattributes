@@ -1,5 +1,8 @@
 # Dateien für Linux-Server immer mit LF, auch in einem Windows-Checkout
 *.service text eol=lf
 *.sh text eol=lf
+# Windows-Installationsskripte immer mit CRLF
+*.ps1 text eol=crlf
+*.cmd text eol=crlf
 
 *.ttf binary

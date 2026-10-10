@@ -41,4 +41,9 @@
     <None Include="..\deploy\linux\*" Link="deploy\linux\%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" CopyToOutputDirectory="Never" />
   </ItemGroup>
 
+  <!-- Windows-Veröffentlichung: Installationsskripte unter deploy/windows mitliefern -->
+  <ItemGroup Condition="$(RuntimeIdentifier.StartsWith('win'))">
+    <None Include="..\deploy\windows\*" Link="deploy\windows\%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" CopyToOutputDirectory="Never" />
+  </ItemGroup>
+
 </Project>
