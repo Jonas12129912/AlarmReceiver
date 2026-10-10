@@ -9,6 +9,8 @@ public partial class AppShell : Shell
         InitializeComponent();
         Routing.RegisterRoute("site", typeof(SiteDetailPage));
         Routing.RegisterRoute("scan", typeof(ScanPage));
+        Routing.RegisterRoute("licenses", typeof(LicensesPage));
+        Routing.RegisterRoute("license", typeof(LicenseTextPage));
     }
 
     protected override void OnAppearing()

@@ -477,5 +477,6 @@ AlarmReceiver (Server, App und Werkzeuge) steht unter der **European Union Publi
 deutsche Fassung im Amtsblatt der EU L 128 vom 19.05.2017, S. 59 ff., und unter
 <https://interoperable-europe.ec.europa.eu/collection/eupl/eupl-text-eupl-12>.
 
-Mitgelieferte Fremdkomponenten behalten ihre eigenen Lizenzen (u. a. Liberation Sans: SIL OFL 1.1, Fluent UI System
-Icons: MIT; NuGet-Pakete laut SBOM).
+Mitgelieferte Fremdkomponenten behalten ihre eigenen Lizenzen (u. a. Liberation Sans: SIL OFL 1.1, Open Sans: Apache-2.0, Fluent UI System
+Icons: MIT; NuGet-Pakete laut SBOM). Die App zeigt ihre Lizenz und die Fremdkomponenten unter „Dienste“ →
+„Lizenzen und Rechtliches“.

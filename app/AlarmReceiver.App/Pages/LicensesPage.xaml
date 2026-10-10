@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:m="clr-namespace:AlarmReceiver.App.Models"
+             x:Class="AlarmReceiver.App.Pages.LicensesPage"
+             x:DataType="m:LicensedComponent"
+             Title="Lizenzen"
+             BackgroundColor="#F3F4F6">
+    <ScrollView>
+        <VerticalStackLayout Padding="10" Spacing="8">
+            <Border Style="{StaticResource Card}">
+                <VerticalStackLayout Spacing="4">
+                    <Label Text="{Binding Name}" Style="{StaticResource Heading}" />
+                    <Label Style="{StaticResource Muted}"
+                           Text="{Binding Version, StringFormat='Version {0}'}" />
+                    <Label Text="Lizenziert unter der European Union Public Licence v. 1.2 (EUPL-1.2). Die EUPL liegt in allen Amtssprachen der EU in gleichermaßen verbindlichen Fassungen vor; hier ist die englische Fassung beigefügt, die deutsche steht im Amtsblatt der EU L 128 vom 19.05.2017." />
+                    <Label Style="{StaticResource Muted}"
+                           Text="VdS ist eine eingetragene Marke der VdS Schadenverhütung GmbH. Die Nennung der VdS-Protokolle beschreibt lediglich die Kompatibilität; AlarmReceiver ist weder von VdS zertifiziert oder anerkannt noch mit VdS verbunden." />
+                </VerticalStackLayout>
+            </Border>
+
+            <Label Text="Verwendete Fremdkomponenten" Style="{StaticResource Heading}" Margin="0,6,0,0" />
+            <VerticalStackLayout x:Name="ComponentList" Spacing="6">
+                <BindableLayout.ItemTemplate>
+                    <DataTemplate x:DataType="m:LicensedComponent">
+                        <Border Style="{StaticResource Card}" Margin="0" Padding="12,8">
+                            <VerticalStackLayout Spacing="2">
+                                <Label Text="{Binding Name}" FontAttributes="Bold" TextColor="#164194" />
+                                <Label Text="{Binding Version, StringFormat='Version {0}'}" FontSize="12" TextColor="#6B7280" />
+                                <Label Text="{Binding Copyright}" FontSize="12" TextColor="#6B7280" />
+                                <Label Text="{Binding LicenseText}" FontSize="12" />
+                            </VerticalStackLayout>
+                        </Border>
+                    </DataTemplate>
+                </BindableLayout.ItemTemplate>
+            </VerticalStackLayout>
+
+            <Label Text="Lizenztexte" Style="{StaticResource Heading}" Margin="0,6,0,0" />
+            <Label Text="Zum Lesen antippen." Style="{StaticResource Muted}" />
+            <VerticalStackLayout x:Name="LicenseList" Spacing="6">
+                <BindableLayout.ItemTemplate>
+                    <DataTemplate x:DataType="x:String">
+                        <Button Text="{Binding .}" BackgroundColor="White" TextColor="#164194" BorderColor="#164194" BorderWidth="1"
+                                Clicked="OnLicenseClicked" />
+                    </DataTemplate>
+                </BindableLayout.ItemTemplate>
+            </VerticalStackLayout>
+        </VerticalStackLayout>
+    </ScrollView>
+</ContentPage>

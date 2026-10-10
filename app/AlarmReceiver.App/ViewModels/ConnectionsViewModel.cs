@@ -56,6 +56,9 @@ public sealed partial class ConnectionsViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
+    private Task LicensesAsync() => Shell.Current.GoToAsync("licenses");
+
+    [RelayCommand]
     private async Task RemoveAsync(ConnectionItem item)
     {
         if (!await Shell.Current.DisplayAlertAsync("Verbindung entfernen",

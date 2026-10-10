@@ -40,6 +40,7 @@ public static class MauiProgram
         builder.Services.AddTransient<SiteDetailViewModel>().AddTransient<SiteDetailPage>();
         builder.Services.AddTransient<ConnectionsViewModel>().AddTransient<ConnectionsPage>();
         builder.Services.AddTransient<ScanPage>();
+        builder.Services.AddTransient<LicensesPage>().AddTransient<LicenseTextPage>();
 
 #if DEBUG
         builder.Logging.AddDebug();
