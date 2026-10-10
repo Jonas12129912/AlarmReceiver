@@ -27,8 +27,8 @@ Umgesetzt nach VdS 2465:1999-03, Ergänzungen S1:2001-05 und S2:2006-06 (Abschni
 
 - Empfangsports je Weg (Standard: 4100 = Primärweg, 4101 = Sekundärweg), unter „Empfang“ änderbar.
 - Unverschlüsselt (Schlüsselnummer 0, SL = 13 + L ohne Füllbytes) oder AES-128-CBC (Schlüsselnummer + 32-stelliger
-  Hex-Schlüssel je Weg, konstante Satzlänge mit zufälligen Füllbytes). Die Kodierung ist gegen die Telegrammbeispiele
-  aus S2 Abschnitt 11.3 bytegenau getestet.
+  Hex-Schlüssel je Weg, konstante Satzlänge mit zufälligen Füllbytes). Die Kodierung ist gegen eine eigene,
+  unabhängig berechnete Telegrammfolge bytegenau getestet (`S2VectorTests`).
 - Ablauf (S2 9.5): AE sendet SYNC-Request (IK 01) → ÜE antwortet mit SYNC-Response (IK 02) → Request/Response (IK 03)
   bzw. Daten (IK 04), die AE ist immer Master. Unbekannte IK → IK 05, unbekannte PK → IK 06.
 - Fehlerbehandlung (S2 9.4.1): nach t2 unveränderte Wiederholung, nach n1 Wiederholungen Abbau; ungültige Zähler werden
@@ -469,3 +469,13 @@ Weboberfläche und App verwenden ausgewählte [Fluent UI System Icons](https://g
 von Microsoft (MIT-Lizenz, Paket `@fluentui/svg-icons`; Lizenztext in `AlarmReceiver/wwwroot/icons` bzw.
 `app/AlarmReceiver.App/Resources`). Im Web: `<Icon Name="…" />` mit einer SVG-Datei aus `wwwroot/icons` (Größe 20,
 „regular“), das Symbol übernimmt die Textfarbe. Weitere Symbole aus dem Paket in denselben Ordner kopieren.
+
+## Lizenz
+
+AlarmReceiver (Server, App und Werkzeuge) steht unter der **European Union Public Licence v. 1.2** (EUPL-1.2), siehe
+[LICENSE](LICENSE). Die EUPL liegt in allen Amtssprachen der EU in gleichermaßen verbindlichen Fassungen vor, die
+deutsche Fassung im Amtsblatt der EU L 128 vom 19.05.2017, S. 59 ff., und unter
+<https://interoperable-europe.ec.europa.eu/collection/eupl/eupl-text-eupl-12>.
+
+Mitgelieferte Fremdkomponenten behalten ihre eigenen Lizenzen (u. a. Liberation Sans: SIL OFL 1.1, Fluent UI System
+Icons: MIT; NuGet-Pakete laut SBOM).
