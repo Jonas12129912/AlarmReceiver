@@ -30,8 +30,8 @@ public sealed record NotificationTarget(NotificationCategory Category, int? Line
 /// <summary>Erzeugt Einträge in der Benachrichtigungs-Warteschlange anhand der Regeln eines Objekts.</summary>
 public static class NotificationPlanner
 {
-    /// <summary>Kanäle mit Versandimplementierung. SMS ist vorbereitet (Regeln, Mobilnummer), wird aber noch nicht versendet.</summary>
-    public static bool IsAvailable(NotificationChannel channel) => channel == NotificationChannel.Email;
+    /// <summary>Kanäle mit Versandimplementierung.</summary>
+    public static bool IsAvailable(NotificationChannel channel) => channel is NotificationChannel.Email or NotificationChannel.Sms;
 
     /// <param name="activation">true: Auslösung/Ausfall/Verletzung, false: Rücksetzung/Wiederherstellung/Ende.</param>
     public static async Task PlanAsync(AlarmDbContext db, Site site, AlarmEvent ev, NotificationTarget target, bool activation,

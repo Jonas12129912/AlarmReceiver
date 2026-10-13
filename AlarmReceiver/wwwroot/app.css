@@ -108,6 +108,7 @@ h3 .icon { margin-right: 6px; }
 .alert.error { background: var(--red-bg); color: #991b1b; }
 .alert.ok { background: #dcfce7; color: #166534; }
 .alert.warn { background: var(--amber-bg); color: #92400e; }
+.alert.info { background: #e0ecff; color: #1e3a8a; }
 
 /* Tables */
 .tablewrap { overflow-x: auto; }

@@ -36,6 +36,7 @@ public class AlarmDbContext(DbContextOptions<AlarmDbContext> options) : DbContex
     public DbSet<ReceiverEndpoint> Endpoints => Set<ReceiverEndpoint>();
     public DbSet<SmtpSettings> SmtpSettings => Set<SmtpSettings>();
     public DbSet<NotificationOutbox> Outbox => Set<NotificationOutbox>();
+    public DbSet<SmsGateway> SmsGateways => Set<SmsGateway>();
     public DbSet<AppSetting> Settings => Set<AppSetting>();
     public DbSet<ApiClient> ApiClients => Set<ApiClient>();
     public DbSet<AppDevice> AppDevices => Set<AppDevice>();

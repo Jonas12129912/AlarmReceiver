@@ -170,7 +170,7 @@ Je Objekt sind höchstens **10** Ansprechpartner möglich.
 | `paused`, `pausedUntil` | nein | siehe 4.3 |
 | `notifications` | nein | Liste je Ereignis (`target` aus `notification-targets`, jedes nur einmal) |
 
-Benachrichtigt wird derzeit ausschließlich **per E-Mail**. SMS ist vorbereitet, aber noch nicht verfügbar. Ein Ansprechpartner nur mit Rufnummer kann gespeichert werden, darf dann aber keine Benachrichtigungen haben.
+Über die API werden ausschließlich **E-Mail**-Benachrichtigungen verwaltet. SMS-Benachrichtigungen richtet der Betreiber in der Oberfläche ein; sie werden über die API weder gelesen noch geändert. Ein Ansprechpartner nur mit Rufnummer kann gespeichert werden, darf dann aber keine (E-Mail-)Benachrichtigungen haben.
 
 Ereignisse ohne `onActivation` und ohne `onRestore` werden nicht gespeichert und fehlen in der Antwort.
 

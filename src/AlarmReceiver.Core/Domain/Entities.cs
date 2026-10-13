@@ -524,6 +524,63 @@ public class NotificationOutbox
     public int Attempts { get; set; }
     [MaxLength(1000)] public string? LastError { get; set; }
     public bool Abandoned { get; set; }
+
+    /// <summary>SMS: Name des Versandwegs, über den die Nachricht hinausging.</summary>
+    [MaxLength(100)] public string? SentVia { get; set; }
+}
+
+/// <summary>
+/// SMS-Versandweg: ein frei konfigurierbarer HTTP-Aufruf (SMS-Anbieter, Mobilfunkrouter o. Ä.). Adresse, Kopfzeilen und
+/// Inhalt sind Vorlagen mit Platzhaltern (<see cref="Services.SmsGatewayRequest.Placeholders"/>). Mehrere Versandwege
+/// werden in der Reihenfolge <see cref="SortOrder"/> versucht, bis einer die Nachricht annimmt.
+/// </summary>
+public class SmsGateway
+{
+    public int Id { get; set; }
+    [Required, MaxLength(100)] public string Name { get; set; } = "";
+    public bool Enabled { get; set; } = true;
+    public int SortOrder { get; set; }
+
+    public SmsHttpMethod Method { get; set; } = SmsHttpMethod.Post;
+    [Required, MaxLength(1000)] public string Url { get; set; } = "";
+
+    /// <summary>Zusätzliche Kopfzeilen, je Zeile „Name: Wert“.</summary>
+    [MaxLength(2000)] public string? Headers { get; set; }
+
+    public SmsBodyFormat BodyFormat { get; set; } = SmsBodyFormat.Json;
+    [MaxLength(4000)] public string? Body { get; set; }
+
+    /// <summary>Benutzer und Passwort als HTTP-Basic-Anmeldung senden.</summary>
+    public bool BasicAuth { get; set; }
+    [MaxLength(200)] public string? UserName { get; set; }
+
+    /// <summary>Passwort bzw. API-Token, verschlüsselt (Platzhalter {{Token}}).</summary>
+    [MaxLength(1000)] public string? ProtectedSecret { get; set; }
+
+    /// <summary>Absenderkennung (Platzhalter {{Absender}}).</summary>
+    [MaxLength(20)] public string? SenderId { get; set; }
+
+    public SmsNumberFormat NumberFormat { get; set; } = SmsNumberFormat.Plus;
+
+    /// <summary>Landesvorwahl für Nummern ohne internationale Vorwahl (z. B. 0151…).</summary>
+    [MaxLength(4)] public string CountryCode { get; set; } = "49";
+
+    /// <summary>Höchstlänge je Anfrage in Zeichen; 0 = unbegrenzt (die Gegenstelle teilt selbst auf).</summary>
+    public int MaxLength { get; set; }
+    public SmsLongText LongText { get; set; } = SmsLongText.Split;
+
+    /// <summary>Erfolg nur, wenn dieses JSON-Feld der Antwort (z. B. „errorCode“ oder „messages.0.status“) den Wert hat.</summary>
+    [MaxLength(200)] public string? SuccessJsonPath { get; set; }
+    [MaxLength(200)] public string? SuccessJsonValue { get; set; }
+
+    /// <summary>Erfolg nur, wenn die Antwort diesen Text enthält.</summary>
+    [MaxLength(200)] public string? SuccessContains { get; set; }
+
+    /// <summary>
+    /// SHA-256-Fingerabdruck des Serverzertifikats (Hex). Gesetzt: genau dieses Zertifikat wird akzeptiert, auch
+    /// selbstsigniert (z. B. Router im eigenen Netz); leer: normale Zertifikatsprüfung.
+    /// </summary>
+    [MaxLength(100)] public string? CertificateSha256 { get; set; }
 }
 
 /// <summary>

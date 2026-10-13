@@ -274,8 +274,8 @@ Unscharfschalten (nach Toleranz).
 Matrix aus Ereigniszeilen (Störung Primär-/Sekundärweg, Gesamtausfall, Zeitfensterverletzung je Bereich,
 Gerätemeldungen, jede Meldelinie) und Ansprechpartnern, je Kanal bei Auslösung (A) und Rücksetzung (R). Je Zeile ist
 eine Verzögerung einstellbar: Ist das Ereignis vor Ablauf zurückgesetzt, entfallen beide Nachrichten. Ansprechpartner
-lassen sich pausieren (optional bis zu einem Datum). SMS ist im Datenmodell und in der Matrix vorbereitet
-(`NotificationChannel.Sms`, Mobilnummer), der Versand ist noch nicht implementiert.
+lassen sich pausieren (optional bis zu einem Datum). SMS gehen an die Mobilnummer des
+Ansprechpartners (siehe „SMS-Versand“).
 
 **Vorlagen** (Administration → Vorlagen): Es gibt je Versandweg (E-Mail, SMS) und Meldungstyp eine eigene Vorlage mit Betreff und Text. Meldungstypen sind:
 
@@ -311,6 +311,18 @@ Versendete und wartende Benachrichtigungen aller Versandwege listet die Seite �
 - Ist die Höchstdauer erreicht, weist die Nachricht auf möglicherweise weitere Meldungen hin; spätere Meldungen beginnen eine neue Sammlung.
 - Rücksetzungen gesammelter Linien werden bis zum Versand der Sammelnachricht zurückgehalten.
 - Ansprechpartner ohne Sammeln werden unverändert sofort benachrichtigt.
+
+**SMS-Versand** (Administration → SMS-Versand, `SmsSender`): Kein Anbieter ist fest eingebaut. Ein Versandweg ist ein frei konfigurierbarer HTTP-Aufruf, wie ihn SMS-Anbieter und Mobilfunkrouter anbieten (`SmsGateway`, `SmsGatewayRequest`).
+
+- Adresse, Kopfzeilen und Inhalt (JSON, Formular, Text oder keiner) sind Vorlagen mit den Platzhaltern `{{Nummer}}`, `{{Text}}`, `{{Absender}}`, `{{Benutzer}}` und `{{Token}}`. Platzhalter werden je Stelle passend kodiert: in der Adresse und im Formular URL-kodiert, in JSON als Zeichenkette, in Kopfzeilen unverändert.
+- Optional HTTP-Basic-Anmeldung. Passwort bzw. Token wird verschlüsselt gespeichert und in Anzeige und Protokoll unkenntlich gemacht.
+- Die Mobilnummer wird ins gewünschte Format gebracht (+49…, 0049…, 49… oder national). Nummern ohne internationale Vorwahl erhalten die Landesvorwahl des Versandwegs; ungültige Nummern werden sofort aufgegeben.
+- Mit Höchstlänge je Anfrage wird ein längerer Text auf mehrere SMS aufgeteilt oder gekürzt.
+- Erfolg setzt HTTP 2xx voraus; zusätzlich lässt sich ein JSON-Feld (z. B. `errorCode` = `0`) oder ein Text der Antwort prüfen.
+- Für Geräte mit selbstsigniertem Zertifikat kann der SHA-256-Fingerabdruck hinterlegt werden; sonst gilt die normale Zertifikatsprüfung.
+- Aktive Versandwege werden in der Reihenfolge der Liste versucht, bis einer annimmt; die Benachrichtigungsliste zeigt, über welchen. Scheitern alle, wird wie bei der E-Mail bis zu 24 h wiederholt. Störungen erscheinen in der Übersicht und unter `/health` („sms“).
+- Vorlagen für **cm.com** (Business Messaging, JSON mit Product Token im Header `X-CM-PRODUCTTOKEN`) und **LANCOM-Router** (`GET /sms/?DestinationAddress=…&Content=…&oldauth` mit Basic-Anmeldung, höchstens 160 Zeichen je SMS) füllen die Felder nur vor. Weitere Anbieter lassen sich ohne Programmänderung einrichten.
+- Der Testversand zeigt die gesendete Anfrage (ohne Passwort bzw. Token) und die vollständige Antwort an.
 
 ## Betrieb
 

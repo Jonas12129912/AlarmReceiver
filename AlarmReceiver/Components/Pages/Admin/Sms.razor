@@ -1,19 +1,349 @@
 @page "/admin/sms"
 @attribute [Authorize(Roles = Roles.Administrator)]
+@inject IDbContextFactory<AlarmDbContext> DbFactory
+@inject CurrentActor Actor
+@inject ISecretProtector Protector
+@inject SmsSender Sender
+@inject AuditLog AuditLog
 
 <PageTitle>SMS-Versand – AlarmReceiver</PageTitle>
 <AdminNav />
 <h2>SMS-Versand</h2>
 
-<div class="card">
-    <div class="alert warn">Der SMS-Versand ist in Vorbereitung. Benachrichtigungsregeln und Vorlagen für SMS lassen sich bereits pflegen, versendet wird noch nicht.</div>
-    <fieldset disabled>
-        <div class="formgrid">
-            <label class="check"><input type="checkbox" /> SMS-Versand aktiv</label>
-            <label>Anbieter <select><option>– noch nicht festgelegt –</option></select></label>
-            <label>API-Adresse <input placeholder="https://…" /></label>
-            <label>Zugangsschlüssel <input type="password" /></label>
-            <label>Absenderkennung <input placeholder="z. B. AlarmRcv" maxlength="11" /></label>
+<div class="cols">
+    <div class="card grow">
+        <h3>Versandwege</h3>
+        <table class="grid">
+            <thead><tr><th>#</th><th>Name</th><th>Aufruf</th><th>Status</th><th></th></tr></thead>
+            <tbody>
+                @for (int i = 0; i < _gateways.Count; i++)
+                {
+                    var g = _gateways[i];
+                    var idx = i;
+                    <tr class="@(g.Enabled ? "" : "disabled")">
+                        <td>@(i + 1)</td>
+                        <td>@g.Name</td>
+                        <td class="mono small">@(g.Method == SmsHttpMethod.Get ? "GET" : "POST") @Host(g.Url)</td>
+                        <td>@(g.Enabled ? "aktiv" : "abgeschaltet")</td>
+                        <td class="nowrap">
+                            <button class="btn small" title="nach oben" disabled="@(idx == 0)" @onclick="() => MoveAsync(idx, -1)">↑</button>
+                            <button class="btn small" title="nach unten" disabled="@(idx == _gateways.Count - 1)" @onclick="() => MoveAsync(idx, 1)">↓</button>
+                            <button class="btn small" @onclick="() => Edit(g)">Bearbeiten</button>
+                        </td>
+                    </tr>
+                }
+                @if (_gateways.Count == 0)
+                {
+                    <tr><td colspan="5" class="muted">Noch kein Versandweg eingerichtet – SMS-Benachrichtigungen warten, bis einer aktiv ist.</td></tr>
+                }
+            </tbody>
+        </table>
+        <div class="actions">
+            <span class="muted small">Neuer Versandweg:</span>
+            @foreach (var p in SmsGatewayPresets.All)
+            {
+                <button class="btn" @onclick="() => New(p)">@p.Title</button>
+            }
         </div>
-    </fieldset>
+        <p class="muted small">
+            Ein Versandweg ist ein HTTP-Aufruf, wie ihn SMS-Anbieter oder Mobilfunkrouter anbieten. Adresse, Kopfzeilen und
+            Inhalt werden mit Platzhaltern beschrieben; die Vorlagen für cm.com und LANCOM füllen die Felder nur vor und
+            lassen sich beliebig anpassen. Aktive Versandwege werden <strong>in der Reihenfolge der Liste</strong> versucht,
+            bis einer die Nachricht annimmt (z. B. erst der Router über Mobilfunk, dann ein Anbieter über das Internet).
+            Scheitern alle, wird wie bei der E-Mail bis zu 24 Stunden lang wiederholt. Den Text bestimmen die SMS-Vorlagen
+            unter <a href="/admin/templates">Vorlagen</a>.
+        </p>
+    </div>
+
+    @if (_edit is not null)
+    {
+        <div class="card grow">
+            <h3>@(_edit.Id == 0 ? "Neuer Versandweg" : $"Versandweg {_edit.Name}")</h3>
+            @if (_hint is not null) { <div class="alert info">@_hint</div> }
+            <div class="formgrid">
+                <label>Name <input @bind="_edit.Name" maxlength="100" /></label>
+                <label class="check"><input type="checkbox" @bind="_edit.Enabled" /> aktiv</label>
+                <label>Methode
+                    <select @bind="_edit.Method">
+                        <option value="@SmsHttpMethod.Post">POST</option>
+                        <option value="@SmsHttpMethod.Get">GET</option>
+                    </select>
+                </label>
+            </div>
+            <label>Adresse <span class="muted small">(Platzhalter werden URL-kodiert)</span>
+                <input class="mono" @bind="_edit.Url" maxlength="1000" spellcheck="false" style="width: 100%" />
+            </label>
+            <label>Kopfzeilen <span class="muted small">(je Zeile „Name: Wert“, z. B. für einen API-Token)</span>
+                <textarea class="mono" rows="2" @bind="_edit.Headers" spellcheck="false"></textarea>
+            </label>
+            @if (_edit.Method == SmsHttpMethod.Post)
+            {
+                <label>Inhalt
+                    <select @bind="_edit.BodyFormat">
+                        <option value="@SmsBodyFormat.Json">JSON</option>
+                        <option value="@SmsBodyFormat.Form">Formular (x-www-form-urlencoded)</option>
+                        <option value="@SmsBodyFormat.Text">Text</option>
+                        <option value="@SmsBodyFormat.None">kein Inhalt</option>
+                    </select>
+                </label>
+                @if (_edit.BodyFormat != SmsBodyFormat.None)
+                {
+                    <textarea class="mono" rows="10" @bind="_edit.Body" spellcheck="false"></textarea>
+                    <p class="muted small">
+                        @(_edit.BodyFormat switch
+                        {
+                            SmsBodyFormat.Json => "Platzhalter werden JSON-gerecht eingesetzt und stehen deshalb in Anführungszeichen, z. B. \"text\": \"{{Text}}\".",
+                            SmsBodyFormat.Form => "Platzhalter werden URL-kodiert, z. B. to={{Nummer}}&text={{Text}}.",
+                            _ => "Platzhalter werden unverändert eingesetzt.",
+                        })
+                    </p>
+                }
+            }
+            <p class="muted small">
+                Platzhalter:
+                @foreach (var (name, desc) in SmsGatewayRequest.Placeholders)
+                {
+                    <span class="mono" title="@desc" style="margin-right: 0.8em">{{@name}}</span>
+                }
+            </p>
+
+            <h4>Anmeldung</h4>
+            <div class="formgrid">
+                <label class="check"><input type="checkbox" @bind="_edit.BasicAuth" /> Benutzer und Passwort als HTTP-Basic-Anmeldung senden</label>
+                <label>Benutzer <input @bind="_edit.UserName" maxlength="200" autocomplete="off" /></label>
+                <label>Passwort bzw. Token
+                    <input type="password" @bind="_secret" autocomplete="new-password"
+                           placeholder="@(string.IsNullOrEmpty(_edit.ProtectedSecret) ? "nicht gesetzt" : "gesetzt – zum Ändern neu eingeben")" />
+                </label>
+                @if (!string.IsNullOrEmpty(_edit.ProtectedSecret))
+                {
+                    <label class="check"><input type="checkbox" @bind="_clearSecret" /> gespeichertes Passwort bzw. Token entfernen</label>
+                }
+                <label>Absenderkennung <input @bind="_edit.SenderId" maxlength="20" placeholder="z. B. AlarmRcv" /></label>
+            </div>
+
+            <h4>Nummer und Text</h4>
+            <div class="formgrid">
+                <label>Nummernformat
+                    <select @bind="_edit.NumberFormat">
+                        <option value="@SmsNumberFormat.Plus">+491511234567</option>
+                        <option value="@SmsNumberFormat.DoubleZero">00491511234567</option>
+                        <option value="@SmsNumberFormat.Digits">491511234567</option>
+                        <option value="@SmsNumberFormat.National">01511234567 (national)</option>
+                    </select>
+                </label>
+                <label>Landesvorwahl <input @bind="_edit.CountryCode" maxlength="3" class="short" title="für Mobilnummern ohne internationale Vorwahl, z. B. 0151 …" /></label>
+                <label>Höchstlänge je Anfrage <input type="number" min="0" @bind="_edit.MaxLength" class="short" /> <span class="muted small">Zeichen, 0 = unbegrenzt</span></label>
+                <label>Längere Texte
+                    <select @bind="_edit.LongText">
+                        <option value="@SmsLongText.Split">auf mehrere SMS aufteilen</option>
+                        <option value="@SmsLongText.Truncate">kürzen</option>
+                    </select>
+                </label>
+            </div>
+
+            <h4>Erfolgsprüfung</h4>
+            <p class="muted small">Erfolg setzt immer einen HTTP-Status 2xx voraus. Viele Anbieter melden Fehler aber ebenfalls mit 200 – dann zusätzlich ein Feld oder einen Text der Antwort prüfen.</p>
+            <div class="formgrid">
+                <label>JSON-Feld <input class="mono" @bind="_edit.SuccessJsonPath" maxlength="200" placeholder="z. B. errorCode oder messages.0.status" /></label>
+                <label>erwarteter Wert <input class="mono" @bind="_edit.SuccessJsonValue" maxlength="200" /></label>
+                <label>Antwort enthält <input @bind="_edit.SuccessContains" maxlength="200" /></label>
+            </div>
+
+            <h4>Zertifikat</h4>
+            <label>SHA-256-Fingerabdruck <span class="muted small">(nur für Geräte mit selbstsigniertem Zertifikat, z. B. Router im eigenen Netz; leer = normale Prüfung)</span>
+                <input class="mono" @bind="_edit.CertificateSha256" maxlength="100" spellcheck="false" style="width: 100%" />
+            </label>
+
+            @if (_error is not null) { <div class="alert error">@_error</div> }
+            <div class="actions">
+                <button class="btn primary" @onclick="SaveAsync">Speichern</button>
+                <button class="btn" @onclick="Close">Abbrechen</button>
+                @if (_edit.Id != 0)
+                {
+                    <button class="btn danger" @onclick="DeleteAsync">@(_confirmDelete ? "Wirklich löschen?" : "Löschen")</button>
+                }
+            </div>
+
+            <h4>Testversand</h4>
+            <p class="muted small">Sendet mit den Einstellungen dieses Formulars, auch wenn sie noch nicht gespeichert sind.</p>
+            <div class="formgrid">
+                <label>Mobilnummer <input @bind="_testNumber" placeholder="z. B. 0151 1234567" /></label>
+                <label>Text <input @bind="_testText" maxlength="500" style="min-width: 24em" /></label>
+            </div>
+            <div class="actions">
+                <button class="btn" @onclick="TestAsync" disabled="@_testing">@(_testing ? "Sende …" : "Test-SMS senden")</button>
+            </div>
+            @if (_testError is not null) { <div class="alert error">@_testError</div> }
+            @if (_testResults is not null)
+            {
+                @foreach (var (r, i) in _testResults.Select((r, i) => (r, i)))
+                {
+                    <div class="alert @(r.Success ? "ok" : "error")">
+                        @(_testResults.Count > 1 ? $"Teil {i + 1}: " : "")@(r.Success ? "angenommen" : r.Error)
+                        @if (r.StatusCode is { } sc) { <span class="muted"> (HTTP @sc)</span> }
+                    </div>
+                    <h4>Anfrage</h4>
+                    <pre class="mailbody">@r.Request</pre>
+                    @if (r.Response is not null)
+                    {
+                        <h4>Antwort</h4>
+                        <pre class="mailbody">@(r.Response.Length == 0 ? "(leer)" : r.Response)</pre>
+                    }
+                }
+            }
+        </div>
+    }
 </div>
+
+@code {
+    private List<SmsGateway> _gateways = [];
+    private SmsGateway? _edit;
+    private string? _secret, _error, _hint, _testNumber, _testError;
+    private string _testText = "";
+    private bool _clearSecret, _confirmDelete, _testing;
+    private IReadOnlyList<SmsSendResult>? _testResults;
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        _gateways = await db.SmsGateways.AsNoTracking().OrderBy(g => g.SortOrder).ThenBy(g => g.Id).ToListAsync();
+    }
+
+    private static string Host(string url) => Uri.TryCreate(url.Replace("{{", "").Replace("}}", ""), UriKind.Absolute, out var u) ? u.Authority : url;
+
+    private void Edit(SmsGateway g) => Open(Copy(g), null);
+
+    private void New(SmsGatewayPresets.Preset p)
+    {
+        var g = p.Create();
+        g.SortOrder = _gateways.Count == 0 ? 0 : _gateways.Max(x => x.SortOrder) + 1;
+        Open(g, p.Hint);
+    }
+
+    private void Open(SmsGateway g, string? hint)
+    {
+        _edit = g;
+        _hint = hint;
+        _secret = _error = _testError = null;
+        _testResults = null;
+        _clearSecret = _confirmDelete = false;
+        _testText = $"Test-SMS des AlarmReceivers ({DateTime.Now:dd.MM.yyyy HH:mm})";
+    }
+
+    private void Close() => _edit = null;
+
+    private static SmsGateway Copy(SmsGateway g) => new()
+    {
+        Id = g.Id, Name = g.Name, Enabled = g.Enabled, SortOrder = g.SortOrder, Method = g.Method, Url = g.Url, Headers = g.Headers,
+        BodyFormat = g.BodyFormat, Body = g.Body, BasicAuth = g.BasicAuth, UserName = g.UserName, ProtectedSecret = g.ProtectedSecret,
+        SenderId = g.SenderId, NumberFormat = g.NumberFormat, CountryCode = g.CountryCode, MaxLength = g.MaxLength, LongText = g.LongText,
+        SuccessJsonPath = g.SuccessJsonPath, SuccessJsonValue = g.SuccessJsonValue, SuccessContains = g.SuccessContains,
+        CertificateSha256 = g.CertificateSha256,
+    };
+
+    private static string? Clean(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
+
+    /// <summary>Formularstand mit bereinigten Feldern und ggf. neu verschlüsseltem Passwort bzw. Token.</summary>
+    private SmsGateway Effective()
+    {
+        var g = Copy(_edit!);
+        g.Name = g.Name.Trim();
+        g.Url = g.Url.Trim();
+        g.Headers = Clean(g.Headers);
+        g.Body = g.Method == SmsHttpMethod.Post && g.BodyFormat != SmsBodyFormat.None ? Clean(g.Body) : null;
+        if (g.Method == SmsHttpMethod.Get) g.BodyFormat = SmsBodyFormat.None;
+        g.UserName = Clean(g.UserName);
+        g.SenderId = Clean(g.SenderId);
+        g.CountryCode = (g.CountryCode ?? "").Trim();
+        g.SuccessJsonPath = Clean(g.SuccessJsonPath);
+        g.SuccessJsonValue = g.SuccessJsonPath is null ? null : g.SuccessJsonValue?.Trim() ?? "";
+        g.SuccessContains = Clean(g.SuccessContains);
+        g.CertificateSha256 = SmsGatewayRequest.NormalizeFingerprint(g.CertificateSha256) ?? Clean(g.CertificateSha256);
+        if (_clearSecret) g.ProtectedSecret = null;
+        if (!string.IsNullOrEmpty(_secret)) g.ProtectedSecret = Protector.Protect(_secret);
+        return g;
+    }
+
+    private async Task SaveAsync()
+    {
+        var g = Effective();
+        if (SmsGatewayRequest.Validate(g) is { } error) { _error = error; return; }
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var isNew = g.Id == 0;
+        if (isNew) db.SmsGateways.Add(g);
+        else
+        {
+            var row = await db.SmsGateways.FindAsync(g.Id);
+            if (row is null) { _error = "Der Versandweg wurde inzwischen gelöscht."; return; }
+            db.Entry(row).CurrentValues.SetValues(g);
+        }
+        Audit.Add(db, await Actor.GetAsync(), "SMS-Versand",
+            $"Versandweg „{g.Name}“ {(isNew ? "angelegt" : "geändert")}{(g.Enabled ? "" : " (abgeschaltet)")}", DateTime.UtcNow,
+            extra: $"{(g.Method == SmsHttpMethod.Get ? "GET" : "POST")} {Host(g.Url)}");
+        await db.SaveChangesAsync();
+        _edit = null;
+        await LoadAsync();
+        // wartende SMS nicht erst nach Ablauf ihrer Wartezeit mit den neuen Einstellungen versuchen
+        await Sender.RetryNowAsync();
+    }
+
+    private async Task DeleteAsync()
+    {
+        if (!_confirmDelete) { _confirmDelete = true; return; }
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var row = await db.SmsGateways.FindAsync(_edit!.Id);
+        if (row is not null)
+        {
+            db.SmsGateways.Remove(row);
+            Audit.Add(db, await Actor.GetAsync(), "SMS-Versand", $"Versandweg „{row.Name}“ gelöscht", DateTime.UtcNow);
+            await db.SaveChangesAsync();
+        }
+        _edit = null;
+        await LoadAsync();
+    }
+
+    private async Task MoveAsync(int index, int delta)
+    {
+        var other = index + delta;
+        if (other < 0 || other >= _gateways.Count) return;
+        var order = _gateways.Select(g => g.Id).ToList();
+        (order[index], order[other]) = (order[other], order[index]);
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var rows = await db.SmsGateways.ToListAsync();
+        foreach (var r in rows) r.SortOrder = order.IndexOf(r.Id);
+        Audit.Add(db, await Actor.GetAsync(), "SMS-Versand", "Reihenfolge der Versandwege geändert", DateTime.UtcNow,
+            extra: string.Join(" → ", order.Select(id => rows.First(r => r.Id == id).Name)));
+        await db.SaveChangesAsync();
+        await LoadAsync();
+    }
+
+    private async Task TestAsync()
+    {
+        _testError = null;
+        _testResults = null;
+        if (string.IsNullOrWhiteSpace(_testNumber)) { _testError = "Bitte eine Mobilnummer angeben."; return; }
+        if (string.IsNullOrWhiteSpace(_testText)) { _testError = "Bitte einen Text angeben."; return; }
+        var g = Effective();
+        if (SmsGatewayRequest.Validate(g) is { } error) { _testError = error; return; }
+        _testing = true;
+        try
+        {
+            _testResults = await Sender.SendTestAsync(g, _testNumber, _testText.Trim(), CancellationToken.None);
+            var ok = _testResults.All(r => r.Success);
+            await AuditLog.WriteAsync(await Actor.GetAsync(), "SMS-Versand",
+                $"Test-SMS über „{g.Name}“ an {_testNumber.Trim()} {(ok ? "angenommen" : "fehlgeschlagen")}",
+                details: ok ? null : _testResults.LastOrDefault()?.Error);
+        }
+        catch (Exception ex)
+        {
+            _testError = ex.Message;
+        }
+        finally
+        {
+            _testing = false;
+        }
+    }
+}

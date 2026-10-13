@@ -9,18 +9,6 @@ using MimeKit;
 
 namespace AlarmReceiver.Core.Services;
 
-/// <summary>Stand des E-Mail-Versands für Übersicht und <c>/health</c>.</summary>
-/// <param name="Configured">Versand aktiv, Server und Absender eingetragen.</param>
-/// <param name="Waiting">Noch nicht versendete Nachrichten (inkl. Verzögerung und Sammeln).</param>
-/// <param name="Retrying">Nachrichten, deren Versand mindestens einmal fehlschlug und die wiederholt werden.</param>
-/// <param name="AbandonedLast24h">In den letzten 24 Stunden aufgegebene Nachrichten.</param>
-/// <param name="LastError">Letzter Fehler einer wiederholten bzw. aufgegebenen Nachricht.</param>
-public sealed record EmailStatus(bool Configured, int Waiting, int Retrying, int AbandonedLast24h, string? LastError)
-{
-    public bool NotConfiguredButWaiting => !Configured && Waiting > 0;
-    public bool HasProblem => NotConfiguredButWaiting || Retrying > 0 || AbandonedLast24h > 0;
-}
-
 /// <summary>
 /// Versendet E-Mails aus der Benachrichtigungs-Warteschlange. Bei Störungen des Servers (Verbindung, Anmeldung,
 /// vorübergehende Fehler) wird höchstens alle <see cref="MaxRetryInterval"/> erneut versucht, bis die Nachricht
@@ -35,8 +23,8 @@ public sealed class EmailSender(
     BrandingService branding,
     ILogger<EmailSender> logger) : BackgroundService
 {
-    public static readonly TimeSpan MaxRetryInterval = TimeSpan.FromMinutes(5);
-    public static readonly TimeSpan GiveUpAfter = TimeSpan.FromHours(24);
+    public static readonly TimeSpan MaxRetryInterval = OutboxQueue.MaxRetryInterval;
+    public static readonly TimeSpan GiveUpAfter = OutboxQueue.GiveUpAfter;
     private const string NotConfiguredError = "E-Mail-Versand ist nicht konfiguriert oder deaktiviert.";
     private readonly SemaphoreSlim _wake = new(0);
 
@@ -70,11 +58,7 @@ public sealed class EmailSender(
         try
         {
             await using var db = await dbFactory.CreateDbContextAsync(ct);
-            var now = time.GetUtcNow().UtcDateTime;
-            var next = await db.Outbox
-                .Where(o => o.Channel == NotificationChannel.Email && o.SentUtc == null && !o.Abandoned && o.NextAttemptUtc > now)
-                .MinAsync(o => o.NextAttemptUtc, ct);
-            if (next is { } n && n - now < max) return n - now + TimeSpan.FromMilliseconds(50);
+            return await OutboxQueue.NextWaitAsync(db, NotificationChannel.Email, time.GetUtcNow().UtcDateTime, max, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -94,11 +78,7 @@ public sealed class EmailSender(
         var settings = await LoadSettingsAsync(db, ct);
         if (!IsConfigured(settings))
         {
-            foreach (var o in due)
-            {
-                o.LastError = NotConfiguredError;
-                o.NextAttemptUtc = now + MaxRetryInterval;
-            }
+            OutboxQueue.RecordNotConfigured(due, NotConfiguredError, now);
             await db.SaveChangesAsync(ct);
             return;
         }
@@ -152,26 +132,15 @@ public sealed class EmailSender(
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var now = time.GetUtcNow().UtcDateTime;
-        await Retrying(db).ExecuteUpdateAsync(s => s.SetProperty(o => o.NextAttemptUtc, now), ct);
+        await OutboxQueue.RetryNowAsync(db, NotificationChannel.Email, now, ct);
         Wake();
     }
 
-    public async Task<EmailStatus> GetStatusAsync(CancellationToken ct = default)
+    public async Task<DeliveryStatus> GetStatusAsync(CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var configured = IsConfigured(await LoadSettingsAsync(db, ct));
-        var since = time.GetUtcNow().UtcDateTime - TimeSpan.FromHours(24);
-        var mails = db.Outbox.Where(o => o.Channel == NotificationChannel.Email && o.SentUtc == null);
-        // Aufgegeben nach Fehlversuchen (nicht: entfallene verzögerte Meldungen, Attempts = 0); der letzte Versuch
-        // liegt höchstens ein Wiederholungsintervall vor NextAttemptUtc.
-        var abandoned = mails.Where(o => o.Abandoned && o.Attempts > 0 && o.NextAttemptUtc >= since);
-        var retrying = mails.Where(o => !o.Abandoned && o.Attempts > 0);
-        return new EmailStatus(
-            configured,
-            await mails.CountAsync(o => !o.Abandoned, ct),
-            await retrying.CountAsync(ct),
-            await abandoned.CountAsync(ct),
-            await retrying.Concat(abandoned).OrderByDescending(o => o.Id).Select(o => o.LastError).FirstOrDefaultAsync(ct));
+        return await OutboxQueue.GetStatusAsync(db, NotificationChannel.Email, configured, time.GetUtcNow().UtcDateTime, ct);
     }
 
     private static Task<SmtpSettings?> LoadSettingsAsync(AlarmDbContext db, CancellationToken ct) =>
@@ -180,35 +149,21 @@ public sealed class EmailSender(
     private static bool IsConfigured(SmtpSettings? s) =>
         s is { Enabled: true } && !string.IsNullOrWhiteSpace(s.Host) && !string.IsNullOrWhiteSpace(s.FromAddress);
 
-    /// <summary>Noch nicht versendete E-Mails; zurückgehaltene Rücksetzungen erst nach Versand bzw. Aufgabe der Sammelbenachrichtigung.</summary>
-    private static IQueryable<NotificationOutbox> Pending(AlarmDbContext db) => db.Outbox
-        .Where(o => o.Channel == NotificationChannel.Email && o.SentUtc == null && !o.Abandoned
-                    && (o.HeldBy == null || o.HeldBy.SentUtc != null || o.HeldBy.Abandoned));
-
     /// <summary>Fällige E-Mails.</summary>
-    public static IQueryable<NotificationOutbox> Due(AlarmDbContext db, DateTime now) =>
-        Pending(db).Where(o => o.NextAttemptUtc == null || o.NextAttemptUtc <= now).OrderBy(o => o.Id);
+    public static IQueryable<NotificationOutbox> Due(AlarmDbContext db, DateTime now) => OutboxQueue.Due(db, NotificationChannel.Email, now);
 
     /// <summary>E-Mails, die schon einmal fällig waren und nicht versendet werden konnten (Verzögerung bzw. Sammelzeit abgelaufen).</summary>
-    public static IQueryable<NotificationOutbox> Retrying(AlarmDbContext db) =>
-        Pending(db).Where(o => o.Attempts > 0 || o.LastError != null);
+    public static IQueryable<NotificationOutbox> Retrying(AlarmDbContext db) => OutboxQueue.Retrying(db, NotificationChannel.Email);
 
-    /// <summary>Abstand bis zum nächsten Versuch: 30 s, verdoppelt je Fehlversuch, höchstens <see cref="MaxRetryInterval"/>.</summary>
-    public static TimeSpan RetryDelay(int attempts) =>
-        TimeSpan.FromSeconds(Math.Min(MaxRetryInterval.TotalSeconds, 30 * Math.Pow(2, Math.Max(0, attempts - 1))));
+    public static TimeSpan RetryDelay(int attempts) => OutboxQueue.RetryDelay(attempts);
 
     /// <summary>Lehnt der Server Empfänger oder Nachricht dauerhaft ab (5xx), hilft keine Wiederholung.</summary>
     public static bool IsPermanentRejection(Exception ex) =>
         ex is SmtpCommandException { ErrorCode: SmtpErrorCode.RecipientNotAccepted or SmtpErrorCode.MessageNotAccepted } c
         && (int)c.StatusCode >= 500;
 
-    public static void RecordFailure(NotificationOutbox o, Exception ex, DateTime now)
-    {
-        o.Attempts++;
-        o.LastError = ex.Message.Length > 1000 ? ex.Message[..1000] : ex.Message;
-        o.Abandoned = IsPermanentRejection(ex) || now - o.CreatedUtc >= GiveUpAfter;
-        o.NextAttemptUtc = now + RetryDelay(o.Attempts);
-    }
+    public static void RecordFailure(NotificationOutbox o, Exception ex, DateTime now) =>
+        OutboxQueue.RecordFailure(o, ex.Message, IsPermanentRejection(ex), now);
 
     /// <summary>Sendet eine Test-E-Mail mit den übergebenen Einstellungen.</summary>
     public async Task SendTestAsync(SmtpSettings settings, string recipient, CancellationToken ct)

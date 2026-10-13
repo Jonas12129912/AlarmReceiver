@@ -90,7 +90,7 @@ public enum NotificationChannel
 {
     Email = 0,
 
-    /// <summary>SMS an die Mobilnummer des Ansprechpartners – vorbereitet, der Versand ist noch nicht implementiert.</summary>
+    /// <summary>SMS an die Mobilnummer des Ansprechpartners, versendet über die eingerichteten SMS-Versandwege.</summary>
     Sms = 1,
 }
 
@@ -195,4 +195,53 @@ public enum SmtpSecurity
     StartTls = 1,
     SslOnConnect = 2,
     Auto = 3,
+}
+
+/// <summary>HTTP-Methode eines SMS-Versandwegs.</summary>
+public enum SmsHttpMethod
+{
+    Get = 0,
+    Post = 1,
+}
+
+/// <summary>Format des Anfrageinhalts; bestimmt die Kodierung der Platzhalter im Inhalt.</summary>
+public enum SmsBodyFormat
+{
+    /// <summary>Kein Inhalt (z. B. GET mit allen Angaben in der Adresse).</summary>
+    None = 0,
+
+    /// <summary>JSON (application/json); Platzhalter werden als JSON-Zeichenkette ohne Anführungszeichen eingesetzt.</summary>
+    Json = 1,
+
+    /// <summary>Formular (application/x-www-form-urlencoded); Platzhalter werden URL-kodiert.</summary>
+    Form = 2,
+
+    /// <summary>Text (text/plain); Platzhalter werden unverändert eingesetzt.</summary>
+    Text = 3,
+}
+
+/// <summary>Schreibweise der Empfängernummer, wie sie die Gegenstelle erwartet.</summary>
+public enum SmsNumberFormat
+{
+    /// <summary>+491511234567</summary>
+    Plus = 0,
+
+    /// <summary>00491511234567</summary>
+    DoubleZero = 1,
+
+    /// <summary>491511234567</summary>
+    Digits = 2,
+
+    /// <summary>01511234567 (Inlandsnummern national, Auslandsnummern mit 00)</summary>
+    National = 3,
+}
+
+/// <summary>Umgang mit Texten über der Höchstlänge eines Versandwegs.</summary>
+public enum SmsLongText
+{
+    /// <summary>In mehrere Nachrichten aufteilen (je Teil eine Anfrage).</summary>
+    Split = 0,
+
+    /// <summary>Auf die Höchstlänge kürzen.</summary>
+    Truncate = 1,
 }

@@ -21,6 +21,7 @@ public static class HealthEndpoints
             .AddCheck<ProcessingHealthCheck>("verarbeitung", tags: [LiveTag])
             .AddCheck<ModulesHealthCheck>("empfang")
             .AddCheck<EmailHealthCheck>("email")
+            .AddCheck<SmsHealthCheck>("sms")
             .AddCheck<BackupHealthCheck>("sicherung");
         services.AddSingleton<SystemdWatchdog>();
         services.AddHostedService(sp => sp.GetRequiredService<SystemdWatchdog>());
@@ -40,6 +41,7 @@ public static class HealthEndpoints
         "verarbeitung" => "Meldungsverarbeitung",
         "empfang" => "Empfang",
         "email" => "E-Mail-Versand",
+        "sms" => "SMS-Versand",
         "sicherung" => "Sicherung",
         _ => check,
     };
@@ -125,6 +127,20 @@ public sealed class EmailHealthCheck(EmailSender email) : IHealthCheck
         if (s.HasProblem)
             return HealthCheckResult.Degraded($"E-Mail-Versand gestört: {s.Retrying} Nachricht(en) in Wiederholung, {s.AbandonedLast24h} in 24 h aufgegeben");
         return HealthCheckResult.Healthy(s.Waiting > 0 ? $"{s.Waiting} Nachricht(en) in Zustellung" : "E-Mail-Versand bereit");
+    }
+}
+
+/// <summary>SMS-Benachrichtigungen gehen hinaus: keine aufgegebenen oder wiederholt fehlschlagenden Nachrichten.</summary>
+public sealed class SmsHealthCheck(SmsSender sms) : IHealthCheck
+{
+    public async Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken ct = default)
+    {
+        var s = await sms.GetStatusAsync(ct);
+        if (s.NotConfiguredButWaiting) return HealthCheckResult.Degraded($"SMS-Versand nicht eingerichtet, {s.Waiting} Nachricht(en) warten");
+        if (!s.Configured) return HealthCheckResult.Healthy("SMS-Versand nicht eingerichtet");
+        if (s.HasProblem)
+            return HealthCheckResult.Degraded($"SMS-Versand gestört: {s.Retrying} Nachricht(en) in Wiederholung, {s.AbandonedLast24h} in 24 h aufgegeben");
+        return HealthCheckResult.Healthy(s.Waiting > 0 ? $"{s.Waiting} Nachricht(en) in Zustellung" : "SMS-Versand bereit");
     }
 }
 

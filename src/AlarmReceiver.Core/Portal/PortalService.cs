@@ -304,7 +304,7 @@ public sealed partial class PortalService(
         if (input.Paused && input.PausedUntil < Today) return "Das Ende der Pause liegt in der Vergangenheit.";
         bool notifies = input.Notifications is { } n ? n.Any(x => x.OnActivation || x.OnRestore) : hasRules;
         if (email is null && notifies)
-            return "Benachrichtigungen werden per E-Mail versendet (SMS ist noch nicht verfügbar) – bitte eine E-Mail-Adresse angeben.";
+            return "Über die API werden E-Mail-Benachrichtigungen verwaltet – bitte eine E-Mail-Adresse angeben.";
 
         c.Name = name;
         c.Function = string.IsNullOrWhiteSpace(input.Function) ? null : input.Function.Trim();

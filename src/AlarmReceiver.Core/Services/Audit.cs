@@ -254,6 +254,11 @@ public static class Audit
         ["ProtectedTotpSecret"] = "2FA-Schlüssel", ["RecoveryCodesHash"] = "Wiederherstellungscodes",
         ["AppAccessAllowed"] = "App erlaubt", ["Platform"] = "Plattform", ["AppVersion"] = "App-Version",
         ["Key"] = "Schlüssel", ["Value"] = "Wert",
+        ["Method"] = "Methode", ["Url"] = "Adresse", ["Headers"] = "Kopfzeilen", ["BodyFormat"] = "Inhaltsformat",
+        ["BasicAuth"] = "Basic-Anmeldung", ["ProtectedSecret"] = "Passwort/Token", ["SenderId"] = "Absenderkennung",
+        ["NumberFormat"] = "Nummernformat", ["CountryCode"] = "Landesvorwahl", ["MaxLength"] = "Höchstlänge",
+        ["LongText"] = "längere Texte", ["SuccessJsonPath"] = "JSON-Feld", ["SuccessJsonValue"] = "erwarteter Wert",
+        ["SuccessContains"] = "Antwort enthält", ["CertificateSha256"] = "Zertifikat (SHA-256)",
     };
 }
 

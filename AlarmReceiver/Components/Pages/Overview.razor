@@ -5,15 +5,24 @@
 @inject IDbContextFactory<AlarmDbContext> DbFactory
 @inject LiveUpdates Live
 @inject EmailSender Email
+@inject SmsSender Sms
 
 <PageTitle>Übersicht – AlarmReceiver</PageTitle>
 
 @if (_email is { HasProblem: true } mail)
 {
     <div class="alert @(mail.AbandonedLast24h > 0 ? "error" : "warn")">
-        <strong>E-Mail-Benachrichtigung gestört:</strong> @EmailProblem(mail)
+        <strong>E-Mail-Benachrichtigung gestört:</strong> @DeliveryProblem(mail)
         <AuthorizeView Roles="@Roles.Operator" Context="op"><a href="/notifications">Benachrichtigungen</a></AuthorizeView>
         <AuthorizeView Roles="@Roles.Administrator" Context="admin"> · <a href="/admin/email">E-Mail-Versand</a></AuthorizeView>
+    </div>
+}
+@if (_sms is { HasProblem: true } sms)
+{
+    <div class="alert @(sms.AbandonedLast24h > 0 ? "error" : "warn")">
+        <strong>SMS-Benachrichtigung gestört:</strong> @DeliveryProblem(sms)
+        <AuthorizeView Roles="@Roles.Operator" Context="op"><a href="/notifications">Benachrichtigungen</a></AuthorizeView>
+        <AuthorizeView Roles="@Roles.Administrator" Context="admin"> · <a href="/admin/sms">SMS-Versand</a></AuthorizeView>
     </div>
 }
 
@@ -118,7 +127,7 @@ else
     private Dashboard? _current;
     private List<Site> _sites = [];
     private List<AlarmEvent> _events = [];
-    private EmailStatus? _email;
+    private DeliveryStatus? _email, _sms;
     private DateTime _refreshed = DateTime.Now;
     private volatile bool _dirty;
     private readonly CancellationTokenSource _cts = new();
@@ -133,7 +142,7 @@ else
 
     private void OnLiveChange() => _dirty = true;
 
-    // Änderungen gebündelt höchstens einmal pro Sekunde übernehmen; der E-Mail-Versand meldet keine Änderungen,
+    // Änderungen gebündelt höchstens einmal pro Sekunde übernehmen; E-Mail- und SMS-Versand melden keine Änderungen,
     // sein Stand wird alle 30 s neu abgefragt.
     private async Task RefreshLoopAsync()
     {
@@ -148,7 +157,8 @@ else
                     try
                     {
                         var email = await Email.GetStatusAsync(_cts.Token);
-                        if (email != _email) await InvokeAsync(() => { _email = email; StateHasChanged(); });
+                        var sms = await Sms.GetStatusAsync(_cts.Token);
+                        if (email != _email || sms != _sms) await InvokeAsync(() => { _email = email; _sms = sms; StateHasChanged(); });
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {
@@ -167,7 +177,7 @@ else
         catch (OperationCanceledException) { }
     }
 
-    private static string EmailProblem(EmailStatus s)
+    private static string DeliveryProblem(DeliveryStatus s)
     {
         if (s.NotConfiguredButWaiting) return $"Versand nicht eingerichtet, {s.Waiting} Benachrichtigung(en) warten.";
         var parts = new List<string>();
@@ -179,6 +189,7 @@ else
     private async Task LoadAsync()
     {
         _email = await Email.GetStatusAsync();
+        _sms = await Sms.GetStatusAsync();
         await using var db = await DbFactory.CreateDbContextAsync();
         _dashboards = await db.Dashboards.AsNoTracking().OrderBy(d => d.SortOrder).ThenBy(d => d.Name).ToListAsync();
         _current = _dashboards.FirstOrDefault(d => d.Id == Id) ?? _dashboards.FirstOrDefault();
