@@ -156,10 +156,26 @@ public class Line
 
     public bool Enabled { get; set; } = true;
 
+    /// <summary>
+    /// Speichernd: Eine Auslösung bleibt bis zur Quittierung stehen, auch wenn die ÜE vorher zurücksetzt (dann gilt die
+    /// Rücksetzung mit der Quittierung). Ereignisse ohne Zustand (z. B. Abschaltung 51H) halten die Linie ebenso.
+    /// Nicht bei Scharf/Unscharf-Linien und allgemeinen Meldungen.
+    /// </summary>
+    public bool Latching { get; set; }
+
     // --- Laufzeitzustand ---
 
     /// <summary>Linie ausgelöst (bzw. bei Scharf/Unscharf-Linien: scharf).</summary>
     public bool IsActive { get; set; }
+
+    /// <summary>
+    /// Auslösung (Alarm, Störung) bzw. Zeitfensterverletzung noch nicht quittiert: Die Lampe blinkt, das Objekt steht im
+    /// Bereich „Alarm / Störung“. Jede neue Auslösung setzt das wieder.
+    /// </summary>
+    public bool Unacknowledged { get; set; }
+
+    /// <summary>Speichernde Linie: Die ÜE hat zurückgesetzt; die Linie geht mit der Quittierung in Ruhe.</summary>
+    public bool ResetPending { get; set; }
 
     public DateTime? LastChangeUtc { get; set; }
 

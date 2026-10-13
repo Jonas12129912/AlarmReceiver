@@ -1,5 +1,5 @@
 @* Linienlampe mit Nummer; Scharf/Unscharf-Linien zeigen ein Vorhängeschloss (geschlossen = scharf, offen = unscharf). *@
-<span class="linelamp @Format.LineCss(Line)" title="@Title">@Line.Number@if (Line.Type == LineType.ArmState)
+<span class="linelamp @Format.LineCss(Line)" title="@(Title ?? Format.LineState(Line))">@Line.Number@if (Line.Type == LineType.ArmState)
 {
     @* Offen: Bügel ist nach rechts versetzt, das rechte Bein steht frei neben dem Gehäuse. *@
     <svg class="lock" viewBox="0 0 13 12" aria-label="@(Line.IsActive ? "scharf" : "unscharf")" role="img">

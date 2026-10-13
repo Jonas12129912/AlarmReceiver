@@ -136,7 +136,7 @@ public static class Audit
     /// <summary>Betriebszustand und Zeitstempel, keine Einstellungen.</summary>
     private static readonly HashSet<string> Ignored =
     [
-        "IsActive", "LastChangeUtc", "LastTransmittedText", "ArmViolation", "IsConnected", "IsFailed", "FailedSinceUtc",
+        "IsActive", "LastChangeUtc", "LastTransmittedText", "ArmViolation", "Unacknowledged", "ResetPending", "IsConnected", "IsFailed", "FailedSinceUtc",
         "LastActivityUtc", "LastTestMessageUtc", "StateChangedUtc", "RemoteEndPoint", "DeviceInfo", "ClockOffsetSeconds",
         "LastLoginUtc", "LastUsedUtc", "CreatedUtc", "UpdatedUtc", "LogoUpdatedUtc", "SecurIpCommissionedUtc", "TotpLastStep", "LastUsedFrom",
     ];
@@ -253,7 +253,7 @@ public static class Audit
         ["TwoFactorRequired"] = "2FA erforderlich", ["MustChangePassword"] = "Passwortwechsel erforderlich",
         ["ProtectedTotpSecret"] = "2FA-Schlüssel", ["RecoveryCodesHash"] = "Wiederherstellungscodes",
         ["AppAccessAllowed"] = "App erlaubt", ["Platform"] = "Plattform", ["AppVersion"] = "App-Version",
-        ["Key"] = "Schlüssel", ["Value"] = "Wert",
+        ["Key"] = "Schlüssel", ["Value"] = "Wert", ["Latching"] = "speichernd",
         ["Method"] = "Methode", ["Url"] = "Adresse", ["Headers"] = "Kopfzeilen", ["BodyFormat"] = "Inhaltsformat",
         ["BasicAuth"] = "Basic-Anmeldung", ["ProtectedSecret"] = "Passwort/Token", ["SenderId"] = "Absenderkennung",
         ["NumberFormat"] = "Nummernformat", ["CountryCode"] = "Landesvorwahl", ["MaxLength"] = "Höchstlänge",

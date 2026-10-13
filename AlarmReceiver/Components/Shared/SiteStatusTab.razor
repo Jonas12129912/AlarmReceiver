@@ -44,11 +44,15 @@
         <div class="lines">
             @foreach (var l in _lines.Where(l => l.Enabled))
             {
-                <LineLamp Line="l" Title="@l.Text" />
+                <LineLamp Line="l" Title="@($"{l.Text} – {Format.LineState(l)}")" />
             }
         </div>
+        @if (_canAck && _lines.Count(Format.NeedsAcknowledgement) > 1)
+        {
+            <div class="actions"><button class="btn" @onclick="() => AcknowledgeAsync(null)">Alle quittieren</button></div>
+        }
         <table class="grid compact">
-            <thead><tr><th>Nr.</th><th>Typ</th>@if (_areas.Count > 1) { <th>Bereich</th> }<th>Text</th><th>Zustand</th><th>Seit</th><th>Übertragener Text</th>@if (_isAdmin) { <th></th> }</tr></thead>
+            <thead><tr><th>Nr.</th><th>Typ</th>@if (_areas.Count > 1) { <th>Bereich</th> }<th>Text</th><th>Zustand</th><th>Seit</th><th>Übertragener Text</th>@if (_canAck) { <th></th> }</tr></thead>
             <tbody>
                 @foreach (var l in _lines.Where(l => l.LastChangeUtc != null || l.IsActive))
                 {
@@ -57,13 +61,18 @@
                         <td>@Format.LineType(l.Type)</td>
                         @if (_areas.Count > 1) { <td>@Format.AreaLabel(l, _areas)</td> }
                         <td>@l.Text</td>
-                        <td>@(l.Type == LineType.ArmState ? (l.IsActive ? "scharf" : "unscharf") + (l.ArmViolation ? " ⚠" : "") : l.IsActive ? "ausgelöst" : "Ruhe")</td>
+                        <td title="@Format.LineState(l)">@Format.LineState(l, compact: true)</td>
                         <td>@Format.LocalTime(l.LastChangeUtc)</td>
                         <td>@l.LastTransmittedText</td>
-                        @if (_isAdmin)
+                        @if (_canAck)
                         {
                             <td class="nowrap">
-                                @if (l.IsActive && l.Type != LineType.ArmState)
+                                @if (Format.NeedsAcknowledgement(l))
+                                {
+                                    <button class="btn small" title="Blinken beenden; die Linie behält ihren Zustand (speichernd: geht in Ruhe, wenn die Rücksetzung schon eingegangen ist)"
+                                            @onclick="() => AcknowledgeAsync(l.Number)">Quittieren</button>
+                                }
+                                @if (_isAdmin && l.IsActive && l.Type != LineType.ArmState)
                                 {
                                     @if (_confirmReset == l.Number)
                                     {
@@ -102,14 +111,16 @@
     private List<(string? Label, string Text)> _today = [];
     private readonly Dictionary<(PathRole, int), PathAvailability.Result> _availability = [];
     private volatile bool _dirty;
-    private bool _isAdmin;
+    private bool _isAdmin, _canAck;
     private int? _confirmReset;
     private string? _resetError;
     private readonly CancellationTokenSource _cts = new();
 
     protected override async Task OnInitializedAsync()
     {
-        _isAdmin = (await Auth.GetAuthenticationStateAsync()).User.IsInRole(Roles.Administrator);
+        var user = (await Auth.GetAuthenticationStateAsync()).User;
+        _isAdmin = user.IsInRole(Roles.Administrator);
+        _canAck = user.IsInRole(Roles.Operator);
         await LoadAsync();
         Live.StateChanged += OnChange;
         _ = LoopAsync();
@@ -168,6 +179,18 @@
         var primaryFailed = _paths.Any(x => x.Role == PathRole.Primary && x.IsFailed);
         var eff = p.EffectiveTestIntervalSeconds(primaryFailed);
         return Format.Interval(eff) + (eff != p.TestIntervalSeconds ? " (Primärausfall)" : "");
+    }
+
+    private async Task AcknowledgeAsync(int? lineNumber)
+    {
+        // Rolle auch beim Ausführen prüfen, nicht nur beim Anzeigen des Knopfes
+        if (!(await Auth.GetAuthenticationStateAsync()).User.IsInRole(Roles.Operator))
+        {
+            _resetError = "Nur Bediener und Administratoren können quittieren.";
+            return;
+        }
+        _resetError = await Processor.AcknowledgeAsync(Site.Id, lineNumber, await Actor.GetAsync());
+        await LoadAsync();
     }
 
     private async Task ResetAsync(int lineNumber)

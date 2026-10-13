@@ -217,7 +217,8 @@ public static class AppApiEndpoints
                 l.Type == LineType.ArmState ? (l.IsActive ? AppLineState.Armed : AppLineState.Disarmed)
                     : l.IsActive ? AppLineState.Active : AppLineState.Idle,
                 l.ArmViolation, Severity(Format.LineSeverity(l)), l.LastChangeUtc is not null, l.LastChangeUtc,
-                l.LastTransmittedText)).ToList());
+                l.LastTransmittedText, Format.NeedsAcknowledgement(l))).ToList(),
+            Acknowledged: !Format.NeedsAttention(s));
     }
 
     private static AppSeverity Severity(EventSeverity s) => s switch

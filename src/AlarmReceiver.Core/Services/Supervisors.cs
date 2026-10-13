@@ -156,6 +156,7 @@ public sealed class ArmWindowMonitor(AlarmProcessor processor, TimeProvider time
 
             line.ArmViolation = true;
             line.ArmViolationAreaId = v.Area.Id;
+            line.Unacknowledged = true;
             var e = ctx.AddEvent(new AlarmEvent
             {
                 Kind = line.IsActive ? EventKind.ArmWindowNotDisarmed : EventKind.ArmWindowNotArmed,

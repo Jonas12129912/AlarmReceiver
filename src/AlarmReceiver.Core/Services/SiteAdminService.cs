@@ -440,6 +440,8 @@ public sealed class SiteAdminService(
                 // Typwechsel: Zustand zurücksetzen, er ist im neuen Kontext nicht mehr aussagekräftig.
                 line.IsActive = false;
                 line.LastChangeUtc = null;
+                line.Unacknowledged = false;
+                line.ResetPending = false;
             }
             if (line.Type != src.Type || line.AreaId != src.AreaId)
             {
@@ -451,6 +453,14 @@ public sealed class SiteAdminService(
             line.AreaId = src.AreaId;
             line.Text = src.Text?.Trim() ?? "";
             line.Enabled = src.Enabled;
+            line.Latching = src.Latching && AlarmProcessor.Acknowledgeable(line);
+            if (!line.Latching && line.ResetPending)
+            {
+                // nicht mehr speichernd: die bereits eingegangene Rücksetzung gilt sofort
+                line.IsActive = false;
+                line.ResetPending = false;
+                line.Unacknowledged = false;
+            }
         }
         Audit.Add(db, actor, "Linien", "Meldelinien gespeichert", time.GetUtcNow().UtcDateTime, await db.Sites.FirstAsync(s => s.Id == siteId, ct));
         await db.SaveChangesAsync(ct);

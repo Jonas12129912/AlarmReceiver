@@ -131,6 +131,7 @@ public sealed class SiteItem
         Name = s.Name;
         Subtitle = string.Join(" · ", new[] { s.SiteNumber, s.Address }.Where(x => !string.IsNullOrWhiteSpace(x)));
         Severity = s.Severity;
+        Acknowledged = s.Acknowledged;
         Lamp = StatusColors.Of(s.Severity);
         Accent = StatusColors.IsRed(s.Severity) ? StatusColors.Red : s.Severity == AppSeverity.Fault ? StatusColors.Yellow : Colors.Transparent;
         Background = StatusColors.IsRed(s.Severity) ? StatusColors.RedTint : s.Severity == AppSeverity.Fault ? StatusColors.YellowTint : StatusColors.Card;
@@ -148,7 +149,8 @@ public sealed class SiteItem
     public string Subtitle { get; }
     public bool HasSubtitle => Subtitle.Length > 0;
     public AppSeverity Severity { get; }
-    public bool Abnormal => Enabled && Severity != AppSeverity.Normal;
+    public bool Abnormal => Enabled && Severity != AppSeverity.Normal && !Acknowledged;
+    public bool Acknowledged { get; }
     public bool Enabled { get; }
     public Color Lamp { get; }
     public Brush LampBrush => new SolidColorBrush(Lamp);

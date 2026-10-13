@@ -40,7 +40,8 @@ public static class Format
     {
         EventSeverity.Alarm or EventSeverity.ArmViolation => "ev-critical",
         EventSeverity.Fault => "ev-fault",
-        _ => e.Kind is EventKind.LineRestored or EventKind.PathRestored or EventKind.TotalPathRestored or EventKind.ArmWindowViolationCleared ? "ev-restore"
+        _ => e.Kind is EventKind.Acknowledged ? "ev-info"
+            : e.Kind is EventKind.LineRestored or EventKind.PathRestored or EventKind.TotalPathRestored or EventKind.ArmWindowViolationCleared ? "ev-restore"
             : e.Kind is EventKind.TestMessage or EventKind.ConnectionEstablished or EventKind.ConnectionClosed or EventKind.System ? "ev-info"
             : e.Kind is EventKind.ProtocolError or EventKind.UnknownTransmitter or EventKind.UnknownLine ? "ev-warn"
             : "",
@@ -72,6 +73,16 @@ public static class Format
         return all.Count == 0 ? EventSeverity.Normal : all.Max();
     }
 
+    /// <summary>Linie mit nicht quittierter Auslösung bzw. Zeitfensterverletzung (blinkt).</summary>
+    public static bool NeedsAcknowledgement(Line l) => AlarmProcessor.NeedsAcknowledgement(l);
+
+    /// <summary>
+    /// Objekt gehört in den Bereich „Alarm / Störung“: gestörter Übertragungsweg oder nicht quittierte Linie. Quittierte
+    /// Auslösungen bleiben in ihrer Farbe stehen, verlassen aber den Bereich.
+    /// </summary>
+    public static bool NeedsAttention(Site s) =>
+        s.Enabled && (s.Paths.Any(p => PathSeverity(p, s.Paths) != EventSeverity.Normal) || s.Lines.Any(NeedsAcknowledgement));
+
     /// <summary>CSS-Farbklasse: rot (Alarm, Zeitfenster), gelb (Störung), grün.</summary>
     public static string Color(EventSeverity s) => s switch
     {
@@ -86,7 +97,19 @@ public static class Format
         Core.Domain.LineType.ArmState => Color(LineSeverity(l)) + (l.IsActive ? " armed" : " disarmed"),
         Core.Domain.LineType.General when l.IsActive => "blue",
         _ => Color(LineSeverity(l)),
-    } + (l.LastChangeUtc is null ? " unknown" : "");
+    } + (l.LastChangeUtc is null ? " unknown" : "") + (NeedsAcknowledgement(l) ? " unack" : "") + (l.ResetPending ? " held" : "");
+
+    /// <summary>Zustand einer Linie als Text, mit Quittierung und gespeicherter Auslösung.</summary>
+    /// <param name="compact">Kurzform für Tabellen.</param>
+    public static string LineState(Line l, bool compact = false)
+    {
+        var state = l.Type == Core.Domain.LineType.ArmState
+            ? (l.IsActive ? "scharf" : "unscharf") + (l.ArmViolation ? compact ? " ⚠" : " – Zeitfensterverletzung" : "")
+            : l.IsActive ? "ausgelöst" : "Ruhe";
+        if (l.ResetPending) state += compact ? " (gespeichert)" : ", Rücksetzung eingegangen (speichernd, gilt mit der Quittierung)";
+        if (NeedsAcknowledgement(l)) state += compact ? ", unquittiert" : ", nicht quittiert";
+        return state;
+    }
 
     public static string AreaLabel(Line l, IReadOnlyCollection<ArmArea> areas) =>
         l.AreaId is { } id ? areas.FirstOrDefault(a => a.Id == id)?.Label ?? "–" : "alle Bereiche";

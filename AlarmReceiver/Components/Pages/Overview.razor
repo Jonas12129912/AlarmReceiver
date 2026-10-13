@@ -6,6 +6,9 @@
 @inject LiveUpdates Live
 @inject EmailSender Email
 @inject SmsSender Sms
+@inject AlarmProcessor Processor
+@inject CurrentActor Actor
+@inject AuthenticationStateProvider Auth
 
 <PageTitle>Übersicht – AlarmReceiver</PageTitle>
 
@@ -112,12 +115,27 @@ else
                                 <LineLamp Line="l" Title="@LineTitle(l, s)" />
                             }
                         }
+                        @if (s.Lines.Any(Format.NeedsAcknowledgement))
+                        {
+                            <AuthorizeView Roles="@Roles.Operator" Context="op">
+                                <button class="btn small ackbtn" title="Auslösungen und Zeitfensterverletzungen quittieren: Blinken endet, die Linien behalten ihren Zustand"
+                                        @onclick="() => AcknowledgeAsync(s)">Quittieren</button>
+                            </AuthorizeView>
+                        }
                     </div>
                 </div>;
     }
 
-    /// <summary>Alarm, Zeitfensterverletzung oder Störung; abgeschaltete Objekte bleiben an ihrem Platz.</summary>
-    private static bool IsAbnormal(Site s) => s.Enabled && Format.SiteSeverity(s) != EventSeverity.Normal;
+    /// <summary>Nicht quittierte Auslösung bzw. Zeitfensterverletzung oder gestörter Weg; abgeschaltete Objekte bleiben an ihrem Platz.</summary>
+    private static bool IsAbnormal(Site s) => Format.NeedsAttention(s);
+
+    private async Task AcknowledgeAsync(Site s)
+    {
+        // Rolle auch beim Ausführen prüfen, nicht nur beim Anzeigen des Knopfes
+        if (!(await Auth.GetAuthenticationStateAsync()).User.IsInRole(Roles.Operator)) return;
+        await Processor.AcknowledgeAsync(s.Id, null, await Actor.GetAsync());
+        await LoadAsync();
+    }
 }
 
 @code {
@@ -232,10 +250,7 @@ else
 
     private static string LineTitle(Line l, Site s)
     {
-        var state = l.Type == LineType.ArmState
-            ? (l.IsActive ? "scharf" : "unscharf") + (l.ArmViolation ? " – Zeitfensterverletzung" : "")
-            : l.IsActive ? "ausgelöst" : "Ruhe";
-        var text = $"Linie {l.Number} ({Format.LineType(l.Type)}): {l.Text}\nZustand: {state}";
+        var text = $"Linie {l.Number} ({Format.LineType(l.Type)}{(l.Latching ? ", speichernd" : "")}): {l.Text}\nZustand: {Format.LineState(l)}";
         if (s.Areas.Count > 1) text += $"\nSicherungsbereich: {Format.AreaLabel(l, s.Areas)}";
         if (l.LastChangeUtc is { } t) text += $"\nLetzte Änderung: {Format.LocalTime(t)}";
         if (!string.IsNullOrWhiteSpace(l.LastTransmittedText)) text += $"\nÜbertragen: {l.LastTransmittedText}";

@@ -124,6 +124,7 @@ public static class NotificationPlanner
         EventKind.ProtocolError => "Protokollfehler",
         EventKind.UnknownLine => "Nicht konfigurierte Linie",
         EventKind.DeviceMessage => "Gerätemeldung",
+        EventKind.Acknowledged => "Quittiert",
         _ => "Systemmeldung",
     };
 

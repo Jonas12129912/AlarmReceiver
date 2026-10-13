@@ -165,6 +165,9 @@ public enum EventKind
     TotalPathRestored = 18,
     ArmWindowNotDisarmed = 19,
     ArmedInsideDisarmWindow = 20,
+
+    /// <summary>Auslösung bzw. Zeitfensterverletzung von einem Benutzer quittiert.</summary>
+    Acknowledged = 21,
 }
 
 /// <summary>Verhalten eines Tages im Scharf/Unscharf-Zeitplan.</summary>

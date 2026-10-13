@@ -256,6 +256,21 @@ eine Störung (gelb), der Ausfall aller Wege zusätzlich ein „Gesamtausfall“
 Ausfall ein Alarm. Die Weboberfläche gibt je Browser schaltbar Signaltöne aus: Alarm (Sirene), Zeitfensterverletzung
 (Pieptöne), Störung (Doppelton).
 
+**Quittierung:** Auslösungen von Alarm- und Störungslinien (auch Linie 0) sowie Zeitfensterverletzungen gelten bis zur
+Quittierung als nicht quittiert. Rote Linien blinken nur so lange; das Objekt steht nur so lange im Bereich
+„Alarm / Störung“ der Übersicht, außer ein Übertragungsweg ist gestört. Quittiert wird in der Übersicht je Objekt
+oder im Objektstatus je Linie (Bediener und Administratoren); die Linie behält dabei ihren Zustand und ihre Farbe.
+Jede neue Auslösung bzw. Verletzung wird erneut signalisiert, auch wenn die vorige noch nicht quittiert ist. Die
+Quittierung steht mit Benutzer in der Meldungsliste („Quittiert“) und im Protokoll. Allgemeine Meldungen und
+Scharf/Unscharf-Schaltungen werden nicht quittiert. Setzt die ÜE eine nicht speichernde Linie zurück, endet die
+Signalisierung ohne Quittierung.
+
+**Speichernde Linien** (Reiter „Linien“, Spalte „speichernd“): Eine Auslösung bleibt bis zur Quittierung stehen, auch
+wenn die ÜE vorher zurücksetzt. Die Rücksetzung wird protokolliert und benachrichtigt wie sonst, die Linie geht aber
+erst mit der Quittierung in Ruhe; ein Zustandsabgleich ändert daran nichts. Ereignisse ohne Zustand (z. B. 51H auf einer
+Notschärfungslinie) halten eine speichernde Linie ebenso bis zur Quittierung. Wird „speichernd“ abgeschaltet, gilt
+eine bereits eingegangene Rücksetzung sofort.
+
 ## Sicherungsbereiche und Scharf/Unscharf-Zeitfenster
 
 Jedes Objekt hat einen oder mehrere Sicherungsbereiche mit eigenem Wochenplan, Kalender, Überwachungsschalter und

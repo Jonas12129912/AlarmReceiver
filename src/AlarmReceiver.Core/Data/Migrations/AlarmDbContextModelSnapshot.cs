@@ -626,7 +626,13 @@ namespace AlarmReceiver.Core.Data.Migrations
                         .HasMaxLength(500)
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("Latching")
+                        .HasColumnType("INTEGER");
+
                     b.Property<int>("Number")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("ResetPending")
                         .HasColumnType("INTEGER");
 
                     b.Property<int>("SiteId")
@@ -638,6 +644,9 @@ namespace AlarmReceiver.Core.Data.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<int>("Type")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("Unacknowledged")
                         .HasColumnType("INTEGER");
 
                     b.HasKey("Id");

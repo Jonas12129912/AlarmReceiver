@@ -8,7 +8,9 @@
     <p class="muted">Bis zu @Site.MaxLines Meldelinien. Die Liniennummer entspricht der in der VdS-Meldung übertragenen Adresse.
         Bei Scharf/Unscharf-Linien bedeutet „ausgelöst“ scharf, „zurückgesetzt“ unscharf.
         <strong>Linie 0</strong> fasst Störungen der ÜE bzw. Zentrale zusammen (Netz, Akku, Übertragungsweg …): Sie bleibt
-        ausgelöst, bis alle Störungen zurückgesetzt sind. Ohne Linie 0 erscheinen diese nur als Gerätemeldung.</p>
+        ausgelöst, bis alle Störungen zurückgesetzt sind. Ohne Linie 0 erscheinen diese nur als Gerätemeldung.
+        Eine <strong>speichernde</strong> Linie bleibt nach einer Auslösung bis zur Quittierung ausgelöst, auch wenn die ÜE
+        vorher zurücksetzt; die Rücksetzung gilt dann mit der Quittierung.</p>
 
     @if (CanEdit)
     {
@@ -58,14 +60,14 @@
 
     <fieldset disabled="@(!CanEdit)">
         <table class="grid compact">
-            <thead><tr><th>Nr.</th><th>Typ</th>@if (Site.Areas.Count > 1) { <th>Sicherungsbereich</th> }<th>Text</th><th>aktiv</th><th></th></tr></thead>
+            <thead><tr><th>Nr.</th><th>Typ</th>@if (Site.Areas.Count > 1) { <th>Sicherungsbereich</th> }<th>Text</th><th title="Auslösung bleibt bis zur Quittierung stehen, auch wenn die ÜE zurücksetzt">speichernd</th><th>aktiv</th><th></th></tr></thead>
             <tbody>
                 @foreach (var l in _lines.OrderBy(l => l.Number))
                 {
                     <tr @key="l">
                         <td><input type="number" min="0" max="255" @bind="l.Number" class="short" /></td>
                         <td>
-                            <select @bind="l.Type">
+                            <select value="@l.Type" @onchange="e => ChangeType(l, Enum.Parse<LineType>(e.Value!.ToString()!))">
                                 @foreach (var t in LineTypes.Ordered)
                                 {
                                     <option value="@t">@Format.LineType(t)</option>
@@ -77,6 +79,7 @@
                             <td>@AreaSelect(l.AreaId, v => l.AreaId = v)</td>
                         }
                         <td><input @bind="l.Text" maxlength="200" class="wide" /></td>
+                        <td><input type="checkbox" @bind="l.Latching" disabled="@(!AlarmProcessor.Acknowledgeable(l))" title="@(AlarmProcessor.Acknowledgeable(l) ? null : "nicht bei Scharf/Unscharf-Linien und allgemeinen Meldungen")" /></td>
                         <td><input type="checkbox" @bind="l.Enabled" /></td>
                         <td><button class="btn small danger" @onclick="() => _lines.Remove(l)">✕</button></td>
                     </tr>
@@ -111,7 +114,7 @@
 
     protected override async Task OnParametersSetAsync()
     {
-        _lines = Site.Lines.Select(l => new Line { Id = l.Id, Number = l.Number, Type = l.Type, AreaId = l.AreaId, Text = l.Text, Enabled = l.Enabled }).ToList();
+        _lines = Site.Lines.Select(l => new Line { Id = l.Id, Number = l.Number, Type = l.Type, AreaId = l.AreaId, Text = l.Text, Enabled = l.Enabled, Latching = l.Latching }).ToList();
         if (CanEdit) _suggestions = await LoadSuggestionsAsync();
     }
 
@@ -130,7 +133,7 @@
         {
             var entry = r.MessageCode is { } mc ? codes.ForVds2465(mc) : null;
             return entry is null
-                ? new Suggestion(r.Number, r.ReceivedUtc, r.MessageCode is { } c ? $"(Meldungsart {c:X2}H)" : null, LineType.Alarm, $"Linie {r.Number}")
+                ? new Suggestion(r.Number, r.ReceivedUtc, r.MessageCode is { } c ? $"(Meldungsart {c:X2}H)" : null, LineType.Alarm, Format.LineType(LineType.Alarm))
                 : new Suggestion(r.Number, r.ReceivedUtc, entry.DisplayText, EventCodeTable.SuggestLineType(entry), entry.Text);
         }).ToList();
 
@@ -163,6 +166,15 @@
             _lines.Add(new Line { Number = s.Number, Type = s.Type, Text = s.Text, Enabled = true });
     }
 
+    /// <summary>Typwechsel: ein noch vorbelegter Text (leer, „Linie n“ oder Name der bisherigen Art) folgt der neuen Art.</summary>
+    private static void ChangeType(Line l, LineType type)
+    {
+        var text = l.Text?.Trim() ?? "";
+        if (text.Length == 0 || text == $"Linie {l.Number}" || text == Format.LineType(l.Type)) l.Text = Format.LineType(type);
+        l.Type = type;
+        if (!AlarmProcessor.Acknowledgeable(l)) l.Latching = false;
+    }
+
     private void AddRange()
     {
         _error = null;
@@ -171,7 +183,7 @@
         for (int n = from; n <= to; n++)
         {
             if (_lines.All(l => l.Number != n))
-                _lines.Add(new Line { Number = n, Type = _bulkType, AreaId = _bulkArea, Text = $"Linie {n}", Enabled = true });
+                _lines.Add(new Line { Number = n, Type = _bulkType, AreaId = _bulkArea, Text = Format.LineType(_bulkType), Enabled = true });
         }
     }
 

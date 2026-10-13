@@ -140,7 +140,9 @@ Verbindung dann als getrennt anzeigen und eine neue Kopplung anbieten. Begrenzun
 | `before` | Fortsetzung: `nextBefore` der vorherigen Seite |
 
 Zustände: `severity` `Normal` (grün/neutral), `Fault` (gelb), `Alarm` und `ArmViolation` (rot). Linien: `state` `Idle`,
-`Active`, `Armed`, `Disarmed`; `known = false`, solange noch keine Meldung zur Linie empfangen wurde. Meldungen: `style`
+`Active`, `Armed`, `Disarmed`; `known = false`, solange noch keine Meldung zur Linie empfangen wurde; `unacknowledged`:
+Auslösung bzw. Zeitfensterverletzung noch nicht quittiert. Objekte: `acknowledged = true`, wenn alles quittiert und
+kein Weg gestört ist – das Objekt behält seine Farbe, gehört aber nicht in den Bereich „Alarm / Störung“. Meldungen: `style`
 entspricht der Zeilenfarbe der Meldungsliste (`Critical`, `Fault`, `Restore`, `Info`, `Warning`, `Normal`).
 
 Die App fragt den Stand regelmäßig ab (z. B. alle 10–30 s, solange sie im Vordergrund ist); Push-Benachrichtigungen gibt

@@ -62,7 +62,8 @@ public sealed class EventQuery
 
         q = Category switch
         {
-            EventCategory.Lines => q.Where(e => e.Kind == EventKind.LineActivated || e.Kind == EventKind.LineRestored || e.Kind == EventKind.UnknownLine),
+            EventCategory.Lines => q.Where(e => e.Kind == EventKind.LineActivated || e.Kind == EventKind.LineRestored || e.Kind == EventKind.UnknownLine
+                                                || e.Kind == EventKind.Acknowledged),
             EventCategory.Critical => q.Where(e => e.Severity != EventSeverity.Normal),
             EventCategory.ArmState => q.Where(e => e.Kind == EventKind.Armed || e.Kind == EventKind.Disarmed || e.Kind == EventKind.ArmWindowNotArmed
                                                    || e.Kind == EventKind.DisarmOutsideWindow || e.Kind == EventKind.ArmWindowViolationCleared

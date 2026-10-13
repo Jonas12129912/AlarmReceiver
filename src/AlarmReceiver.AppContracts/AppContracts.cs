@@ -79,9 +79,13 @@ public sealed record AppDashboardSummary(int Id, string Name);
 public sealed record AppDashboard(int Id, string Name, bool PinAbnormalSites, IReadOnlyList<AppSiteStatus> Sites);
 
 /// <param name="Severity">Gesamtzustand des Objekts (schlechtester Weg bzw. schlechteste Linie).</param>
+/// <param name="Acknowledged">
+/// Alle Auslösungen und Zeitfensterverletzungen sind quittiert und kein Weg ist gestört: Das Objekt behält seine Farbe,
+/// gehört aber nicht mehr in den Bereich „Alarm / Störung“. Ältere Dienste liefern das Feld nicht (false).
+/// </param>
 public sealed record AppSiteStatus(
     int Id, string Name, string? SiteNumber, string? Address, bool Enabled, AppSeverity Severity,
-    IReadOnlyList<AppPathStatus> Paths, IReadOnlyList<AppLineStatus> Lines);
+    IReadOnlyList<AppPathStatus> Paths, IReadOnlyList<AppLineStatus> Lines, bool Acknowledged = false);
 
 [JsonConverter(typeof(JsonStringEnumConverter<AppPathRole>))]
 public enum AppPathRole { Primary, Secondary }
@@ -110,9 +114,10 @@ public enum AppLineState
 /// <param name="Type">Linienart als Text, z. B. „Einbruch“.</param>
 /// <param name="Area">Sicherungsbereich („SB 1“, „Alle“), nur bei Objekten mit mehreren Bereichen.</param>
 /// <param name="Known">false, solange für die Linie noch keine Meldung empfangen wurde.</param>
+/// <param name="Unacknowledged">Auslösung bzw. Zeitfensterverletzung noch nicht quittiert.</param>
 public sealed record AppLineStatus(
     int Number, string Type, string? Text, string? Area, AppLineState State, bool ArmViolation, AppSeverity Severity,
-    bool Known, DateTime? LastChangeUtc, string? LastTransmittedText);
+    bool Known, DateTime? LastChangeUtc, string? LastTransmittedText, bool Unacknowledged = false);
 
 public sealed record AppArea(int Number, string Name);
 

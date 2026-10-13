@@ -157,6 +157,8 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
             var since = line.LastChangeUtc is { } t ? TimeZoneInfo.ConvertTimeFromUtc(t, ctx.TimeZone).ToString("dd.MM.yyyy HH:mm:ss") : "unbekannt";
             var conditions = line.ActiveConditions;
             line.IsActive = false;
+            line.Unacknowledged = false;
+            line.ResetPending = false;
             line.ActiveConditions = null;
             line.LastChangeUtc = ctx.NowUtc;
 
@@ -172,6 +174,95 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
         }, ct);
         return error;
     }
+
+    /// <summary>
+    /// Quittiert die nicht quittierten Auslösungen und Zeitfensterverletzungen eines Objekts (bzw. einer Linie): Das
+    /// Blinken endet, das Objekt verlässt den Bereich „Alarm / Störung“; die Linie behält ihren Zustand. Speichernde
+    /// Linien, für die die Rücksetzung schon eingegangen ist, gehen jetzt in Ruhe.
+    /// </summary>
+    /// <param name="lineNumber">Nur diese Linie; null = alle Linien des Objekts.</param>
+    /// <returns>Fehlermeldung oder null.</returns>
+    public async Task<string?> AcknowledgeAsync(int siteId, int? lineNumber, AuditActor actor, CancellationToken ct = default)
+    {
+        string? error = null;
+        await RunAsync(async ctx =>
+        {
+            var site = await ctx.Db.Sites.Include(s => s.Areas).FirstOrDefaultAsync(s => s.Id == siteId, ctx.Ct);
+            if (site is null) { error = "Das Objekt existiert nicht mehr."; return; }
+            var lines = await ctx.Db.Lines
+                .Where(l => l.SiteId == siteId && l.Unacknowledged && (lineNumber == null || l.Number == lineNumber))
+                .OrderBy(l => l.Number).ToListAsync(ctx.Ct);
+            var pending = lines.Where(NeedsAcknowledgement).ToList();
+            foreach (var l in lines) l.Unacknowledged = false; // auch überholte Merker (Linie inzwischen in Ruhe)
+            if (pending.Count == 0)
+            {
+                error = lineNumber is null ? "Es liegt nichts zum Quittieren vor." : "Die Linie ist bereits quittiert.";
+                return;
+            }
+
+            var parts = new List<string>();
+            foreach (var l in pending)
+            {
+                var text = $"Linie {l.Number}" + (string.IsNullOrWhiteSpace(l.Text) ? "" : $" „{l.Text}“");
+                if (l.ResetPending)
+                {
+                    l.IsActive = false;
+                    l.ResetPending = false;
+                    l.ActiveConditions = null;
+                    l.LastChangeUtc = ctx.NowUtc;
+                    text += " (jetzt in Ruhe)";
+                }
+                else if (l.Type == LineType.ArmState) text += " (Zeitfensterverletzung)";
+                parts.Add(text);
+            }
+            var single = pending.Count == 1 ? pending[0] : null;
+            ctx.AddEvent(new AlarmEvent
+            {
+                Kind = EventKind.Acknowledged, SiteId = site.Id, SiteName = site.Name, Severity = EventSeverity.Normal,
+                LineNumber = single?.Number, LineType = single?.Type, ConfiguredText = single?.Text,
+                AreaName = single is null ? null : AreaName(site, single),
+                Details = Truncate($"Quittiert von {actor.Name}: {string.Join(", ", parts)}", 1000),
+            });
+            ctx.StateChanged = true;
+            Audit.Add(ctx.Db, actor, "Linien", single is null ? $"{pending.Count} Linien quittiert" : $"Linie {single.Number} quittiert",
+                ctx.NowUtc, site, string.Join(", ", parts));
+        }, ct);
+        return error;
+    }
+
+    /// <summary>Linie mit Auslösung (Alarm, Störung) bzw. Zeitfensterverletzung, die noch quittiert werden muss.</summary>
+    public static bool NeedsAcknowledgement(Line l) =>
+        l.Enabled && l.Unacknowledged && (l.Type == LineType.ArmState ? l.ArmViolation : l.IsActive && Acknowledgeable(l));
+
+    /// <summary>Auslösungen dieser Linienart werden signalisiert und quittiert (nicht: allgemeine Meldung, Scharf/Unscharf).</summary>
+    public static bool Acknowledgeable(Line l) =>
+        l.Type != LineType.ArmState && LineTypes.SeverityOf(l.Type) != EventSeverity.Normal;
+
+    private const string LatchedNote = "Linie speichernd – bleibt bis zur Quittierung ausgelöst";
+
+    /// <summary>Auslösung: jede neue Auslösung wird erneut signalisiert, auch wenn die vorige noch nicht quittiert ist.</summary>
+    private static void Activate(Line line)
+    {
+        line.IsActive = true;
+        line.ResetPending = false;
+        if (Acknowledgeable(line)) line.Unacknowledged = true;
+    }
+
+    /// <summary>Rücksetzung durch die ÜE; true, wenn die speichernde Linie bis zur Quittierung ausgelöst bleibt.</summary>
+    private static bool Restore(Line line)
+    {
+        if (line.Latching && line.IsActive && line.Unacknowledged && Acknowledgeable(line))
+        {
+            line.ResetPending = true;
+            return true;
+        }
+        line.IsActive = false;
+        line.ResetPending = false;
+        line.Unacknowledged = false;
+        return false;
+    }
+
+    private static string Join(string? a, string b) => string.IsNullOrWhiteSpace(a) ? b : $"{a} – {b}";
 
     public async Task StoreSecurIpMasterKeyAsync(int siteId, byte[] masterKey, CancellationToken ct)
     {
@@ -315,6 +406,14 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
                 momentary.Details = Truncate(s.Description, 1000);
                 momentary.MessageCode = s.MessageCode;
                 momentary.Severity = s.Active ? LineTypes.SeverityOf(line.Type) : EventSeverity.Normal;
+                // Speichernde Linie: die Auslösung bleibt bis zur Quittierung stehen, eine Rücksetzung folgt ohnehin nicht.
+                if (s.Active && line.Latching && Acknowledgeable(line))
+                {
+                    Activate(line);
+                    line.ResetPending = true;
+                    line.LastChangeUtc = ctx.NowUtc;
+                    momentary.Details = Truncate(Join(momentary.Details, LatchedNote), 1000);
+                }
                 ctx.AddEvent(momentary);
                 // eigener Zustandsschlüssel: eine spätere Meldung derselben Linie verwirft keine verzögerte Benachrichtigung
                 await ctx.NotifyAsync(site, momentary, NotificationTarget.ForLine(line) with { ConditionKey = null }, s.Active);
@@ -327,6 +426,7 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
                 if (line is null) continue;
                 bool newState = line.Type == LineType.ArmState ? s.Armed ?? s.Active : s.Active;
                 if (line.LastChangeUtc is not null && line.IsActive == newState) continue;
+                if (line.ResetPending && !newState) continue; // speichernde Linie wartet auf die Quittierung
             }
             if (line is null)
             {
@@ -364,9 +464,10 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
             }
             else
             {
-                line.IsActive = s.Active;
                 ev.Kind = s.Active ? EventKind.LineActivated : EventKind.LineRestored;
                 ev.Severity = s.Active ? LineTypes.SeverityOf(line.Type) : EventSeverity.Normal;
+                if (s.Active) Activate(line);
+                else if (Restore(line)) ev.Details = Truncate(Join(ev.Details, LatchedNote), 1000);
                 ctx.AddEvent(ev);
                 await ctx.NotifyAsync(site, ev, NotificationTarget.ForLine(line), s.Active);
             }
@@ -386,7 +487,9 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
         if (s.StatusOnly && !changed) return; // Zustandsabgleich ohne Änderung
 
         line.ActiveConditions = active.Count == 0 ? null : Truncate(string.Join(';', active.Order(StringComparer.Ordinal)), 500);
-        line.IsActive = active.Count > 0;
+        bool held = false;
+        if (s.Active) Activate(line);
+        else if (active.Count == 0) held = Restore(line);
         line.LastChangeUtc = ctx.NowUtc;
         line.LastTransmittedText = Truncate(s.Text ?? s.Description, 500);
 
@@ -397,7 +500,7 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
         ev.TransmittedText = Truncate(s.Text, 500);
         ev.Details = Truncate(!s.Active && active.Count > 0
             ? $"{s.Description} – weiterhin {active.Count} Störung(en) aktiv"
-            : s.Description, 1000);
+            : held ? Join(s.Description, LatchedNote) : s.Description, 1000);
         ev.MessageCode = s.MessageCode;
         ev.Severity = s.Active ? LineTypes.SeverityOf(line.Type) : EventSeverity.Normal;
         ctx.AddEvent(ev);
@@ -473,6 +576,7 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
             var area = site.Areas.FirstOrDefault(a => a.Id == line.ArmViolationAreaId);
             line.ArmViolation = false;
             line.ArmViolationAreaId = null;
+            line.Unacknowledged = false;
             var cleared = create(EventKind.ArmWindowViolationCleared);
             cleared.LineNumber = line.Number;
             cleared.LineType = line.Type;
@@ -487,6 +591,7 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
 
         line.ArmViolation = true;
         line.ArmViolationAreaId = v.Area.Id;
+        line.Unacknowledged = true;
         var e = create(armed ? EventKind.ArmedInsideDisarmWindow : EventKind.DisarmOutsideWindow);
         e.LineNumber = line.Number;
         e.LineType = line.Type;
