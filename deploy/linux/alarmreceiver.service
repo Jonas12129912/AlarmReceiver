@@ -19,13 +19,15 @@ UMask=0077
 
 # Optional: Zertifikat für den Schlüsselring, mit systemd-creds verschlüsselt in
 # /etc/credstore.encrypted/alarmreceiver-keyring.pfx. Fehlt die Datei, bleibt es beim Schutz über Dateirechte.
+# ImportCredential= erfordert systemd ab 254 (Debian 13); install.sh prüft das.
 ImportCredential=alarmreceiver-keyring.pfx
 
 Restart=always
 RestartSec=5
 TimeoutStopSec=30
-# Start inkl. Datenbanksicherung vor Migrationen; danach meldet der Dienst sich alle 30 s, solange die
-# Meldungsverarbeitung antwortet. Bleibt die Meldung 60 s aus, startet systemd den Dienst neu.
+# Start inkl. Datenbanksicherung vor Migrationen; danach meldet der Dienst sich alle 20 s (ein Drittel von
+# WatchdogSec), solange die Meldungsverarbeitung antwortet. Erst nach zwei gestörten Prüfungen in Folge bleibt die
+# Meldung aus; bleibt sie 60 s aus (auch bei hängendem Prozess), startet systemd den Dienst neu.
 TimeoutStartSec=15min
 WatchdogSec=60
 

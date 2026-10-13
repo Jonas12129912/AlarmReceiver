@@ -1,5 +1,5 @@
 #!/bin/bash
-# AlarmReceiver unter Debian (12/13, systemd) installieren oder aktualisieren.
+# AlarmReceiver unter Debian 13 (systemd ab Version 254) installieren oder aktualisieren.
 #
 # Aufruf als root im Ordner der Linux-Veröffentlichung (dotnet publish ... -r linux-x64 --self-contained):
 #   bash deploy/linux/install.sh                  Installation bzw. Update
@@ -13,6 +13,9 @@ SERVICE=alarmreceiver
 SERVICE_USER=alarmreceiver
 CREDENTIAL=/etc/credstore.encrypted/alarmreceiver-keyring.pfx
 HEALTH_URL=${HEALTH_URL:-http://127.0.0.1:5080/health}
+# Liegt im Programmordner, sobald diese Version einmal gesund gestartet ist; nur dann wird sie beim nächsten Update
+# zur Rückfallversion (.prev).
+START_OK=.start-ok
 
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 KEYRING_CERT=0
@@ -31,6 +34,11 @@ fail() { printf 'FEHLER: %s\n' "$*" >&2; exit 1; }
 
 [ "$(id -u)" -eq 0 ] || fail "Bitte als root ausführen (sudo bash $0)."
 command -v systemctl >/dev/null || fail "systemd wird benötigt."
+# ImportCredential= in der Unit gibt es erst ab systemd 254 (Debian 13); ältere Versionen ignorieren die Zeile, der
+# Schlüsselring bliebe dann trotz eingerichtetem Zertifikat ungeschützt.
+SYSTEMD_VERSION=$(systemctl --version | awk 'NR==1 {print $2}')
+SYSTEMD_VERSION=${SYSTEMD_VERSION%%[!0-9]*}
+[ "${SYSTEMD_VERSION:-0}" -ge 254 ] || fail "systemd ${SYSTEMD_VERSION:-?} ist zu alt (benötigt ab 254, z. B. Debian 13)."
 
 # Wartet, bis der Dienst läuft und /health „gesund“ meldet (curl optional). 404 = ältere Version ohne /health,
 # deren Weboberfläche aber antwortet (nach --rollback).
@@ -47,6 +55,18 @@ wait_healthy() {
   return 1
 }
 
+# Start mit Type=notify: systemctl kehrt mit Fehler zurück, wenn der Prozess vor der Bereitmeldung endet. Bewertet
+# wird allein über wait_healthy (Restart=always startet erneut); bei Fehlschlag Journal zeigen.
+start_and_check() {
+  systemctl "$1" "$SERVICE" || true
+  if wait_healthy; then
+    touch "$APP_DIR/$START_OK"
+    return 0
+  fi
+  journalctl -u "$SERVICE" -n 30 --no-pager -o cat || true
+  return 1
+}
+
 if [ "$ROLLBACK" -eq 1 ]; then
   [ -d "$APP_DIR.prev" ] || fail "Keine vorherige Version in $APP_DIR.prev."
   info "Vorherige Programmversion wiederherstellen"
@@ -57,8 +77,7 @@ if [ "$ROLLBACK" -eq 1 ]; then
   echo "Hinweis: Hat die neue Version die Datenbank migriert, liegt die Sicherung davor in $DATA_DIR/backups."
   echo "Ältere Versionen können die migrierte Datenbank eventuell nicht lesen; dann die Sicherung als"
   echo "$DATA_DIR/alarmreceiver.db zurückspielen (Dienst gestoppt, -wal/-shm entfernen, Eigentümer $SERVICE_USER)."
-  systemctl start "$SERVICE"
-  wait_healthy || fail "Dienst startet nicht: journalctl -u $SERVICE -e"
+  start_and_check start || fail "Dienst startet nicht (siehe Journal oben, vollständig: journalctl -u $SERVICE -e)."
   echo "Dienst läuft wieder."
   exit 0
 fi
@@ -84,12 +103,24 @@ else
 fi
 
 UPDATE=0
+SETTINGS_FROM=$APP_DIR.prev
 if [ -d "$APP_DIR" ]; then
   UPDATE=1
-  info "Update: laufenden Dienst stoppen, bisherige Version nach $APP_DIR.prev"
-  systemctl stop "$SERVICE" 2>/dev/null || true
-  rm -rf "$APP_DIR.prev"
-  mv "$APP_DIR" "$APP_DIR.prev"
+  # Rückfallversion nur durch eine Version ersetzen, die gesund gestartet ist (Kennzeichen bzw. bei Installationen
+  # ohne Kennzeichen: Dienst läuft gerade). Sonst würde ein zweiter Updateversuch die funktionierende .prev überschreiben.
+  if [ -f "$APP_DIR/$START_OK" ] || [ ! -d "$APP_DIR.prev" ] || systemctl is-active --quiet "$SERVICE"; then
+    info "Update: laufenden Dienst stoppen, bisherige Version nach $APP_DIR.prev"
+    systemctl stop "$SERVICE" 2>/dev/null || true
+    rm -rf "$APP_DIR.prev"
+    mv "$APP_DIR" "$APP_DIR.prev"
+  else
+    info "Update: Dienst stoppen, nicht gestartete Version nach $APP_DIR.failed"
+    echo "WARNUNG: Die installierte Version ist nie gesund gestartet; $APP_DIR.prev bleibt als Rückfallversion erhalten."
+    systemctl stop "$SERVICE" 2>/dev/null || true
+    rm -rf "$APP_DIR.failed"
+    mv "$APP_DIR" "$APP_DIR.failed"
+    SETTINGS_FROM=$APP_DIR.failed
+  fi
 else
   info "Neuinstallation nach $APP_DIR"
 fi
@@ -97,8 +128,9 @@ fi
 mkdir -p "$APP_DIR"
 cp -a "$SRC/." "$APP_DIR/"
 rm -rf "$APP_DIR/deploy"
-if [ -f "$APP_DIR.prev/appsettings.Production.json" ]; then
-  cp -a "$APP_DIR.prev/appsettings.Production.json" "$APP_DIR/"
+rm -f "$APP_DIR/$START_OK"
+if [ -f "$SETTINGS_FROM/appsettings.Production.json" ]; then
+  cp -a "$SETTINGS_FROM/appsettings.Production.json" "$APP_DIR/"
   echo "Eigene Einstellungen (appsettings.Production.json) übernommen."
 fi
 chown -R root:root "$APP_DIR"
@@ -106,6 +138,11 @@ find "$APP_DIR" -type d -exec chmod 755 {} +
 find "$APP_DIR" -type f -exec chmod 644 {} +
 chmod 755 "$APP_DIR/AlarmReceiver"
 [ -f "$APP_DIR/createdump" ] && chmod 755 "$APP_DIR/createdump"
+# Eigene Einstellungen können Passwörter enthalten: nur root und der Dienstbenutzer dürfen sie lesen.
+if [ -f "$APP_DIR/appsettings.Production.json" ]; then
+  chown root:"$SERVICE_USER" "$APP_DIR/appsettings.Production.json"
+  chmod 640 "$APP_DIR/appsettings.Production.json"
+fi
 
 if [ "$KEYRING_CERT" -eq 1 ]; then
   info "Zertifikat für den Schlüsselring"
@@ -135,12 +172,10 @@ info "systemd-Unit"
 install -m 644 "$SRC/deploy/linux/alarmreceiver.service" /etc/systemd/system/alarmreceiver.service
 systemctl daemon-reload
 systemctl enable "$SERVICE" >/dev/null 2>&1
-systemctl restart "$SERVICE"
 
 info "Start prüfen"
-if ! wait_healthy; then
-  journalctl -u "$SERVICE" -n 30 --no-pager -o cat || true
-  if [ "$UPDATE" -eq 1 ]; then
+if ! start_and_check restart; then
+  if [ "$UPDATE" -eq 1 ] && [ -d "$APP_DIR.prev" ]; then
     fail "Dienst startet nicht. Vorherige Version wiederherstellen: bash $0 --rollback"
   fi
   fail "Dienst startet nicht (siehe Journal oben)."

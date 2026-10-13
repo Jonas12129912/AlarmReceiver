@@ -15,6 +15,13 @@ public partial class SiteDetailPage : ContentPage
     protected override async void OnAppearing()
     {
         base.OnAppearing();
+        _vm.Attach();
         await _vm.RefreshAsync();
+    }
+
+    protected override void OnDisappearing()
+    {
+        base.OnDisappearing();
+        _vm.Detach();
     }
 }

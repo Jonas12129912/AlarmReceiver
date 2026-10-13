@@ -17,6 +17,7 @@ public partial class OverviewPage : ContentPage
     protected override async void OnAppearing()
     {
         base.OnAppearing();
+        _vm.Attach();
         _timer ??= CreateTimer();
         _timer.Start();
         await _vm.RefreshAsync();
@@ -25,6 +26,7 @@ public partial class OverviewPage : ContentPage
     protected override void OnDisappearing()
     {
         base.OnDisappearing();
+        _vm.Detach();
         _timer?.Stop();
     }
 

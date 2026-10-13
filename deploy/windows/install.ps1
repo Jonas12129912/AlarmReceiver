@@ -5,11 +5,13 @@
 #   .\deploy\windows\install.ps1                  Installation bzw. Update
 #   .\deploy\windows\install.ps1 -Rollback        vorherige Programmversion wiederherstellen
 #   .\deploy\windows\install.ps1 -NoFirewall      keine Firewall-Regeln anlegen
+#   .\deploy\windows\install.ps1 -FirewallPublic  Firewall-Regeln auch für das Profil „Öffentlich“ (sonst Domäne/Privat)
 #   .\deploy\windows\install.ps1 -InstallDir D:\AlarmReceiver   anderer Programmordner (nur bei Neuinstallation)
 [CmdletBinding()]
 param(
     [switch]$Rollback,
     [switch]$NoFirewall,
+    [switch]$FirewallPublic,
     [string]$InstallDir
 )
 
@@ -17,6 +19,9 @@ $ErrorActionPreference = 'Stop'
 $Service = 'AlarmReceiver'
 $HealthUrl = if ($env:HEALTH_URL) { $env:HEALTH_URL } else { 'http://127.0.0.1:5080/health' }
 $Src = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+# Liegt im Programmordner, sobald diese Version einmal gesund gestartet ist; nur dann wird sie beim nächsten Update
+# zur Rückfallversion (.prev).
+$StartOk = '.start-ok'
 
 function Info([string]$text) { Write-Host ''; Write-Host "== $text" -ForegroundColor Cyan }
 function Fail([string]$text) { Write-Host "FEHLER: $text" -ForegroundColor Red; exit 1 }
@@ -54,6 +59,22 @@ function Wait-Healthy {
     return $false
 }
 
+# Startet den Dienst und prüft den Start. Start-Service bricht ab, wenn der Prozess sofort endet; bewertet wird allein
+# über Wait-Healthy, damit der Hinweis auf Ereignisanzeige und Rollback auch dann erscheint.
+function Start-AndCheck([string]$dir) {
+    try {
+        Start-Service $Service
+    } catch {
+        Write-Host "Start-Service: $($_.Exception.Message)" -ForegroundColor Yellow
+    }
+    if (Wait-Healthy) {
+        Set-Content -Path (Join-Path $dir $StartOk) -Value (Get-Date -Format o) -Encoding ASCII
+        return $true
+    }
+    Write-Host 'Dienst antwortet nicht. Details: Ereignisanzeige → Windows-Protokolle → Anwendung, Quelle AlarmReceiver.'
+    return $false
+}
+
 function Stop-AlarmReceiver {
     $svc = Get-Service $Service -ErrorAction SilentlyContinue
     if ($svc -and $svc.Status -ne 'Stopped') {
@@ -76,8 +97,7 @@ if ($Rollback) {
     Write-Host "Hinweis: Hat die neue Version die Datenbank migriert, liegt die Sicherung davor in $dataDir\backups."
     Write-Host 'Ältere Versionen können die migrierte Datenbank eventuell nicht lesen; dann die Sicherung als'
     Write-Host "$dataDir\alarmreceiver.db zurückspielen (Dienst gestoppt, -wal/-shm entfernen)."
-    Start-Service $Service
-    if (-not (Wait-Healthy)) { Fail 'Dienst startet nicht: Ereignisanzeige → Windows-Protokolle → Anwendung, Quelle AlarmReceiver.' }
+    if (-not (Start-AndCheck $existingDir)) { Fail 'Dienst startet nicht.' }
     Write-Host 'Dienst läuft wieder.'
     exit 0
 }
@@ -98,12 +118,25 @@ $InstallDir = [IO.Path]::GetFullPath($InstallDir)
 if ($InstallDir.TrimEnd('\') -eq $Src.TrimEnd('\')) { Fail 'Bitte nicht aus dem Programmordner heraus installieren.' }
 
 $update = $false
+$settingsFrom = "$InstallDir.prev"
 if ($existingDir -and (Test-Path $InstallDir)) {
     $update = $true
-    Info "Update: laufenden Dienst stoppen, bisherige Version nach $InstallDir.prev"
-    Stop-AlarmReceiver
-    if (Test-Path "$InstallDir.prev") { Remove-Item "$InstallDir.prev" -Recurse -Force }
-    Move-Item $InstallDir "$InstallDir.prev"
+    # Rückfallversion nur durch eine Version ersetzen, die gesund gestartet ist (Kennzeichen bzw. bei Installationen
+    # ohne Kennzeichen: Dienst läuft gerade). Sonst würde ein zweiter Updateversuch die funktionierende .prev überschreiben.
+    $running = (Get-Service $Service -ErrorAction SilentlyContinue).Status -eq 'Running'
+    if ((Test-Path (Join-Path $InstallDir $StartOk)) -or -not (Test-Path "$InstallDir.prev") -or $running) {
+        Info "Update: laufenden Dienst stoppen, bisherige Version nach $InstallDir.prev"
+        Stop-AlarmReceiver
+        if (Test-Path "$InstallDir.prev") { Remove-Item "$InstallDir.prev" -Recurse -Force }
+        Move-Item $InstallDir "$InstallDir.prev"
+    } else {
+        Info "Update: Dienst stoppen, nicht gestartete Version nach $InstallDir.failed"
+        Write-Host "WARNUNG: Die installierte Version ist nie gesund gestartet; $InstallDir.prev bleibt als Rückfallversion erhalten." -ForegroundColor Yellow
+        Stop-AlarmReceiver
+        if (Test-Path "$InstallDir.failed") { Remove-Item "$InstallDir.failed" -Recurse -Force }
+        Move-Item $InstallDir "$InstallDir.failed"
+        $settingsFrom = "$InstallDir.failed"
+    }
 } else {
     Info "Neuinstallation nach $InstallDir"
 }
@@ -113,8 +146,9 @@ Copy-Item -Path (Join-Path $Src '*') -Destination $InstallDir -Recurse -Force
 Remove-Item (Join-Path $InstallDir 'deploy') -Recurse -Force -ErrorAction SilentlyContinue
 # Aus dem Internet geladene ZIP-Inhalte tragen eine Zonenkennung; für Dienst und Skripte entfernen.
 Get-ChildItem $InstallDir -Recurse -File | Unblock-File
-if (Test-Path "$InstallDir.prev\appsettings.Production.json") {
-    Copy-Item "$InstallDir.prev\appsettings.Production.json" $InstallDir -Force
+Remove-Item (Join-Path $InstallDir $StartOk) -Force -ErrorAction SilentlyContinue
+if (Test-Path "$settingsFrom\appsettings.Production.json") {
+    Copy-Item "$settingsFrom\appsettings.Production.json" $InstallDir -Force
     Write-Host 'Eigene Einstellungen (appsettings.Production.json) übernommen.'
 }
 
@@ -133,26 +167,33 @@ if (-not (Get-Service $Service -ErrorAction SilentlyContinue)) {
 
 if (-not $NoFirewall) {
     Info 'Firewall'
+    # Standard nur Domäne/Privat: Ein Server im Profil „Öffentlich“ soll Weboberfläche und Empfang nicht unbeabsichtigt
+    # anbieten; mit -FirewallPublic auch dort.
+    $profiles = if ($FirewallPublic) { @('Domain', 'Private', 'Public') } else { @('Domain', 'Private') }
     $rules = @(
         @{ Name = 'AlarmReceiver Web'; Ports = '5080', '5443' },
         @{ Name = 'AlarmReceiver VdS-Empfang'; Ports = '4100', '4101', '4200', '4201' }
     )
     foreach ($r in $rules) {
-        if (Get-NetFirewallRule -DisplayName $r.Name -ErrorAction SilentlyContinue) {
+        $existing = @(Get-NetFirewallRule -DisplayName $r.Name -ErrorAction SilentlyContinue)
+        if ($existing.Count -gt 0) {
             Write-Host "Regel „$($r.Name)“ vorhanden, unverändert."
+            # ältere Skriptversionen legten die Regeln für alle Profile an (Any = 0, Public = 4)
+            $public = @($existing | Where-Object { $p = [int]$_.Profile; $p -eq 0 -or ($p -band 4) })
+            if ($public.Count -gt 0 -and -not $FirewallPublic) {
+                Write-Host "  Hinweis: gilt auch im Profil „Öffentlich“. Einschränken: Set-NetFirewallRule -DisplayName '$($r.Name)' -Profile Domain,Private" -ForegroundColor Yellow
+            }
         } else {
-            New-NetFirewallRule -DisplayName $r.Name -Direction Inbound -Protocol TCP -LocalPort $r.Ports -Action Allow -Profile Any | Out-Null
-            Write-Host "Regel „$($r.Name)“ angelegt (TCP $($r.Ports -join ', '))."
+            New-NetFirewallRule -DisplayName $r.Name -Direction Inbound -Protocol TCP -LocalPort $r.Ports -Action Allow -Profile $profiles | Out-Null
+            Write-Host "Regel „$($r.Name)“ angelegt (TCP $($r.Ports -join ', '), Profile $($profiles -join ', '))."
         }
     }
     Write-Host 'Abweichende Empfangsports bzw. den App-Port (Standard 5444) bei Bedarf selbst freigeben.'
 }
 
 Info 'Start prüfen'
-Start-Service $Service
-if (-not (Wait-Healthy)) {
-    Write-Host 'Dienst antwortet nicht. Details: Ereignisanzeige → Windows-Protokolle → Anwendung, Quelle AlarmReceiver.'
-    if ($update) { Fail "Dienst startet nicht. Vorherige Version wiederherstellen: $PSCommandPath -Rollback" }
+if (-not (Start-AndCheck $InstallDir)) {
+    if ($update -and (Test-Path "$InstallDir.prev")) { Fail "Dienst startet nicht. Vorherige Version wiederherstellen: $PSCommandPath -Rollback" }
     Fail 'Dienst startet nicht.'
 }
 try { (Invoke-WebRequest -Uri $HealthUrl -UseBasicParsing -TimeoutSec 5).Content } catch { }

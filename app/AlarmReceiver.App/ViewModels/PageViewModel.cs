@@ -4,14 +4,20 @@ using CommunityToolkit.Mvvm.Input;
 
 namespace AlarmReceiver.App.ViewModels;
 
-/// <summary>Gemeinsam für die Seiten mit Daten der aktiven Verbindung: Laden, Fehlermeldung, Wechsel der Verbindung.</summary>
-public abstract partial class PageViewModel : ObservableObject, IDisposable
+/// <summary>
+/// Gemeinsam für die Seiten mit Daten der aktiven Verbindung: Laden, Fehlermeldung, Wechsel der Verbindung.
+/// Auf Änderungen der Verbindungen reagiert das Modell nur, solange die Seite sichtbar ist (<see cref="Attach"/> beim
+/// Erscheinen, <see cref="Detach"/> beim Verschwinden): Sonst hielte der <see cref="ConnectionStore"/> (Singleton) jede je
+/// geöffnete Seite fest, etwa jede Objektseite, und alle würden bei jeder Änderung neu laden.
+/// </summary>
+public abstract partial class PageViewModel : ObservableObject
 {
+    private bool _attached;
+
     protected PageViewModel(ConnectionStore store, AppApiClient api)
     {
         Store = store;
         Api = api;
-        Store.Changed += OnConnectionsChanged;
     }
 
     protected ConnectionStore Store { get; }
@@ -88,9 +94,19 @@ public abstract partial class PageViewModel : ObservableObject, IDisposable
         if (_loadedFor != Connection?.Id) MainThread.BeginInvokeOnMainThread(() => _ = RefreshAsync());
     }
 
-    public void Dispose()
+    /// <summary>Seite sichtbar: Wechsel der aktiven Verbindung (z. B. neue Kopplung per Link) sofort anzeigen.</summary>
+    public void Attach()
     {
+        if (_attached) return;
+        _attached = true;
+        Store.Changed += OnConnectionsChanged;
+    }
+
+    /// <summary>Seite nicht mehr sichtbar: beim nächsten Erscheinen wird ohnehin neu geladen.</summary>
+    public void Detach()
+    {
+        if (!_attached) return;
+        _attached = false;
         Store.Changed -= OnConnectionsChanged;
-        GC.SuppressFinalize(this);
     }
 }

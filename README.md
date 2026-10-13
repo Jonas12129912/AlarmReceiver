@@ -394,14 +394,16 @@ Doppelklick starten (fordert Administratorrechte an) oder in einer PowerShell al
 .\deploy\windows\install.ps1                 # Installation bzw. Update
 .\deploy\windows\install.ps1 -Rollback       # vorherige Programmversion wiederherstellen
 .\deploy\windows\install.ps1 -NoFirewall     # ohne Firewall-Regeln
+.\deploy\windows\install.ps1 -FirewallPublic # Firewall-Regeln auch für das Profil „Öffentlich“
 .\deploy\windows\install.ps1 -InstallDir D:\AlarmReceiver   # anderer Programmordner (nur Neuinstallation)
 ```
 
 Das Skript kopiert das Programm nach `%ProgramFiles%\AlarmReceiver` (bei einem Update in den Ordner des
 vorhandenen Dienstes; die bisherige Version bleibt als `…\AlarmReceiver.prev` erhalten, `appsettings.Production.json`
 wird übernommen), legt den Dienst `AlarmReceiver` an (LocalSystem, automatisch verzögert, Neustart nach Absturz),
-gibt die Standardports 5080/5443 und 4100/4101/4200/4201 in der Windows-Firewall frei und prüft den Start über
-`/health`.
+gibt die Standardports 5080/5443 und 4100/4101/4200/4201 in der Windows-Firewall frei (Profile Domäne und Privat)
+und prüft den Start über `/health`. Ist die installierte Version nie gesund gestartet (z. B. erneuter Versuch nach
+einem fehlgeschlagenen Update), bleibt die vorhandene `.prev` als Rückfallversion erhalten.
 
 - Daten (Datenbank, Schlüsselring): `%ProgramData%\AlarmReceiver` bzw. `AlarmReceiver:DataDirectory`.
   AES-Schlüssel, SMTP-Passwort und 2FA-Schlüssel sind per ASP.NET Data Protection (DPAPI, Maschinenebene) geschützt – Schlüsselring mitsichern.
@@ -411,8 +413,8 @@ gibt die Standardports 5080/5443 und 4100/4101/4200/4201 in der Windows-Firewall
   steht eine Warnung im Ereignisprotokoll.
 - Die Windows-Dienststeuerung startet den Dienst nur nach einem Absturz neu; eine hängende Meldungsverarbeitung zeigt
   `/health` an (für externe Überwachung).
-- Firewall: Das Installationsskript gibt die Standardports frei; abweichende Empfangsports und den App-Port
-  (Standard 5444) selbst freigeben.
+- Firewall: Das Installationsskript gibt die Standardports für die Profile Domäne und Privat frei (`-FirewallPublic`
+  zusätzlich für „Öffentlich“); abweichende Empfangsports und den App-Port (Standard 5444) selbst freigeben.
 
 ## Betrieb unter Linux (Debian 13)
 
@@ -432,17 +434,19 @@ bash out/deploy/linux/install.sh --rollback       # vorherige Programmversion wi
 journalctl -u alarmreceiver -f
 ```
 
-Das Skript installiert bei Bedarf `libicu`, legt den Dienstbenutzer `alarmreceiver` an, kopiert das Programm nach
-`/opt/alarmreceiver` (bei einem Update bleibt die bisherige Version als `/opt/alarmreceiver.prev` erhalten, eine
-eigene `appsettings.Production.json` wird übernommen), richtet die Unit ein, startet den Dienst und wartet, bis
-`/health` antwortet (`HEALTH_URL` überschreibt die geprüfte Adresse). Startet die neue Version nicht, nennt es den
-Befehl für den Rollback.
+Voraussetzung ist systemd ab Version 254 (Debian 13); das Skript bricht sonst ab. Es installiert bei Bedarf
+`libicu`, legt den Dienstbenutzer `alarmreceiver` an, kopiert das Programm nach `/opt/alarmreceiver` (bei einem
+Update bleibt die bisherige Version als `/opt/alarmreceiver.prev` erhalten, sofern sie gesund gestartet war; eine
+eigene `appsettings.Production.json` wird übernommen und erhält `root:alarmreceiver`, Rechte 0640), richtet die Unit
+ein, startet den Dienst und wartet, bis `/health` antwortet (`HEALTH_URL` überschreibt die geprüfte Adresse).
+Startet die neue Version nicht, zeigt es das Journal und nennt den Befehl für den Rollback.
 
 - Daten (Datenbank, Schlüsselring, Mitschnitte, HTTPS-Zertifikat, Sicherungen): `/var/lib/alarmreceiver` (legt
   systemd mit Rechten 0700 für den Dienstbenutzer an) bzw. `AlarmReceiver:DataDirectory`. Die Unit ist gehärtet;
   außer dem Datenverzeichnis ist das Dateisystem für den Dienst schreibgeschützt.
-- Watchdog: Der Dienst meldet sich alle 30 s bei systemd, solange die Meldungsverarbeitung antwortet. Bleibt die
-  Meldung 60 s aus, beendet systemd den Dienst und startet ihn neu (`WatchdogSec=` in der Unit).
+- Watchdog: Der Dienst meldet sich alle 20 s (ein Drittel von `WatchdogSec=` in der Unit) bei systemd, solange die
+  Meldungsverarbeitung antwortet; erst nach zwei gestörten Prüfungen in Folge bleibt die Meldung aus. Bleibt sie
+  60 s aus (auch bei hängendem Prozess), beendet systemd den Dienst und startet ihn neu.
 - Eigener Sicherungsordner außerhalb von `/var/lib/alarmreceiver`: Die Unit erlaubt nur dort Schreibzugriffe; den
   Ordner per `systemctl edit alarmreceiver` freigeben, z. B.
   `Environment=AlarmReceiver__Backup__Directory=/srv/sicherung` und `ReadWritePaths=/srv/sicherung`

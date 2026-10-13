@@ -18,7 +18,14 @@ public partial class EventsPage : ContentPage
     protected override async void OnAppearing()
     {
         base.OnAppearing();
+        _vm.Attach();
         await _vm.RefreshAsync();
+    }
+
+    protected override void OnDisappearing()
+    {
+        base.OnDisappearing();
+        _vm.Detach();
     }
 
     /// <summary>Filterbereich geschlossen (Suchen, Filter löschen): Tastatur ausblenden.</summary>

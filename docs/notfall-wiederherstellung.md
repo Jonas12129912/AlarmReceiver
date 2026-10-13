@@ -69,8 +69,9 @@ Danach prüfen (Abschnitt 6). Den Ordner `vor-wiederherstellung-…` erst lösch
 ### 2.2 Auf einem neuen Server
 
 1. Programm installieren wie in der README beschrieben (`bash out/deploy/linux/install.sh`, **ohne**
-   `--keyring-cert`). Eigene `appsettings.Production.json` nach `/opt/alarmreceiver` kopieren und eigene
-   Unit-Ergänzungen (`systemctl edit alarmreceiver`) wieder einrichten.
+   `--keyring-cert`). Eigene `appsettings.Production.json` nach `/opt/alarmreceiver` kopieren (enthält ggf.
+   Passwörter: `chown root:alarmreceiver` und `chmod 640`) und eigene Unit-Ergänzungen
+   (`systemctl edit alarmreceiver`) wieder einrichten.
 2. Nur wenn der alte Server ein Schlüsselring-Zertifikat hatte: die Sicherungskopie des Zertifikats einspielen.
 
    ```bash
@@ -96,17 +97,24 @@ In einer PowerShell als Administrator. `$sicherung` ist der Pfad zur ZIP-Datei.
 ```powershell
 $sicherung = "C:\ProgramData\AlarmReceiver\backups\sicherung-20261007-023000.zip"   # anpassen
 $daten = "$env:ProgramData\AlarmReceiver"
-sc.exe stop AlarmReceiver
+Stop-Service AlarmReceiver   # wartet, bis der Dienst beendet ist (anders als „sc.exe stop“)
 
-# aktuellen Stand nicht löschen, sondern beiseitelegen (bleibt im geschützten Datenverzeichnis)
+# aktuellen Stand nicht löschen, sondern beiseitelegen (bleibt im geschützten Datenverzeichnis); „alarmreceiver.db*“
+# umfasst auch alarmreceiver.db-wal und -shm. -ErrorAction Stop: Ist eine Datei noch gesperrt, hier abbrechen.
 $alt = Join-Path $daten ("vor-wiederherstellung-" + (Get-Date -Format "yyyyMMdd-HHmmss"))
 New-Item -ItemType Directory $alt | Out-Null
 Get-ChildItem $daten | Where-Object { $_.Name -like "alarmreceiver.db*" -or $_.Name -in "keys", "https" -or $_.Extension -eq ".json" } |
-    Move-Item -Destination $alt
+    Move-Item -Destination $alt -ErrorAction Stop
+
+# Eine zurückgebliebene alarmreceiver.db-wal würde auf die zurückgespielte Datenbank angewendet und sie beschädigen.
+if (Get-ChildItem $daten -Filter "alarmreceiver.db*") { throw "Datenbankdateien noch vorhanden – nicht fortfahren." }
 
 Expand-Archive $sicherung -DestinationPath $daten -Force
-sc.exe start AlarmReceiver
+Start-Service AlarmReceiver
 ```
+
+Bricht ein Schritt ab, nicht weitermachen: Dienststatus prüfen (`Get-Service AlarmReceiver` muss „Stopped“ zeigen)
+und ggf. Programme schließen, die Dateien im Datenverzeichnis geöffnet haben (z. B. ein SQLite-Werkzeug).
 
 Beim Start setzt der AlarmReceiver die Rechte des Datenverzeichnisses wieder auf SYSTEM, Administratoren und das
 Dienstkonto. Danach prüfen (Abschnitt 6).
@@ -137,9 +145,17 @@ chown alarmreceiver:alarmreceiver alarmreceiver.db && chmod 600 alarmreceiver.db
 systemctl start alarmreceiver
 ```
 
-**Windows:** Dienst stoppen, den Programmordner durch die vorherige Version ersetzen, im Datenverzeichnis zuerst
-`alarmreceiver.db-wal` und `alarmreceiver.db-shm` löschen, dann die Datei `vor-migration-…db` als
-`alarmreceiver.db` kopieren und den Dienst starten.
+**Windows** (PowerShell als Administrator):
+
+```powershell
+.\deploy\windows\install.ps1 -Rollback     # vorherige Programmversion
+Stop-Service AlarmReceiver                 # wartet, bis der Dienst beendet ist
+cd "$env:ProgramData\AlarmReceiver"
+Remove-Item alarmreceiver.db-wal, alarmreceiver.db-shm -ErrorAction SilentlyContinue   # zuerst!
+if (Test-Path alarmreceiver.db-wal) { throw "alarmreceiver.db-wal noch vorhanden – Dienst wirklich gestoppt?" }
+Copy-Item backups\vor-migration-20261007-101500-NeueMigration.db alarmreceiver.db -Force -ErrorAction Stop   # anpassen
+Start-Service AlarmReceiver
+```
 
 Meldungen, die die neue Version seit dem Update empfangen hat, sind danach nicht mehr in der Datenbank.
 

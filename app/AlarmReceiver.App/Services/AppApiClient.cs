@@ -137,8 +137,18 @@ public sealed class AppApiClient(ConnectionStore store)
     {
         using var response = await SendRawAsync(client, message, ct);
         if (!response.IsSuccessStatusCode) throw await ErrorAsync(response, ct);
-        return await response.Content.ReadFromJsonAsync(type, ct)
-               ?? throw new AppApiException("Leere Antwort des Dienstes.");
+        try
+        {
+            return await response.Content.ReadFromJsonAsync(type, ct)
+                   ?? throw new AppApiException("Leere Antwort des Dienstes.", response.StatusCode);
+        }
+        catch (Exception ex) when (ex is JsonException or NotSupportedException)
+        {
+            // z. B. 204 ohne Inhalt oder eine HTML-Seite eines vorgeschalteten Proxys statt der App-API
+            throw new AppApiException(
+                $"Unerwartete Antwort von {client.BaseAddress?.Authority} – ist die Adresse die des AlarmReceivers (App-Port bzw. Reverse Proxy)?",
+                response.StatusCode, ex);
+        }
     }
 
     private static async Task<HttpResponseMessage> SendRawAsync(HttpClient client, HttpRequestMessage message, CancellationToken ct)
