@@ -23,6 +23,7 @@
     <ProjectReference Include="..\..\src\AlarmReceiver.Core\AlarmReceiver.Core.csproj" />
     <ProjectReference Include="..\..\src\AlarmReceiver.Modules.Vds2465\AlarmReceiver.Modules.Vds2465.csproj" />
     <ProjectReference Include="..\..\src\AlarmReceiver.AppContracts\AlarmReceiver.AppContracts.csproj" />
+    <ProjectReference Include="..\..\AlarmReceiver\AlarmReceiver.csproj" />
   </ItemGroup>
 
 </Project>

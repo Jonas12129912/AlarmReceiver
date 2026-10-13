@@ -32,6 +32,24 @@ public static class LoginFlow
     public const string StepPath = "/login/next";
     public static readonly TimeSpan StepTimeout = TimeSpan.FromMinutes(10);
 
+    /// <summary>
+    /// <paramref name="url"/>, wenn es eine Adresse dieser Anwendung ist (wie <c>Url.IsLocalUrl</c>: beginnt mit genau
+    /// einem „/“, kein „//“ oder „/\“, keine Steuerzeichen), sonst „/“. Verhindert Weiterleitungen auf fremde Seiten.
+    /// </summary>
+    public static string LocalUrl(string? url)
+    {
+        if (string.IsNullOrEmpty(url) || url[0] != '/') return "/";
+        if (url.Length > 1 && url[1] is '/' or '\\') return "/";
+        return url.AsSpan().ContainsAnyInRange('\0', '\x1F') || url.Contains('\x7F') ? "/" : url;
+    }
+
+    /// <summary>Hinweis bei gesperrter Anmeldung mit Restdauer (aufgerundet auf Minuten).</summary>
+    public static string RetryText(TimeSpan? lockedFor)
+    {
+        var minutes = Math.Max(1, (int)Math.Ceiling((lockedFor ?? TimeSpan.FromMinutes(1)).TotalMinutes));
+        return minutes == 1 ? "in einer Minute" : $"in {minutes} Minuten";
+    }
+
     public static LoginStep Next(AppUser user, bool codeVerified) =>
         user.HasTotp && !codeVerified ? LoginStep.Code
         : user.MustChangePassword ? LoginStep.ChangePassword
@@ -83,6 +101,6 @@ public static class LoginFlow
         var p = result.Principal;
         if (user is not { Enabled: true } || p.FindFirstValue("pwd_stamp") != UserPrincipal.Stamp(user)) return null;
         return (user, new LoginState(p.FindFirstValue("remember") == "1", p.FindFirstValue("code_ok") == "1",
-            p.FindFirstValue("totp_secret"), p.FindFirstValue("return") ?? "/"));
+            p.FindFirstValue("totp_secret"), LocalUrl(p.FindFirstValue("return"))));
     }
 }

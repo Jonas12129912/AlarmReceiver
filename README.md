@@ -149,13 +149,18 @@ VdS verbunden. Die Richtlinien selbst sind nicht Bestandteil dieses Projekts und
 - **Bediener**: Kalenderabweichungen je Objekt, Feiertage, Ansichten (über „Ansichten verwalten“ in der Übersicht), Benachrichtigungen (Versand und Warteschlange)
 - **Nur Lesen**: Übersicht, Objektstatus, Meldungen
 
-Erstanmeldung: `admin` / Passwort aus `AlarmReceiver:InitialAdminPassword` (Standard `admin`) – sofort unter „Mein Konto“ ändern.
-Für `admin` sind Passwortwechsel und Zwei-Faktor-Anmeldung nicht erzwungen; beides liegt in der Verantwortung des Einrichters.
+Erstanmeldung: `admin` / Passwort aus `AlarmReceiver:InitialAdminPassword` (Standard `admin`); bei dieser ersten Anmeldung
+muss ein eigenes Passwort festgelegt werden. Die Zwei-Faktor-Anmeldung ist für `admin` nicht erzwungen; sie liegt in der
+Verantwortung des Einrichters.
 
 ### Anmeldung
 
 - **Angemeldet bleiben:** dauerhafte Anmeldung für 30 Tage (verlängert sich bei Nutzung), sonst bis zum Schließen des
-  Browsers. Änderung von Passwort, Rolle, Status, 2FA-Pflicht oder Pflicht-Passwortwechsel beendet bestehende Anmeldungen.
+  Browsers. Änderung von Passwort, Rolle, Status, 2FA-Pflicht oder Pflicht-Passwortwechsel beendet bestehende Anmeldungen,
+  auch in bereits geöffneten Browserfenstern (Prüfung jede Minute und bei jeder Änderung).
+- **Schutz vor Durchprobieren:** je IP-Adresse höchstens 20 Anmeldeversuche pro Minute (danach HTTP 429); je Benutzername
+  nach 10 Fehlversuchen 5 Minuten Sperre, jede weitere Sperre doppelt so lang (höchstens 1 Stunde). Unbekannte
+  Benutzernamen werden gleich behandelt. Sperren gelten nur im Speicher; ein Neustart hebt sie auf.
 - **Vom Administrator vergebenes Passwort** (neuer Benutzer oder Rücksetzung): Der Benutzer muss bei der nächsten
   Anmeldung ein eigenes Passwort festlegen.
 - **Zwei-Faktor-Anmeldung (2FA, TOTP nach RFC 6238):** je Benutzer schaltbar (Administration → Benutzer, für neue
@@ -164,7 +169,7 @@ Für `admin` sind Passwortwechsel und Zwei-Faktor-Anmeldung nicht erzwungen; bei
   Aegis, FreeOTP), Code bestätigen, Wiederherstellungscodes sichern. Rein lokal – Schlüssel und QR-Code verlassen den
   Server nicht. Freiwillig und zum Gerätewechsel unter „Mein Konto“; der Administrator kann die 2FA eines Benutzers
   zurücksetzen. Codes gelten ±30 s (Serverzeit per NTP synchron halten) und nur einmal; nach 5 falschen Codes ist die
-  Eingabe 5 Minuten gesperrt. Der 2FA-Schlüssel ist per Data Protection verschlüsselt (siehe Sicherheit).
+  Eingabe 5 Minuten gesperrt, bei Wiederholung jeweils doppelt so lang (höchstens 1 Stunde). Der 2FA-Schlüssel ist per Data Protection verschlüsselt (siehe Sicherheit).
 
 ## Protokoll (Audit-Log)
 
@@ -343,8 +348,12 @@ Versendete und wartende Benachrichtigungen aller Versandwege listet die Seite �
 
 Gilt für Windows und Linux:
 
-- **Weboberfläche:** `https://<server>:5443` und `http://<server>:5080` (Kestrel-Endpunkte in `appsettings.json`).
-  Für HTTPS erzeugt die App beim ersten Start ein selbstsigniertes Zertifikat (50 Jahre gültig, für den
+- **Weboberfläche:** `https://<server>:5443` (Kestrel-Endpunkte in `appsettings.json`). Der HTTP-Endpunkt
+  `http://<server>:5080` beantwortet nur `/health`; alle anderen Anfragen leitet er auf den HTTPS-Endpunkt um (307, bei
+  POST usw. 308), und Cookies werden nur über HTTPS gesendet. Für den Betrieb hinter einem Reverse Proxy mit
+  TLS-Terminierung `AlarmReceiver:AllowHttp` auf `true` setzen (`appsettings.json` oder Umgebungsvariable
+  `AlarmReceiver__AllowHttp=true`); wertet die App X-Forwarded-Proto aus (`ASPNETCORE_FORWARDEDHEADERS_ENABLED=true`),
+  gelten dort als HTTPS gemeldete Anfragen auch ohne diese Einstellung als HTTPS. Für HTTPS erzeugt die App beim ersten Start ein selbstsigniertes Zertifikat (50 Jahre gültig, für den
   Rechnernamen, `localhost` und die Loopback-Adressen) unter `<Datenverzeichnis>/https/selbstsigniert.pfx`;
   Browser warnen dafür. Für den Produktivbetrieb ein eigenes Zertifikat hinterlegen, das dann Vorrang hat:
   `Kestrel:Certificates:Default:Path` (PFX) und ggf. `:Password`. Wer nur HTTPS anbieten will, entfernt den
@@ -353,6 +362,7 @@ Gilt für Windows und Linux:
   (Meldungsverarbeitung und Datenbank antworten), `empfang` (alle Empfangsmodule lauschen) und `email`
   (keine aufgegebenen oder wiederholt fehlschlagenden E-Mails). HTTP 200 bei `Healthy`/`Degraded`, 503 bei
   `Unhealthy` – geeignet für externe Überwachung. Die Antwort enthält nur Zustände und Zähler, keine Objektdaten.
+  Je IP-Adresse höchstens 60 Abfragen pro Minute (danach 429); das Ergebnis der Verarbeitungsprüfung gilt 5 s.
 - **Datenbanksicherung bei Updates:** Stehen beim Start Datenbankmigrationen an, wird die Datenbank vorher nach
   `<Datenverzeichnis>/backups/vor-migration-<Zeit>-<Migration>.db` gesichert; schlägt das fehl, startet der Dienst
   nicht. Diese Sicherungen werden nicht automatisch gelöscht.

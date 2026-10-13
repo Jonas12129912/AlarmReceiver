@@ -1,6 +1,7 @@
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Unicode;
+using System.Threading.RateLimiting;
 using AlarmReceiver.Core.Modules;
 using AlarmReceiver.Core.Services;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
@@ -15,6 +16,10 @@ public static class HealthEndpoints
     /// <summary>Kennzeichnet Prüfungen, deren Ausfall einen Neustart rechtfertigt (Watchdog).</summary>
     public const string LiveTag = "live";
 
+    /// <summary>Abfragen von <c>/health</c> je IP-Adresse und Minute (externe Überwachung fragt typisch alle 10–60 s).</summary>
+    public const int RequestsPerMinute = 60;
+    private const string RateLimit = "Health";
+
     public static IServiceCollection AddAlarmReceiverHealth(this IServiceCollection services)
     {
         services.AddHealthChecks()
@@ -23,6 +28,10 @@ public static class HealthEndpoints
             .AddCheck<EmailHealthCheck>("email")
             .AddCheck<SmsHealthCheck>("sms")
             .AddCheck<BackupHealthCheck>("sicherung");
+        services.AddSingleton<ProcessingProbe>();
+        services.AddRateLimiter(o => o.AddPolicy(RateLimit, ctx => RateLimitPartition.GetFixedWindowLimiter(
+            ctx.Connection.RemoteIpAddress?.ToString() ?? "unbekannt",
+            _ => new FixedWindowRateLimiterOptions { PermitLimit = RequestsPerMinute, Window = TimeSpan.FromMinutes(1) })));
         services.AddSingleton<SystemdWatchdog>();
         services.AddHostedService(sp => sp.GetRequiredService<SystemdWatchdog>());
         return services;
@@ -30,10 +39,11 @@ public static class HealthEndpoints
 
     /// <summary>
     /// Öffentlich für externe Überwachung: HTTP 200 bei „Healthy“/„Degraded“, 503 bei „Unhealthy“. Die Antwort enthält
-    /// nur Zustände und Zähler, keine Fehlertexte oder Objektdaten.
+    /// nur Zustände und Zähler, keine Fehlertexte oder Objektdaten. Je IP-Adresse höchstens
+    /// <see cref="RequestsPerMinute"/> Abfragen pro Minute (danach HTTP 429).
     /// </summary>
     public static void MapAlarmReceiverHealth(this IEndpointRouteBuilder app) =>
-        app.MapHealthChecks("/health", new HealthCheckOptions { ResponseWriter = WriteAsync }).AllowAnonymous();
+        app.MapHealthChecks("/health", new HealthCheckOptions { ResponseWriter = WriteAsync }).AllowAnonymous().RequireRateLimiting(RateLimit);
 
     /// <summary>Anzeigenamen der Prüfungen (Administration → Zustand).</summary>
     public static string Title(string check) => check switch
@@ -78,27 +88,62 @@ public static class HealthEndpoints
 }
 
 /// <summary>Die Meldungsverarbeitung nimmt einen Arbeitsschritt an und erreicht die Datenbank.</summary>
-public sealed class ProcessingHealthCheck(AlarmProcessor processor) : IHealthCheck
+public sealed class ProcessingHealthCheck(ProcessingProbe probe) : IHealthCheck
+{
+    public Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken ct = default) => probe.CheckAsync(ct);
+}
+
+/// <summary>
+/// Probelauf durch die Warteschlange der Meldungsverarbeitung. Das Ergebnis gilt einige Sekunden, und es läuft höchstens
+/// ein Probelauf gleichzeitig: Häufige Abfragen von <c>/health</c> stellen so keine Arbeitsschritte in großer Zahl ein.
+/// </summary>
+public sealed class ProcessingProbe(AlarmProcessor processor, TimeProvider time)
 {
     public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
+    public static readonly TimeSpan CacheDuration = TimeSpan.FromSeconds(5);
 
-    public async Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken ct = default)
+    private readonly Lock _gate = new();
+    private Task<HealthCheckResult>? _running;
+    private HealthCheckResult _last;
+    private DateTimeOffset _lastAt = DateTimeOffset.MinValue;
+
+    public Task<HealthCheckResult> CheckAsync(CancellationToken ct = default)
     {
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        cts.CancelAfter(Timeout);
+        lock (_gate)
+        {
+            if (time.GetUtcNow() - _lastAt < CacheDuration) return Task.FromResult(_last);
+            _running ??= RunAsync();
+            // Der Abbruch einer Anfrage beendet nur das Warten, nicht den gemeinsamen Probelauf
+            return _running.WaitAsync(ct);
+        }
+    }
+
+    private async Task<HealthCheckResult> RunAsync()
+    {
+        // nicht synchron innerhalb der Sperre weiterlaufen
+        await Task.Yield();
+        HealthCheckResult result;
+        using var cts = new CancellationTokenSource(Timeout);
         try
         {
             await processor.RunAsync(w => w.Db.Settings.AnyAsync(w.Ct), cts.Token);
-            return HealthCheckResult.Healthy("Meldungsverarbeitung bereit");
+            result = HealthCheckResult.Healthy("Meldungsverarbeitung bereit");
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        catch (OperationCanceledException)
         {
-            return HealthCheckResult.Unhealthy($"Meldungsverarbeitung antwortet nicht innerhalb von {Timeout.TotalSeconds:0} s");
+            result = HealthCheckResult.Unhealthy($"Meldungsverarbeitung antwortet nicht innerhalb von {Timeout.TotalSeconds:0} s");
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex)
         {
-            return HealthCheckResult.Unhealthy("Meldungsverarbeitung oder Datenbank gestört", ex);
+            result = HealthCheckResult.Unhealthy("Meldungsverarbeitung oder Datenbank gestört", ex);
         }
+        lock (_gate)
+        {
+            _last = result;
+            _lastAt = time.GetUtcNow();
+            _running = null;
+        }
+        return result;
     }
 }
 

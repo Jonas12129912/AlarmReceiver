@@ -10,6 +10,7 @@ using AlarmReceiver.Ui;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 
@@ -86,6 +87,11 @@ builder.Services.AddSingleton<AuditLog>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<AuditLog>());
 Audit.FormatValue = CurrentActor.FormatValue;
 
+// Ohne AlarmReceiver:AllowHttp nur HTTPS (HTTP nur für /health, sonst Umleitung), Cookies nur über HTTPS
+var cookieSecure = HttpsOnly.CookiePolicy(builder.Configuration);
+builder.Services.AddAntiforgery(o => o.Cookie.SecurePolicy = cookieSecure);
+builder.Services.Configure<CookiePolicyOptions>(o => o.Secure = cookieSecure);
+
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
     .AddCookie(o =>
     {
@@ -96,6 +102,7 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
         o.Cookie.Name = "AlarmReceiver.Auth";
         o.Cookie.HttpOnly = true;
         o.Cookie.SameSite = SameSiteMode.Strict;
+        o.Cookie.SecurePolicy = cookieSecure;
         o.Events.OnValidatePrincipal = UserPrincipal.ValidateAsync;
     })
     .AddCookie(LoginFlow.Scheme, o =>
@@ -108,29 +115,42 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
         o.Cookie.Path = "/login";
         o.Cookie.HttpOnly = true;
         o.Cookie.SameSite = SameSiteMode.Strict;
+        o.Cookie.SecurePolicy = cookieSecure;
     });
 builder.Services.AddAuthorization();
 builder.Services.AddPortalApi();
 builder.Services.AddAppApi();
+// Anmeldeversuche je IP-Adresse begrenzen (Seiten /login und /login/next)
+builder.Services.AddRateLimiter(o => o.AddPolicy<string, LoginRateLimitPolicy>(LoginRateLimitPolicy.Name));
 builder.Services.AddCascadingAuthenticationState();
+// offene Blazor-Verbindungen prüfen die Anmeldung minütlich gegen die Datenbank (gesperrt, Rolle/Passwort geändert)
+builder.Services.AddScoped<AuthenticationStateProvider, CircuitAuthenticationStateProvider>();
 builder.Services.AddHttpContextAccessor();
 
 builder.Services.AddRazorComponents().AddInteractiveServerComponents();
+
+// Datenbankinitialisierung erst nach der Anmeldung beim Dienststeuerungs-Manager bzw. systemd, aber vor allen
+// Hintergrunddiensten und dem Webserver (siehe StartupInitialization); als letzte Registrierung
+var startup = new StartupInitialization();
+builder.Services.AddStartupInitialization(startup);
 
 var app = builder.Build();
 
 if (dataDirAclProblem is not null) app.Logger.LogWarning("{Problem}", dataDirAclProblem);
 
-await DatabaseInitializer.InitializeAsync(
-    app.Services.GetRequiredService<IDbContextFactory<AlarmDbContext>>(),
-    app.Services.GetRequiredService<UserService>(),
-    app.Configuration["AlarmReceiver:InitialAdminPassword"] ?? "admin",
-    app.Logger,
-    Path.Combine(dataDir, "backups"));
-if (app.Configuration.GetValue<bool>("AlarmReceiver:SeedDemoData"))
-    await DatabaseInitializer.SeedDemoAsync(app.Services.GetRequiredService<IDbContextFactory<AlarmDbContext>>());
+startup.Work = async () =>
+{
+    await DatabaseInitializer.InitializeAsync(
+        app.Services.GetRequiredService<IDbContextFactory<AlarmDbContext>>(),
+        app.Services.GetRequiredService<UserService>(),
+        app.Configuration["AlarmReceiver:InitialAdminPassword"] ?? "admin",
+        app.Logger,
+        Path.Combine(dataDir, "backups"));
+    if (app.Configuration.GetValue<bool>("AlarmReceiver:SeedDemoData"))
+        await DatabaseInitializer.SeedDemoAsync(app.Services.GetRequiredService<IDbContextFactory<AlarmDbContext>>());
 
-await AppPort.StartAsync(app, appPort);
+    await AppPort.StartAsync(app, appPort);
+};
 
 if (!app.Environment.IsDevelopment())
 {
@@ -138,6 +158,8 @@ if (!app.Environment.IsDevelopment())
 }
 
 app.UseAppPort(appPort);
+app.UseHttpsOnly();
+app.UseCookiePolicy();
 
 // vor der Anmeldung, damit auch Versuche mit ungültigem Schlüssel begrenzt werden
 app.UseRateLimiter();
@@ -196,4 +218,13 @@ app.MapGet("/api/traces/{name}", (string name, TelegramTrace trace) =>
 app.MapStaticAssets();
 app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
 
-app.Run();
+try
+{
+    app.Run();
+}
+catch (Exception) when (startup.Failed)
+{
+    // bereits protokolliert (StartupInitialization)
+    return 1;
+}
+return 0;

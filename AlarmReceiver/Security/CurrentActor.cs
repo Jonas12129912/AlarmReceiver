@@ -1,9 +1,11 @@
 using System.Net;
+using AlarmReceiver.Core.Data;
 using AlarmReceiver.Core.Domain;
 using AlarmReceiver.Core.Services;
 using AlarmReceiver.Ui;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Components.Server.Circuits;
+using Microsoft.EntityFrameworkCore;
 
 namespace AlarmReceiver.Security;
 
@@ -11,13 +13,25 @@ namespace AlarmReceiver.Security;
 /// Handelnder für das Protokoll in der Weboberfläche: angemeldeter Benutzer und IP-Adresse der Verbindung. Je
 /// Blazor-Verbindung (Circuit) eine Instanz; die Adresse wird beim Aufbau der Verbindung übernommen.
 /// </summary>
-public sealed class CurrentActor(AuthenticationStateProvider auth)
+public sealed class CurrentActor(AuthenticationStateProvider auth, IDbContextFactory<AlarmDbContext> dbFactory)
 {
     public string? Remote { get; set; }
 
+    /// <summary>
+    /// Handelnder für eine protokollierte Änderung. Prüft dabei die Anmeldung gegen die Datenbank (aktiv, Passwort, Rolle
+    /// unverändert), damit ein gesperrter oder herabgestufter Benutzer in einer offenen Verbindung nichts mehr ändert,
+    /// auch bevor die minütliche Prüfung der Verbindung greift.
+    /// </summary>
+    /// <exception cref="UnauthorizedAccessException">Anmeldung nicht mehr gültig; die Verbindung wird abgemeldet.</exception>
     public async Task<AuditActor> GetAsync()
     {
         var user = (await auth.GetAuthenticationStateAsync()).User;
+        if (user.Identity?.IsAuthenticated == true && !await UserPrincipal.IsCurrentAsync(dbFactory, user))
+        {
+            (auth as CircuitAuthenticationStateProvider)?.SignOutCircuit();
+            throw new UnauthorizedAccessException(
+                $"Die Anmeldung von {user.Identity.Name} ist nicht mehr gültig (Benutzer gesperrt, Rolle oder Passwort geändert).");
+        }
         return new AuditActor(user.Identity?.Name ?? "unbekannt", Remote);
     }
 

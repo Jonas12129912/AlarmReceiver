@@ -1,6 +1,7 @@
 @page "/login"
 @attribute [AllowAnonymous]
 @attribute [ExcludeFromInteractiveRouting]
+@attribute [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting(LoginRateLimitPolicy.Name)]
 @inject UserService Users
 @inject AuditLog AuditLog
 @inject NavigationManager Navigation
@@ -17,6 +18,10 @@
         @if (_error is not null)
         {
             <div class="alert error">@_error</div>
+        }
+        else if (Changed == "1")
+        {
+            <div class="alert ok">Passwort geändert. Bitte mit dem neuen Passwort anmelden.</div>
         }
         <label>Benutzername
             <InputText @bind-Value="Input.UserName" autocomplete="username" autofocus />
@@ -41,6 +46,9 @@
 
     [SupplyParameterFromQuery] private string? ReturnUrl { get; set; }
 
+    /// <summary>Nach dem Ändern des eigenen Passworts (Konto): Hinweis anzeigen.</summary>
+    [SupplyParameterFromQuery] private string? Changed { get; set; }
+
     private string? _error;
 
     protected override async Task OnInitializedAsync()
@@ -62,19 +70,24 @@
 
     private async Task SignInAsync()
     {
-        var user = await Users.ValidateAsync(Input.UserName, Input.Password);
+        var (result, user) = await Users.SignInAsync(Input.UserName, Input.Password);
         if (user is null)
         {
-            Logger.LogWarning("Fehlgeschlagene Anmeldung für {User} von {Ip}", Input.UserName, HttpContext.Connection.RemoteIpAddress);
-            await AuditLog.WriteAsync(CurrentActor.From(HttpContext, Input.UserName), "Anmeldung", "Anmeldung fehlgeschlagen");
+            var locked = result == LoginResult.Locked;
+            Logger.LogWarning("Fehlgeschlagene Anmeldung für {User} von {Ip}{Locked}", Input.UserName, HttpContext.Connection.RemoteIpAddress,
+                locked ? " (Benutzername vorübergehend gesperrt)" : "");
+            await AuditLog.WriteAsync(CurrentActor.From(HttpContext, Input.UserName), "Anmeldung",
+                locked ? "Anmeldung fehlgeschlagen (zu viele Fehlversuche, vorübergehend gesperrt)" : "Anmeldung fehlgeschlagen");
             await Task.Delay(1000);
-            _error = "Benutzername oder Passwort ist falsch.";
+            _error = locked
+                ? $"Zu viele fehlgeschlagene Anmeldungen. Bitte {LoginFlow.RetryText(Users.LoginLockedFor(Input.UserName))} erneut versuchen."
+                : "Benutzername oder Passwort ist falsch.";
             return;
         }
 
         // Ohne „Angemeldet bleiben“ endet die Anmeldung mit dem Schließen des Browsers. Weitere Schritte (Code,
         // Passwortwechsel, 2FA-Einrichtung) folgen auf der Schrittseite.
-        var target = !string.IsNullOrEmpty(ReturnUrl) && ReturnUrl.StartsWith('/') && !ReturnUrl.StartsWith("//") ? ReturnUrl : "/";
+        var target = LoginFlow.LocalUrl(ReturnUrl);
         var step = await LoginFlow.ContinueAsync(HttpContext, user, new LoginState(Input.RememberMe, false, null, target));
         Navigation.NavigateTo(step == LoginStep.Done ? target : LoginFlow.StepPath, forceLoad: true);
     }

@@ -296,11 +296,16 @@ public static class EventExport
 
     private static string? Shorten(string? v, int max) => v is null || v.Length <= max ? v : v[..max] + " …";
 
-    private static string Csv(string? v)
+    private static string Csv(string? v) => CsvField(v);
+
+    /// <summary>
+    /// Ein CSV-Feld (Trennzeichen „;“). Gegen Formel-Injektion in Tabellenkalkulationen erhalten Felder, die mit =, +, -,
+    /// @, Tabulator oder Wagenrücklauf beginnen, ein vorangestelltes Hochkomma.
+    /// </summary>
+    public static string CsvField(string? v)
     {
         if (string.IsNullOrEmpty(v)) return "";
-        // Formel-Injektion in Tabellenkalkulationen verhindern.
-        if (v[0] is '=' or '+' or '-' or '@') v = "'" + v;
-        return v.Contains(';') || v.Contains('"') || v.Contains('\n') ? $"\"{v.Replace("\"", "\"\"")}\"" : v;
+        if (v[0] is '=' or '+' or '-' or '@' or '\t' or '\r') v = "'" + v;
+        return v.AsSpan().IndexOfAny(";\"\n\r") >= 0 ? $"\"{v.Replace("\"", "\"\"")}\"" : v;
     }
 }

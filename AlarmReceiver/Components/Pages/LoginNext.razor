@@ -1,6 +1,7 @@
 @page "/login/next"
 @attribute [AllowAnonymous]
 @attribute [ExcludeFromInteractiveRouting]
+@attribute [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting(LoginRateLimitPolicy.Name)]
 @inject UserService Users
 @inject TwoFactorService TwoFactor
 @inject AuditLog AuditLog
@@ -16,7 +17,7 @@
     {
         <h1>Zwei-Faktor-Anmeldung eingerichtet</h1>
         <RecoveryCodeList Codes="_recoveryCodes" />
-        <a class="btn primary" href="@_state!.ReturnUrl">Weiter</a>
+        <a class="btn primary" href="@ReturnLink">Weiter</a>
     }
     else if (_step == LoginStep.Code)
     {
@@ -121,6 +122,19 @@
 
     private AuditActor Actor => CurrentActor.From(HttpContext, _user!.UserName);
 
+    /// <summary>Rücksprungadresse als absolute Adresse dieser Anwendung (fremde Ziele führen zur Startseite).</summary>
+    private string ReturnLink
+    {
+        get
+        {
+            var baseUri = new Uri(Navigation.BaseUri);
+            var target = Navigation.ToAbsoluteUri(LoginFlow.LocalUrl(_state?.ReturnUrl));
+            return Uri.Compare(target, baseUri, UriComponents.SchemeAndServer, UriFormat.Unescaped, StringComparison.OrdinalIgnoreCase) == 0
+                ? target.AbsoluteUri
+                : baseUri.AbsoluteUri;
+        }
+    }
+
     private async Task VerifyCodeAsync()
     {
         var result = await TwoFactor.VerifyAsync(_user!.Id, CodeInput.Code, Actor);
@@ -132,7 +146,7 @@
                 : "Anmeldung fehlgeschlagen (Bestätigungscode falsch)");
             await Task.Delay(1000);
             _error = result == TwoFactorResult.Locked
-                ? $"Zu viele falsche Codes. Bitte in {TwoFactorService.LockDuration.TotalMinutes:0} Minuten erneut versuchen."
+                ? $"Zu viele falsche Codes. Bitte {LoginFlow.RetryText(TwoFactor.LockedFor(_user.Id))} erneut versuchen."
                 : "Der Code ist falsch oder abgelaufen.";
             return;
         }
@@ -164,6 +178,6 @@
         if (user is null) { Navigation.NavigateTo("/login", forceLoad: true); return; }
         var step = await LoginFlow.ContinueAsync(HttpContext, user, state);
         if (step != LoginStep.Done) Navigation.NavigateTo(LoginFlow.StepPath, forceLoad: true);
-        else if (_recoveryCodes is null) Navigation.NavigateTo(state.ReturnUrl, forceLoad: true);
+        else if (_recoveryCodes is null) Navigation.NavigateTo(LoginFlow.LocalUrl(state.ReturnUrl), forceLoad: true);
     }
 }

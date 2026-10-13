@@ -135,6 +135,6 @@
     {
         Live.EventStored -= OnEvent;
         _cts.Cancel();
-        _cts.Dispose();
+        // kein Dispose: ein noch laufender InvokeAsync-Aufruf kann auf _cts.Token zugreifen (Cancel genügt, kein Timer)
     }
 }

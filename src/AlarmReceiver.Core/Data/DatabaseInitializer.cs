@@ -27,13 +27,15 @@ public static class DatabaseInitializer
                 DisplayName = "Administrator",
                 Role = UserRole.Administrator,
                 CreatedUtc = DateTime.UtcNow,
-                // Passwortwechsel und 2FA liegen beim Erstbenutzer in der Verantwortung des Einrichters.
+                // Das Initialpasswort ist bekannt (Standard „admin“): bei der ersten Anmeldung muss ein eigenes vergeben
+                // werden. 2FA liegt beim Erstbenutzer in der Verantwortung des Einrichters.
+                MustChangePassword = true,
                 TwoFactorRequired = false,
             };
             admin.PasswordHash = users.Hash(admin, initialAdminPassword);
             db.Users.Add(admin);
             Audit.AddExplicit(db, AuditActor.System, "Benutzer", "Erstinstallation: Benutzer „admin“ mit Initialpasswort angelegt", DateTime.UtcNow);
-            logger.LogWarning("Benutzer 'admin' angelegt. Bitte das Initialpasswort nach der ersten Anmeldung ändern.");
+            logger.LogWarning("Benutzer 'admin' angelegt. Das Initialpasswort muss bei der ersten Anmeldung geändert werden.");
         }
 
         if (!await db.Endpoints.AnyAsync(ct))

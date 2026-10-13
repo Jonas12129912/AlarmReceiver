@@ -8,6 +8,7 @@
 @inject AlarmReceiver.Api.AppServerCertificate Certificate
 @inject CurrentActor Actor
 @inject AuthenticationStateProvider Auth
+@inject NavigationManager Navigation
 
 <PageTitle>Konto – AlarmReceiver</PageTitle>
 <h1>Mein Konto</h1>
@@ -221,9 +222,8 @@
         _message = await Users.ChangePasswordAsync(_userId!.Value, _current ?? "", _new ?? "", await Actor.GetAsync());
         if (_message is null)
         {
-            _ok = true;
-            _message = "Passwort geändert.";
-            _current = _new = _repeat = null;
+            // Die bisherige Anmeldung ist damit ungültig (auch in anderen Browsern): neu anmelden
+            Navigation.NavigateTo("/login?changed=1", forceLoad: true);
         }
     }
 
@@ -248,7 +248,7 @@
         _code = null;
         if (result is TwoFactorResult.Ok or TwoFactorResult.OkRecoveryCode) return true;
         ShowTfa(result == TwoFactorResult.Locked
-            ? $"Zu viele falsche Codes. Bitte in {TwoFactorService.LockDuration.TotalMinutes:0} Minuten erneut versuchen."
+            ? $"Zu viele falsche Codes. Bitte {LoginFlow.RetryText(TwoFactor.LockedFor(_user!.Id))} erneut versuchen."
             : "Der Code ist falsch oder abgelaufen.", false);
         return false;
     }

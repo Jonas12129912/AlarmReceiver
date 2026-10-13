@@ -54,13 +54,21 @@ public static class UserPrincipal
         Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
             System.Text.Encoding.UTF8.GetBytes($"{u.PasswordHash}|{u.Role}|{u.Enabled}|{u.TwoFactorRequired}|{u.MustChangePassword}")))[..16];
 
+    /// <summary>
+    /// Die Anmeldung gilt noch: Benutzer vorhanden, aktiv und unverändert (Passwort, Rolle, Status, Pflichtwechsel, 2FA-Pflicht).
+    /// </summary>
+    public static async Task<bool> IsCurrentAsync(IDbContextFactory<AlarmDbContext> factory, ClaimsPrincipal principal, CancellationToken ct = default)
+    {
+        if (principal.UserId() is not { } id) return false;
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == id, ct);
+        return user is { Enabled: true } && principal.FindFirstValue("pwd_stamp") == Stamp(user);
+    }
+
     public static async Task ValidateAsync(CookieValidatePrincipalContext ctx)
     {
-        var id = ctx.Principal?.UserId();
         var factory = ctx.HttpContext.RequestServices.GetRequiredService<IDbContextFactory<AlarmDbContext>>();
-        await using var db = await factory.CreateDbContextAsync();
-        var user = id is null ? null : await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == id);
-        if (user is not { Enabled: true } || ctx.Principal!.FindFirstValue("pwd_stamp") != Stamp(user))
+        if (ctx.Principal is null || !await IsCurrentAsync(factory, ctx.Principal))
         {
             ctx.RejectPrincipal();
             await ctx.HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);

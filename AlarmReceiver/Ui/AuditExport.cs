@@ -215,11 +215,5 @@ public static class AuditExport
 
     private static string? Shorten(string? v, int max) => v is null || v.Length <= max ? v : v[..max] + " …";
 
-    private static string Csv(string? v)
-    {
-        if (string.IsNullOrEmpty(v)) return "";
-        // Formel-Injektion in Tabellenkalkulationen verhindern.
-        if (v[0] is '=' or '+' or '-' or '@') v = "'" + v;
-        return v.Contains(';') || v.Contains('"') || v.Contains('\n') ? $"\"{v.Replace("\"", "\"\"")}\"" : v;
-    }
+    private static string Csv(string? v) => EventExport.CsvField(v);
 }

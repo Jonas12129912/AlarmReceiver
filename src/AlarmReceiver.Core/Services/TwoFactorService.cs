@@ -1,5 +1,4 @@
 using System.Buffers.Binary;
-using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using AlarmReceiver.Core.Data;
@@ -122,16 +121,23 @@ public sealed class TwoFactorService(IDbContextFactory<AlarmDbContext> dbFactory
     public const string Issuer = "AlarmReceiver";
     public const int RecoveryCodeCount = 10;
     public const int MaxFailures = 5;
+
+    /// <summary>Dauer der ersten Sperre; jede weitere verdoppelt sich bis <see cref="MaxLockDuration"/>.</summary>
     public static readonly TimeSpan LockDuration = TimeSpan.FromMinutes(5);
+    public static readonly TimeSpan MaxLockDuration = TimeSpan.FromHours(1);
 
     // Fehlversuche nur im Speicher: ein Neustart hebt eine Sperre auf, die Anmeldung bleibt durch das Passwort geschützt.
-    private readonly ConcurrentDictionary<int, (int Failures, DateTimeOffset LockedUntil)> _failures = new();
+    // Jeder Versuch wird vor der Prüfung gezählt, damit parallele Anfragen die Sperre nicht umgehen.
+    private readonly AttemptThrottle<int> _failures = new(MaxFailures, LockDuration, MaxLockDuration, time);
+
+    /// <summary>Restdauer einer Sperre nach zu vielen falschen Codes, null ohne Sperre.</summary>
+    public TimeSpan? LockedFor(int userId) => _failures.LockedFor(userId);
 
     /// <summary>Prüft einen Code der Authenticator-App oder einen Wiederherstellungscode.</summary>
     public async Task<TwoFactorResult> VerifyAsync(int userId, string? code, AuditActor actor, CancellationToken ct = default)
     {
         var now = time.GetUtcNow();
-        if (_failures.TryGetValue(userId, out var state) && state.LockedUntil > now) return TwoFactorResult.Locked;
+        if (!_failures.TryBegin(userId)) return TwoFactorResult.Locked;
 
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var user = await db.Users.FindAsync([userId], ct);
@@ -142,22 +148,20 @@ public sealed class TwoFactorService(IDbContextFactory<AlarmDbContext> dbFactory
             {
                 user.TotpLastStep = step;
                 await db.SaveChangesAsync(ct);
-                _failures.TryRemove(userId, out _);
+                _failures.Succeeded(userId);
                 return TwoFactorResult.Ok;
             }
             if (input.Length > Totp.Digits && RemoveRecoveryCode(user, input) is { } left)
             {
                 Audit.Add(db, actor, "Benutzer", $"Wiederherstellungscode verwendet ({user.UserName}), noch {left} übrig", now.UtcDateTime);
                 await db.SaveChangesAsync(ct);
-                _failures.TryRemove(userId, out _);
+                _failures.Succeeded(userId);
                 return TwoFactorResult.OkRecoveryCode;
             }
         }
 
-        var failures = _failures.AddOrUpdate(userId, (1, default), (_, old) => (old.Failures + 1, old.LockedUntil)).Failures;
-        if (failures < MaxFailures) return TwoFactorResult.Wrong;
-        _failures[userId] = (0, now + LockDuration);
-        return TwoFactorResult.Locked;
+        // Fehlversuch ist bereits gezählt; mit diesem Versuch erreichte Grenze = gesperrt
+        return _failures.IsLocked(userId) ? TwoFactorResult.Locked : TwoFactorResult.Wrong;
     }
 
     /// <summary>
@@ -201,7 +205,7 @@ public sealed class TwoFactorService(IDbContextFactory<AlarmDbContext> dbFactory
         user.TotpLastStep = 0;
         Audit.Add(db, actor, "Benutzer", $"{action} ({user.UserName})", time.GetUtcNow().UtcDateTime);
         await db.SaveChangesAsync(ct);
-        _failures.TryRemove(userId, out _);
+        _failures.Succeeded(userId);
     }
 
     /// <summary>
