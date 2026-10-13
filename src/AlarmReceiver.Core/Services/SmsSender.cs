@@ -82,39 +82,56 @@ public sealed class SmsSender(
 
         var anySent = false;
         var clients = new Dictionary<int, HttpMessageInvoker>();
+        // Versandwege ohne Antwort (Verbindung, Zeitüberschreitung) bzw. mit Einrichtungsfehler werden für den Rest des
+        // Durchlaufs übersprungen, damit nicht jede weitere SMS erneut auf sie wartet.
+        var unusable = new Dictionary<int, string>();
         try
         {
             foreach (var o in due)
             {
                 var errors = new List<string>();
-                foreach (var g in gateways)
+                var invalidNumber = false;
+                try
                 {
-                    var number = SmsGatewayRequest.NormalizeNumber(o.Recipient, g.NumberFormat, g.CountryCode);
-                    if (number is null)
+                    foreach (var g in gateways)
                     {
-                        errors.Add($"Ungültige Mobilnummer „{o.Recipient}“");
-                        break;
+                        if (unusable.TryGetValue(g.Id, out var reason))
+                        {
+                            errors.Add($"{g.Name}: {reason} (in diesem Durchlauf übersprungen)");
+                            continue;
+                        }
+                        var number = SmsGatewayRequest.NormalizeNumber(o.Recipient, g.NumberFormat, g.CountryCode);
+                        if (number is null)
+                        {
+                            errors.Add($"Ungültige Mobilnummer „{o.Recipient}“");
+                            invalidNumber = errors.Count == 1;
+                            break;
+                        }
+                        var (error, gatewayUnusable) = await TrySendAllPartsAsync(clients, g, number, o.Body, ct);
+                        if (error is null)
+                        {
+                            o.SentUtc = time.GetUtcNow().UtcDateTime;
+                            o.Attempts++;
+                            o.LastError = null;
+                            o.SentVia = g.Name;
+                            anySent = true;
+                            logger.LogInformation("SMS an {Recipient} über {Gateway} versendet", o.Recipient, g.Name);
+                            break;
+                        }
+                        logger.LogWarning("SMS an {Recipient} über {Gateway} fehlgeschlagen: {Error}", o.Recipient, g.Name, error);
+                        errors.Add($"{g.Name}: {error}");
+                        if (gatewayUnusable) unusable[g.Id] = error;
                     }
-                    if (!clients.TryGetValue(g.Id, out var client)) clients[g.Id] = client = CreateClient(g);
-                    var error = await SendAllPartsAsync(client, g, number, o.Body, ct);
-                    if (error is null)
-                    {
-                        o.SentUtc = time.GetUtcNow().UtcDateTime;
-                        o.Attempts++;
-                        o.LastError = null;
-                        o.SentVia = g.Name;
-                        anySent = true;
-                        logger.LogInformation("SMS an {Recipient} über {Gateway} versendet", o.Recipient, g.Name);
-                        break;
-                    }
-                    logger.LogWarning("SMS an {Recipient} über {Gateway} fehlgeschlagen: {Error}", o.Recipient, g.Name, error);
-                    errors.Add($"{g.Name}: {error}");
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested)
+                {
+                    // Darf nicht vorkommen; die Nachricht soll aber nie ohne Fehlversuch hängen bleiben.
+                    logger.LogError(ex, "Fehler beim SMS-Versand an {Recipient}", o.Recipient);
+                    errors.Add(Describe(ex));
+                    invalidNumber = false;
                 }
                 if (o.SentUtc is null)
-                {
-                    var invalidNumber = errors is [var only] && only.StartsWith("Ungültige Mobilnummer", StringComparison.Ordinal);
-                    OutboxQueue.RecordFailure(o, string.Join(" | ", errors), invalidNumber, now);
-                }
+                    OutboxQueue.RecordFailure(o, errors.Count == 0 ? "Versand fehlgeschlagen" : string.Join(" | ", errors), invalidNumber, now);
                 await db.SaveChangesAsync(ct);
             }
         }
@@ -122,21 +139,41 @@ public sealed class SmsSender(
         {
             foreach (var c in clients.Values) c.Dispose();
         }
-        // zurückgehaltene Rücksetzungen der eben versendeten Sammelbenachrichtigungen sofort nachsenden
-        if (anySent && due.Any(o => o.SentUtc != null && o.CollectStartUtc != null)) Wake();
+        // zurückgehaltene Rücksetzungen der eben versendeten Sammel- bzw. verzögerten Benachrichtigungen sofort nachsenden
+        if (anySent && due.Any(o => o.SentUtc != null && (o.CollectStartUtc != null || o.DelayedUntilUtc != null))) Wake();
     }
 
-    /// <summary>Sendet alle Teile eines Texts; null = Erfolg.</summary>
-    private async Task<string?> SendAllPartsAsync(HttpMessageInvoker client, SmsGateway g, string number, string text, CancellationToken ct)
+    /// <summary>
+    /// Sendet alle Teile eines Texts über einen Versandweg. Liefert null bei Erfolg, sonst den Fehler und ob der
+    /// Versandweg als nicht erreichbar bzw. nicht nutzbar gilt (keine Antwort, Geheimnis nicht lesbar, Vorlage fehlerhaft).
+    /// Jeder Fehler außer dem Abbruch des Dienstes gilt als Fehlschlag dieses Versandwegs.
+    /// </summary>
+    private async Task<(string? Error, bool Unusable)> TrySendAllPartsAsync(Dictionary<int, HttpMessageInvoker> clients, SmsGateway g,
+        string number, string text, CancellationToken ct)
     {
-        var secret = Secret(g);
-        var parts = SmsGatewayRequest.SplitText(text, g.MaxLength, g.LongText);
-        for (var i = 0; i < parts.Count; i++)
+        try
         {
-            var result = await SendAsync(client, g, number, parts[i], secret, ct);
-            if (!result.Success) return parts.Count > 1 ? $"Teil {i + 1}/{parts.Count}: {result.Error}" : result.Error;
+            if (!clients.TryGetValue(g.Id, out var client)) clients[g.Id] = client = CreateClient(g);
+            var secret = Secret(g);
+            var parts = SmsGatewayRequest.SplitText(text, g.MaxLength, g.LongText);
+            for (var i = 0; i < parts.Count; i++)
+            {
+                var result = await SendAsync(client, g, number, parts[i], secret, ct);
+                if (!result.Success)
+                    return (parts.Count > 1 ? $"Teil {i + 1}/{parts.Count}: {result.Error}" : result.Error, result.StatusCode is null);
+            }
+            return (null, false);
         }
-        return null;
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            var error = ex switch
+            {
+                CryptographicException => "Passwort bzw. Token nicht lesbar (Schlüssel geändert?) – bitte neu eingeben: " + Describe(ex),
+                UriFormatException => "Adresse ungültig: " + Describe(ex),
+                _ => Describe(ex),
+            };
+            return (error, true);
+        }
     }
 
     private async Task<SmsSendResult> SendAsync(HttpMessageInvoker client, SmsGateway g, string number, string text, string secret, CancellationToken ct)
@@ -148,7 +185,7 @@ public sealed class SmsSender(
         try
         {
             using var response = await client.SendAsync(request, timeout.Token);
-            var body = await response.Content.ReadAsStringAsync(timeout.Token);
+            var body = await ReadBodyAsync(response.Content, timeout.Token);
             if (body.Length > SmsGatewayRequest.MaxResponseLength) body = body[..SmsGatewayRequest.MaxResponseLength] + "…";
             var error = SmsGatewayRequest.Evaluate(g, response.StatusCode, body);
             return new SmsSendResult(error is null, description, (int)response.StatusCode, body, error);
@@ -161,6 +198,20 @@ public sealed class SmsSender(
         {
             return new SmsSendResult(false, description, null, null, Describe(ex));
         }
+    }
+
+    /// <summary>Antworttext; bei unbekanntem bzw. ungültigem Zeichensatz als UTF-8 gelesen.</summary>
+    internal static async Task<string> ReadBodyAsync(HttpContent content, CancellationToken ct)
+    {
+        var bytes = await content.ReadAsByteArrayAsync(ct);
+        System.Text.Encoding encoding = System.Text.Encoding.UTF8;
+        if (content.Headers.ContentType?.CharSet is { Length: > 0 } charset)
+        {
+            try { encoding = System.Text.Encoding.GetEncoding(charset.Trim('"', '\'', ' ')); }
+            catch (ArgumentException) { /* unbekannter Zeichensatz: UTF-8 */ }
+        }
+        using var reader = new StreamReader(new MemoryStream(bytes), encoding, detectEncodingFromByteOrderMarks: true);
+        return await reader.ReadToEndAsync(ct);
     }
 
     private static string Describe(Exception ex)

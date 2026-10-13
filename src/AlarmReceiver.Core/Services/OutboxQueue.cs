@@ -51,13 +51,23 @@ public static class OutboxQueue
         o.NextAttemptUtc = now + RetryDelay(o.Attempts);
     }
 
-    /// <summary>Nicht eingerichteter Versand: Nachrichten warten, bis er eingerichtet ist (bzw. bis zur Aufgabe).</summary>
+    /// <summary>
+    /// Nicht eingerichteter Versand: Nachrichten warten, bis er eingerichtet ist, höchstens bis <see cref="GiveUpAfter"/>
+    /// nach ihrer Erzeugung – sonst gingen nach langer Zeit ohne Einrichtung alle alten Nachrichten auf einmal hinaus.
+    /// Wartezeiten zählen nicht als Versuch; die Aufgabe selbst zählt als Fehlversuch, damit sie im Status erscheint.
+    /// </summary>
     public static void RecordNotConfigured(IEnumerable<NotificationOutbox> due, string error, DateTime now)
     {
         foreach (var o in due)
         {
             o.LastError = error;
             o.NextAttemptUtc = now + MaxRetryInterval;
+            if (now - o.CreatedUtc >= GiveUpAfter)
+            {
+                o.Abandoned = true;
+                o.Attempts = Math.Max(o.Attempts, 1);
+                o.NextAttemptUtc = now;
+            }
         }
     }
 

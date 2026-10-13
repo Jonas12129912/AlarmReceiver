@@ -10,7 +10,12 @@ namespace AlarmReceiver.Core.Services;
 /// Zustand, den Auslösung und Rücksetzung gemeinsam haben (z. B. „line:12“). Damit verwirft eine Rücksetzung
 /// noch verzögerte Auslösebenachrichtigungen; null = keine Verknüpfung.
 /// </param>
-public sealed record NotificationTarget(NotificationCategory Category, int? LineId = null, int? AreaId = null, string? ConditionKey = null)
+/// <param name="StillActive">
+/// Nur Rücksetzung: Der Zustand besteht trotz Rücksetzung fort (speichernde Linie bis zur Quittierung). Verzögerte
+/// Auslösebenachrichtigungen bleiben dann bestehen; die Rücksetzungsbenachrichtigung wird bis zu deren Versand zurückgehalten.
+/// </param>
+public sealed record NotificationTarget(NotificationCategory Category, int? LineId = null, int? AreaId = null, string? ConditionKey = null,
+    bool StillActive = false)
 {
     public static NotificationTarget ForLine(Line line) => new(NotificationCategory.Line, line.Id, ConditionKey: $"line:{line.Id}");
 
@@ -40,19 +45,26 @@ public static class NotificationPlanner
         if (!site.Enabled) return;
 
         // Rücksetzung vor Ablauf der Verzögerung: Auslösebenachrichtigung verwerfen, dann auch keine Rücksetzung melden.
+        // Besteht der Zustand fort (speichernde Linie), geht die Auslösung nach Ablauf der Verzögerung hinaus und die
+        // Rücksetzung folgt ihr.
         var suppressed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var delayed = new List<NotificationOutbox>();
         if (!activation && target.ConditionKey is { } key)
         {
             var stored = await db.Outbox
                 .Where(o => o.ConditionKey == key && o.SentUtc == null && !o.Abandoned && o.DelayedUntilUtc > nowUtc)
                 .ToListAsync(ct);
-            var pending = stored.Concat(db.Outbox.Local.Where(o => o.ConditionKey == key && o.SentUtc == null && !o.Abandoned
-                                                                   && o.DelayedUntilUtc > nowUtc && !stored.Contains(o)));
-            foreach (var o in pending)
+            delayed = [.. stored.Concat(db.Outbox.Local.Where(o => o.ConditionKey == key && o.SentUtc == null && !o.Abandoned
+                                                                   && o.DelayedUntilUtc > nowUtc && !stored.Contains(o)))];
+            if (!target.StillActive)
             {
-                o.Abandoned = true;
-                o.LastError = "Vor Ablauf der Verzögerung zurückgesetzt – nicht versendet.";
-                suppressed.Add(o.Recipient);
+                foreach (var o in delayed)
+                {
+                    o.Abandoned = true;
+                    o.LastError = "Vor Ablauf der Verzögerung zurückgesetzt – nicht versendet.";
+                    suppressed.Add(o.Recipient);
+                }
+                delayed.Clear();
             }
         }
 
@@ -91,9 +103,37 @@ public static class NotificationPlanner
                 NextAttemptUtc = due,
                 DelayedUntilUtc = delay > 0 ? due : null,
                 ConditionKey = target.ConditionKey,
-                HeldBy = activation ? null : await AlarmCollector.HoldingBatchAsync(db, site, ev, rule.Channel, recipient, ct),
+                HeldBy = activation ? null
+                    : delayed.Where(o => o.Channel == rule.Channel && string.Equals(o.Recipient, recipient, StringComparison.OrdinalIgnoreCase))
+                          .MaxBy(o => o.DelayedUntilUtc)
+                      ?? await AlarmCollector.HoldingBatchAsync(db, site, ev, rule.Channel, recipient, ct),
                 IsHtml = NotificationTemplates.IsHtml(rule.Channel),
             });
+        }
+    }
+
+    /// <summary>
+    /// Quittierung einer speichernden Linie, deren Rücksetzung schon eingegangen ist: Die Linie geht erst jetzt in Ruhe;
+    /// wie bei einer Rücksetzung vor Ablauf der Verzögerung entfallen die noch verzögerten Auslösebenachrichtigungen und
+    /// die ihnen folgenden, zurückgehaltenen Rücksetzungsbenachrichtigungen.
+    /// </summary>
+    public static async Task DiscardDelayedAsync(AlarmDbContext db, Line line, DateTime nowUtc, CancellationToken ct)
+    {
+        // Linie 0: je Störung eigener Zustandsschlüssel „line:{Id}:{Störung}“
+        var key = NotificationTarget.ForLine(line).ConditionKey!;
+        var prefix = key + ":";
+        var delayed = await db.Outbox
+            .Where(o => (o.ConditionKey == key || o.ConditionKey!.StartsWith(prefix)) && o.SentUtc == null && !o.Abandoned && o.DelayedUntilUtc > nowUtc)
+            .ToListAsync(ct);
+        if (delayed.Count == 0) return;
+        var ids = delayed.Select(o => o.Id).ToList();
+        var held = await db.Outbox
+            .Where(o => o.HeldByOutboxId != null && ids.Contains(o.HeldByOutboxId.Value) && o.SentUtc == null && !o.Abandoned)
+            .ToListAsync(ct);
+        foreach (var o in delayed.Concat(held))
+        {
+            o.Abandoned = true;
+            o.LastError = "Vor Ablauf der Verzögerung quittiert – nicht versendet.";
         }
     }
 

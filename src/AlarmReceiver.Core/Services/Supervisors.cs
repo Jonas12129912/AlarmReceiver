@@ -141,35 +141,64 @@ public sealed class ArmWindowMonitor(AlarmProcessor processor, TimeProvider time
         }
     }
 
+    /// <summary>Meldungen einer Zeitfensterverletzung (Beginn der aktuellen Verletzung).</summary>
+    private static readonly EventKind[] ViolationKinds =
+        [EventKind.ArmWindowNotArmed, EventKind.DisarmOutsideWindow, EventKind.ArmWindowNotDisarmed, EventKind.ArmedInsideDisarmWindow];
+
+    /// <summary>So weit wird höchstens zurückgeschaut, ob eine andauernde Verletzung zwischenzeitlich zulässig war.</summary>
+    public const int MaxLookbackDays = 14;
+
+    /// <summary>
+    /// Meldet Verletzungen und beendet sie, sobald der Zustand wieder zulässig ist (z. B. „nicht scharf geschaltet“ am
+    /// nächsten Morgen im Unscharf-Zeitfenster) – nur so wird die Verletzung am nächsten Abend erneut gemeldet und
+    /// signalisiert. War der Zustand seit Beginn der Verletzung zwischenzeitlich zulässig, ohne dass eine Prüfung in
+    /// diese Zeit fiel (Dienst angehalten), gilt die alte Verletzung als beendet und die jetzige als neue.
+    /// </summary>
     public static async Task CheckAsync(AlarmProcessor.WorkContext ctx)
     {
         // Nur Linien mit bekanntem Zustand prüfen, sonst würden neu angelegte Linien sofort als Verletzung gelten.
         var lines = await ctx.Db.Lines.Include(l => l.Site).ThenInclude(s => s!.Areas).Include(l => l.Area)
-            .Where(l => l.Type == LineType.ArmState && l.Enabled && l.LastChangeUtc != null && !l.ArmViolation
+            .Where(l => l.Type == LineType.ArmState && l.Enabled && l.LastChangeUtc != null
                         && l.Site!.Enabled && l.Site.Areas.Any(a => a.ArmMonitoringEnabled))
             .ToListAsync(ctx.Ct);
 
+        var nowLocal = TimeZoneInfo.ConvertTimeFromUtc(ctx.NowUtc, ctx.TimeZone);
         foreach (var line in lines)
         {
             var site = line.Site!;
-            if (await FindViolationAsync(ctx, site, line, armed: line.IsActive) is not { } v) continue;
+            var days = new DayCache(ctx.Db, site, ctx.Ct);
+            var v = await ViolationAtAsync(days, site, line, line.IsActive, nowLocal);
+            if (line.ArmViolation)
+            {
+                bool interrupted = v is not null && await PermittedSinceViolationAsync(ctx, days, site, line, nowLocal);
+                if (v is not null && !interrupted) continue; // dieselbe Verletzung dauert an
+                await AlarmProcessor.ClearArmViolationAsync(ctx, site, line, new AlarmEvent
+                {
+                    Details = interrupted
+                        ? "Zustand war zwischenzeitlich zulässig"
+                        : $"{(line.IsActive ? "Scharf" : "Unscharf")} jetzt zulässig",
+                });
+                if (v is null) continue;
+            }
+            else if (v is null) continue;
 
+            var (area, day) = v.Value;
             line.ArmViolation = true;
-            line.ArmViolationAreaId = v.Area.Id;
+            line.ArmViolationAreaId = area.Id;
             line.Unacknowledged = true;
             var e = ctx.AddEvent(new AlarmEvent
             {
                 Kind = line.IsActive ? EventKind.ArmWindowNotDisarmed : EventKind.ArmWindowNotArmed,
                 SiteId = site.Id,
                 SiteName = site.Name,
-                AreaName = v.Area.Label,
+                AreaName = area.Label,
                 LineNumber = line.Number,
                 LineType = line.Type,
                 ConfiguredText = line.Text,
-                Details = $"Zeitfenster heute: {v.Day}",
+                Details = $"Zeitfenster heute: {day}",
                 Severity = EventSeverity.ArmViolation,
             });
-            await ctx.NotifyAsync(site, e, NotificationTarget.ArmWindow(v.Area.Id, line.Id), activation: true);
+            await ctx.NotifyAsync(site, e, NotificationTarget.ArmWindow(area.Id, line.Id), activation: true);
             ctx.StateChanged = true;
         }
     }
@@ -178,19 +207,82 @@ public sealed class ArmWindowMonitor(AlarmProcessor processor, TimeProvider time
     /// Prüft den Zustand einer Scharf/Unscharf-Linie gegen die Zeitfenster ihrer Sicherungsbereiche (bereichsübergreifende
     /// Linien gegen alle Bereiche) und liefert die erste Verletzung. <paramref name="site"/> muss mit Bereichen geladen sein.
     /// </summary>
-    public static async Task<(ArmArea Area, DaySchedule Day)?> FindViolationAsync(AlarmProcessor.WorkContext ctx, Site site, Line line, bool armed)
+    public static Task<(ArmArea Area, DaySchedule Day)?> FindViolationAsync(AlarmProcessor.WorkContext ctx, Site site, Line line, bool armed) =>
+        ViolationAtAsync(new DayCache(ctx.Db, site, ctx.Ct), site, line, armed, TimeZoneInfo.ConvertTimeFromUtc(ctx.NowUtc, ctx.TimeZone));
+
+    private static IEnumerable<ArmArea> MonitoredAreas(Site site, Line line) =>
+        site.Areas.Where(a => a.ArmMonitoringEnabled && (line.AreaId is null || a.Id == line.AreaId)).OrderBy(a => a.Number);
+
+    /// <summary>Verletzung zur Ortszeit <paramref name="local"/>; eine über Mitternacht reichende Toleranz des Vor- bzw. Folgetags zählt mit.</summary>
+    private static async Task<(ArmArea Area, DaySchedule Day)?> ViolationAtAsync(DayCache days, Site site, Line line, bool armed, DateTime local)
     {
-        var local = TimeZoneInfo.ConvertTimeFromUtc(ctx.NowUtc, ctx.TimeZone);
+        var date = DateOnly.FromDateTime(local);
         var time = TimeOnly.FromDateTime(local);
-        var areas = site.Areas.Where(a => a.ArmMonitoringEnabled && (line.AreaId is null || a.Id == line.AreaId)).OrderBy(a => a.Number);
-        foreach (var area in areas)
+        foreach (var area in MonitoredAreas(site, line))
         {
-            var day = await ResolveAsync(ctx.Db, site, area, DateOnly.FromDateTime(local), ctx.Ct);
-            var tolerance = TimeSpan.FromMinutes(area.ArmMonitoringToleranceMinutes);
-            bool allowed = armed ? ArmScheduleResolver.ArmAllowed(day, time, tolerance) : ArmScheduleResolver.DisarmAllowed(day, time, tolerance);
+            var day = await days.GetAsync(area, date);
+            var tolerance = Tolerance(area);
+            bool allowed;
+            if (armed) allowed = ArmScheduleResolver.ArmAllowed(day, time, tolerance);
+            else
+            {
+                var t = time.ToTimeSpan();
+                var previous = t < tolerance ? await days.GetAsync(area, date.AddDays(-1)) : null;
+                var next = t >= TimeSpan.FromDays(1) - tolerance ? await days.GetAsync(area, date.AddDays(1)) : null;
+                allowed = ArmScheduleResolver.DisarmAllowed(day, time, tolerance, previous, next);
+            }
             if (!allowed) return (area, day);
         }
         return null;
+    }
+
+    private static TimeSpan Tolerance(ArmArea area) => TimeSpan.FromMinutes(Math.Max(0, area.ArmMonitoringToleranceMinutes));
+
+    /// <summary>
+    /// War der Zustand seit Beginn der aktuellen Verletzung (letzte Verletzungsmeldung der Linie) zu irgendeinem Zeitpunkt
+    /// zulässig? Geprüft werden die Zeitpunkte, an denen ein zulässiger Zeitraum beginnen kann: Tagesbeginn, Beginn des
+    /// Unscharf-Zeitfensters abzüglich Toleranz und Ende der Pflicht-Unscharfzeit abzüglich Toleranz.
+    /// </summary>
+    private static async Task<bool> PermittedSinceViolationAsync(AlarmProcessor.WorkContext ctx, DayCache days, Site site, Line line, DateTime nowLocal)
+    {
+        var sinceUtc = await ctx.Db.Events
+            .Where(e => e.SiteId == site.Id && e.LineNumber == line.Number && ViolationKinds.Contains(e.Kind))
+            .MaxAsync(e => (DateTime?)e.ReceivedUtc, ctx.Ct) ?? line.LastChangeUtc;
+        if (sinceUtc is null) return false;
+        var sinceLocal = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(sinceUtc.Value, DateTimeKind.Utc), ctx.TimeZone);
+        var lastDate = DateOnly.FromDateTime(nowLocal);
+        var firstDate = DateOnly.FromDateTime(sinceLocal);
+        if (lastDate.DayNumber - firstDate.DayNumber > MaxLookbackDays) firstDate = lastDate.AddDays(-MaxLookbackDays);
+
+        var candidates = new SortedSet<DateTime>();
+        for (var date = firstDate; date <= lastDate.AddDays(1); date = date.AddDays(1))
+        {
+            var start = date.ToDateTime(TimeOnly.MinValue);
+            candidates.Add(start);
+            foreach (var area in MonitoredAreas(site, line))
+            {
+                var day = await days.GetAsync(area, date);
+                var tolerance = Tolerance(area);
+                if (day.HasDisarmWindow) candidates.Add(start + day.DisarmFrom!.Value.ToTimeSpan() - tolerance);
+                if (day.HasMustDisarm) candidates.Add(start + day.MustDisarmUntil!.Value.ToTimeSpan() - tolerance);
+            }
+        }
+        foreach (var c in candidates.Where(c => c > sinceLocal && c < nowLocal))
+            if (await ViolationAtAsync(days, site, line, line.IsActive, c) is null) return true;
+        return false;
+    }
+
+    /// <summary>Zeitfenster je Bereich und Tag, innerhalb eines Prüflaufs nur einmal ermittelt.</summary>
+    private sealed class DayCache(Data.AlarmDbContext db, Site site, CancellationToken ct)
+    {
+        private readonly Dictionary<(int AreaId, DateOnly Date), DaySchedule> _days = [];
+
+        public async Task<DaySchedule> GetAsync(ArmArea area, DateOnly date)
+        {
+            if (!_days.TryGetValue((area.Id, date), out var day))
+                _days[(area.Id, date)] = day = await ResolveAsync(db, site, area, date, ct);
+            return day;
+        }
     }
 
     public static async Task<DaySchedule> ResolveAsync(Data.AlarmDbContext db, Site site, ArmArea area, DateOnly date, CancellationToken ct)

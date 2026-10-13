@@ -10,7 +10,8 @@ namespace AlarmReceiver.Core.Services;
 /// Sammelbenachrichtigung für Alarmmeldungen: Nach der ersten Auslösung wird <see cref="InitialWait"/> gewartet; jede
 /// weitere Alarmmeldung verlängert die Wartezeit um <see cref="Extension"/>, höchstens bis <see cref="MaxWait"/> nach der
 /// ersten Auslösung. Danach geht eine Benachrichtigung mit Zusammenfassung je Linientext und Liste aller Meldungen hinaus.
-/// Gesammelt wird je Objekt, Empfänger und Kanal; Meldungen nach dem Versand beginnen eine neue Sammlung.
+/// Gesammelt wird je Objekt, Empfänger und Kanal; Meldungen nach dem Versand bzw. nach einem fehlgeschlagenen
+/// Versandversuch beginnen eine neue Sammlung.
 /// </summary>
 public static class AlarmCollector
 {
@@ -59,6 +60,7 @@ public static class AlarmCollector
         var open = db.Outbox.Local.FirstOrDefault(o => Open(o, key, recipient, channel, limit))
                    ?? await db.Outbox.FirstOrDefaultAsync(o => o.ConditionKey == key && o.Recipient == recipient && o.Channel == channel
                                                               && o.SentUtc == null && !o.Abandoned && o.CollectStartUtc != null
+                                                              && o.Attempts == 0 && o.LastError == null
                                                               && o.NextAttemptUtc > limit, ct);
 
         var item = new Item(ev.ReceivedUtc, ev.LineNumber, ev.ConfiguredText, ev.TransmittedText);
@@ -92,9 +94,14 @@ public static class AlarmCollector
         open.IsHtml = NotificationTemplates.IsHtml(channel);
     }
 
+    /// <summary>
+    /// Sammlung, die noch verlängert werden darf. Nach dem ersten Versuch (auch „nicht eingerichtet“) nicht mehr: Sie
+    /// gehört dann zu den Nachrichten in Wiederholung, die der Versand jederzeit vorzeitig aufgreifen kann (z. B. sobald
+    /// der SMTP-Server wieder erreichbar ist) – eine während des Versands angehängte Meldung ginge sonst verloren.
+    /// </summary>
     private static bool Open(NotificationOutbox o, string key, string recipient, NotificationChannel channel, DateTime limit) =>
         o.ConditionKey == key && o.Recipient == recipient && o.Channel == channel && o.SentUtc == null && !o.Abandoned
-        && o.CollectStartUtc != null && o.NextAttemptUtc > limit;
+        && o.CollectStartUtc != null && o.Attempts == 0 && o.LastError == null && o.NextAttemptUtc > limit;
 
     private static List<Item> Deserialize(string? json) =>
         string.IsNullOrEmpty(json) ? [] : JsonSerializer.Deserialize<List<Item>>(json) ?? [];

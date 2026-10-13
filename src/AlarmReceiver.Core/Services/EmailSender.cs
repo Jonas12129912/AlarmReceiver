@@ -120,8 +120,8 @@ public sealed class EmailSender(
             await db.SaveChangesAsync(ct);
         }
         if (client.IsConnected) await client.DisconnectAsync(true, ct);
-        // zurückgehaltene Rücksetzungen der eben versendeten Sammelbenachrichtigungen sofort nachsenden
-        if (due.Any(o => o.SentUtc != null && o.CollectStartUtc != null)) Wake();
+        // zurückgehaltene Rücksetzungen der eben versendeten Sammel- bzw. verzögerten Benachrichtigungen sofort nachsenden
+        if (due.Any(o => o.SentUtc != null && (o.CollectStartUtc != null || o.DelayedUntilUtc != null))) Wake();
     }
 
     /// <summary>

@@ -76,13 +76,26 @@ public static class ArmScheduleResolver
         return s.HasDisarmWindow || s.HasMustDisarm ? s : s with { Mode = ArmWindowMode.Closed };
     }
 
-    /// <summary>Darf der Bereich zum Zeitpunkt <paramref name="time"/> unscharf sein?</summary>
-    public static bool DisarmAllowed(DaySchedule day, TimeOnly time, TimeSpan tolerance) => day.Mode switch
+    /// <summary>
+    /// Darf der Bereich zum Zeitpunkt <paramref name="time"/> unscharf sein? Reicht die Toleranz über Mitternacht hinaus
+    /// (z. B. scharf bis 23:55 mit 15 min Toleranz), gilt sie auch am Folgetag bzw. am Vortag, gleich welcher Plan dort
+    /// gilt; dafür <paramref name="previous"/> (Vortag) bzw. <paramref name="next"/> (Folgetag) angeben.
+    /// </summary>
+    public static bool DisarmAllowed(DaySchedule day, TimeOnly time, TimeSpan tolerance, DaySchedule? previous = null, DaySchedule? next = null)
     {
-        ArmWindowMode.Unmonitored => true,
-        ArmWindowMode.Closed => false,
-        _ => !day.HasDisarmWindow || Within(time, day.DisarmFrom!.Value, day.ArmBy!.Value, tolerance),
-    };
+        var t = time.ToTimeSpan();
+        var fullDay = TimeSpan.FromDays(1);
+        if (previous is { Mode: ArmWindowMode.Window, HasDisarmWindow: true } && t < previous.ArmBy!.Value.ToTimeSpan() + tolerance - fullDay)
+            return true;
+        if (next is { Mode: ArmWindowMode.Window, HasDisarmWindow: true } && t >= next.DisarmFrom!.Value.ToTimeSpan() - tolerance + fullDay)
+            return true;
+        return day.Mode switch
+        {
+            ArmWindowMode.Unmonitored => true,
+            ArmWindowMode.Closed => false,
+            _ => !day.HasDisarmWindow || Within(time, day.DisarmFrom!.Value, day.ArmBy!.Value, tolerance),
+        };
+    }
 
     /// <summary>Darf der Bereich zum Zeitpunkt <paramref name="time"/> scharf sein? Nur „muss unscharf“ verbietet das.</summary>
     public static bool ArmAllowed(DaySchedule day, TimeOnly time, TimeSpan tolerance)

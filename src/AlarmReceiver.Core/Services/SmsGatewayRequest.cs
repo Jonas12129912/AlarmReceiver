@@ -196,11 +196,15 @@ public static partial class SmsGatewayRequest
         return request;
     }
 
-    /// <summary>Anfrage als Text zur Anzeige (Testversand, Fehlermeldung); Passwort bzw. Token unkenntlich.</summary>
+    /// <summary>
+    /// Anfrage als Text zur Anzeige (Testversand, Fehlermeldung); Passwort bzw. Token unkenntlich. Die Adresse erscheint
+    /// so, wie sie aus der Vorlage entstand (<see cref="Uri.OriginalString"/>): <see cref="Uri.ToString"/> hebt die
+    /// Kodierung teilweise auf, ein Geheimnis wie „x y+z“ stünde dann in keiner der unkenntlich gemachten Formen da.
+    /// </summary>
     public static async Task<string> DescribeAsync(HttpRequestMessage request, string secret, CancellationToken ct)
     {
         var sb = new StringBuilder();
-        sb.Append(request.Method).Append(' ').AppendLine(request.RequestUri?.ToString());
+        sb.Append(request.Method).Append(' ').AppendLine(request.RequestUri?.OriginalString);
         foreach (var h in request.Headers)
             sb.Append(h.Key).Append(": ").AppendLine(h.Key == "Authorization" ? "Basic " + Masked : string.Join(", ", h.Value));
         if (request.Content is { } c)
@@ -211,9 +215,10 @@ public static partial class SmsGatewayRequest
         var text = sb.ToString().TrimEnd();
         if (secret.Length > 0)
         {
-            text = text.Replace(secret, Masked);
-            text = text.Replace(Uri.EscapeDataString(secret), Masked);
-            text = text.Replace(JsonEncode(secret), Masked);
+            // alle Formen, in denen Fill das Geheimnis einsetzt (roh, URL-kodiert, JSON); längste zuerst, damit keine Reste bleiben
+            var forms = new[] { secret, Uri.EscapeDataString(secret), JsonEncode(secret) }
+                .Where(f => f.Length > 0).Distinct().OrderByDescending(f => f.Length);
+            foreach (var form in forms) text = text.Replace(form, Masked);
         }
         return text;
     }

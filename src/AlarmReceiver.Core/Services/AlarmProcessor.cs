@@ -211,6 +211,8 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
                     l.ActiveConditions = null;
                     l.LastChangeUtc = ctx.NowUtc;
                     text += " (jetzt in Ruhe)";
+                    // erst jetzt in Ruhe: wie eine Rücksetzung vor Ablauf der Verzögerung
+                    await NotificationPlanner.DiscardDelayedAsync(ctx.Db, l, ctx.NowUtc, ctx.Ct);
                 }
                 else if (l.Type == LineType.ArmState) text += " (Zeitfensterverletzung)";
                 parts.Add(text);
@@ -425,6 +427,14 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
                 // Zustandsabgleich: unbekannte Linien und unveränderte Zustände nicht protokollieren.
                 if (line is null) continue;
                 bool newState = line.Type == LineType.ArmState ? s.Armed ?? s.Active : s.Active;
+                if (line.ResetPending && newState)
+                {
+                    // speichernde Linie, Rücksetzung eingegangen, Zentrale meldet sie wieder ausgelöst: Die Rücksetzung
+                    // gilt nicht mehr, sonst ginge die Linie mit der Quittierung in Ruhe (kein Eintrag, Zustand unverändert).
+                    line.ResetPending = false;
+                    ctx.StateChanged = true;
+                    continue;
+                }
                 if (line.LastChangeUtc is not null && line.IsActive == newState) continue;
                 if (line.ResetPending && !newState) continue; // speichernde Linie wartet auf die Quittierung
             }
@@ -466,10 +476,12 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
             {
                 ev.Kind = s.Active ? EventKind.LineActivated : EventKind.LineRestored;
                 ev.Severity = s.Active ? LineTypes.SeverityOf(line.Type) : EventSeverity.Normal;
+                bool held = false;
                 if (s.Active) Activate(line);
-                else if (Restore(line)) ev.Details = Truncate(Join(ev.Details, LatchedNote), 1000);
+                else if (held = Restore(line)) ev.Details = Truncate(Join(ev.Details, LatchedNote), 1000);
                 ctx.AddEvent(ev);
-                await ctx.NotifyAsync(site, ev, NotificationTarget.ForLine(line), s.Active);
+                // bleibt die speichernde Linie ausgelöst, gilt eine verzögerte Auslösebenachrichtigung weiter
+                await ctx.NotifyAsync(site, ev, NotificationTarget.ForLine(line) with { StillActive = held }, s.Active);
             }
         }
     }
@@ -505,7 +517,7 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
         ev.Severity = s.Active ? LineTypes.SeverityOf(line.Type) : EventSeverity.Normal;
         ctx.AddEvent(ev);
         // Je Störung eigener Zustand: die Rücksetzung einer Störung verwirft nicht die verzögerte Meldung einer anderen.
-        await ctx.NotifyAsync(site, ev, NotificationTarget.ForLine(line) with { ConditionKey = $"line:{line.Id}:{condition}" }, s.Active);
+        await ctx.NotifyAsync(site, ev, NotificationTarget.ForLine(line) with { ConditionKey = $"line:{line.Id}:{condition}", StillActive = held }, s.Active);
     }
 
     /// <summary>
@@ -573,18 +585,7 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
         if (line.ArmViolation)
         {
             if (!changed) return;
-            var area = site.Areas.FirstOrDefault(a => a.Id == line.ArmViolationAreaId);
-            line.ArmViolation = false;
-            line.ArmViolationAreaId = null;
-            line.Unacknowledged = false;
-            var cleared = create(EventKind.ArmWindowViolationCleared);
-            cleared.LineNumber = line.Number;
-            cleared.LineType = line.Type;
-            cleared.AreaName = area?.Label;
-            cleared.ConfiguredText = line.Text;
-            ctx.AddEvent(cleared);
-            if (area is not null)
-                await ctx.NotifyAsync(site, cleared, NotificationTarget.ArmWindow(area.Id, line.Id), activation: false);
+            await ClearArmViolationAsync(ctx, site, line, create(EventKind.ArmWindowViolationCleared));
         }
 
         if (await ArmWindowMonitor.FindViolationAsync(ctx, site, line, armed) is not { } v) return;
@@ -601,6 +602,29 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
         e.Severity = EventSeverity.ArmViolation;
         ctx.AddEvent(e);
         await ctx.NotifyAsync(site, e, NotificationTarget.ArmWindow(v.Area.Id, line.Id), activation: true);
+    }
+
+    /// <summary>
+    /// Beendet eine Zeitfensterverletzung (Zustandswechsel bzw. Zustand wieder zulässig); danach wird eine erneute
+    /// Verletzung wieder gemeldet und signalisiert. <paramref name="site"/> muss mit Bereichen geladen sein.
+    /// </summary>
+    internal static async Task ClearArmViolationAsync(WorkContext ctx, Site site, Line line, AlarmEvent cleared)
+    {
+        var area = site.Areas.FirstOrDefault(a => a.Id == line.ArmViolationAreaId);
+        line.ArmViolation = false;
+        line.ArmViolationAreaId = null;
+        line.Unacknowledged = false;
+        cleared.Kind = EventKind.ArmWindowViolationCleared;
+        cleared.SiteId = site.Id;
+        cleared.SiteName = site.Name;
+        cleared.LineNumber = line.Number;
+        cleared.LineType = line.Type;
+        cleared.AreaName = area?.Label;
+        cleared.ConfiguredText = line.Text;
+        ctx.AddEvent(cleared);
+        ctx.StateChanged = true;
+        if (area is not null)
+            await ctx.NotifyAsync(site, cleared, NotificationTarget.ArmWindow(area.Id, line.Id), activation: false);
     }
 
     private async Task HandleConnectionAsync(WorkContext ctx, ConnectionReport r)
@@ -625,7 +649,10 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
             ctx.StateChanged = true;
             if (path.Mode == ConnectionMode.Standing)
                 ctx.AddEvent(Base(EventKind.ConnectionEstablished, r.Details));
-            if (path.IsFailed)
+            // Nur eine Störung beheben, die die Verbindung tatsächlich behebt (Ausfall der stehenden Verbindung); fehlt
+            // die Testmeldung, bleibt der Weg gestört, bis eine Meldung eingeht – sonst meldete die Wegeüberwachung
+            // ihn Sekunden später erneut als gestört.
+            if (path.IsFailed && PathSupervisor.FailureReason(path, PrimaryFailedSince(site, path), ctx.NowUtc, StartedUtc) is null)
                 await RestorePathAsync(ctx, site, path, "Verbindung wieder aufgebaut");
             return;
         }
@@ -643,6 +670,12 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
             ctx.AddEvent(Base(EventKind.ConnectionClosed, string.IsNullOrEmpty(r.Details) ? text : $"{text}: {r.Details}"));
         }
     }
+
+    /// <summary>Ausfallbeginn des Primärwegs für die Überwachung des Sekundärwegs (wie <see cref="PathSupervisor"/>).</summary>
+    private static DateTime? PrimaryFailedSince(Site site, TransmissionPath path) =>
+        path.Role == PathRole.Secondary && site.Paths.FirstOrDefault(p => p.Role == PathRole.Primary && p.Enabled) is { IsFailed: true } primary
+            ? primary.FailedSinceUtc
+            : null;
 
     /// <remarks><paramref name="site"/> muss mit allen Wegen geladen sein (Erkennung des Gesamtausfalls).</remarks>
     internal static async Task RestorePathAsync(WorkContext ctx, Site site, TransmissionPath path, string reason)
