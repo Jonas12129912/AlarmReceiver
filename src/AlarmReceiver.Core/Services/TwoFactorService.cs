@@ -130,6 +130,10 @@ public sealed class TwoFactorService(IDbContextFactory<AlarmDbContext> dbFactory
     // Jeder Versuch wird vor der Prüfung gezählt, damit parallele Anfragen die Sperre nicht umgehen.
     private readonly AttemptThrottle<int> _failures = new(MaxFailures, LockDuration, MaxLockDuration, time);
 
+    // Prüfung und Verbrauch eines Codes je Benutzer nacheinander: sonst würde derselbe TOTP- bzw.
+    // Wiederherstellungscode bei gleichzeitigen Anfragen mehrfach angenommen.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<int, SemaphoreSlim> _verifyLocks = new();
+
     /// <summary>Restdauer einer Sperre nach zu vielen falschen Codes, null ohne Sperre.</summary>
     public TimeSpan? LockedFor(int userId) => _failures.LockedFor(userId);
 
@@ -139,6 +143,20 @@ public sealed class TwoFactorService(IDbContextFactory<AlarmDbContext> dbFactory
         var now = time.GetUtcNow();
         if (!_failures.TryBegin(userId)) return TwoFactorResult.Locked;
 
+        var gate = _verifyLocks.GetOrAdd(userId, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(ct);
+        try
+        {
+            return await VerifyCoreAsync(userId, code, actor, now, ct);
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    private async Task<TwoFactorResult> VerifyCoreAsync(int userId, string? code, AuditActor actor, DateTimeOffset now, CancellationToken ct)
+    {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var user = await db.Users.FindAsync([userId], ct);
         if (user is { Enabled: true, ProtectedTotpSecret: { } secret })

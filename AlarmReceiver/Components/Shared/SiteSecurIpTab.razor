@@ -84,7 +84,9 @@
     private bool _confirm, _saved;
 
     private string KeyState =>
-        Site.ProtectedMasterKey is not null ? "in Betrieb (MASTER_KEY vorhanden)"
+        Site.ProtectedMasterKey is not null && Site.ProtectedInitKey is not null
+            ? "MASTER_KEY vergeben, Erstinbetriebnahme läuft (INIT_KEY gilt bis zur ersten Anmeldung mit dem MASTER_KEY)"
+        : Site.ProtectedMasterKey is not null ? "in Betrieb (MASTER_KEY vorhanden)"
         : Site.ProtectedInitKey is not null ? "wartet auf Erstinbetriebnahme (INIT_KEY hinterlegt)"
         : "kein Schlüssel – INIT_KEY erzeugen";
 

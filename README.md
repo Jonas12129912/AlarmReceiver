@@ -363,6 +363,13 @@ Gilt für Windows und Linux:
   (keine aufgegebenen oder wiederholt fehlschlagenden E-Mails). HTTP 200 bei `Healthy`/`Degraded`, 503 bei
   `Unhealthy` – geeignet für externe Überwachung. Die Antwort enthält nur Zustände und Zähler, keine Objektdaten.
   Je IP-Adresse höchstens 60 Abfragen pro Minute (danach 429); das Ergebnis der Verarbeitungsprüfung gilt 5 s.
+- **Verbindungsgrenzen der Empfangsmodule** (`Modules:Vds2465` bzw. `Modules:SecurIp`): Noch nicht angemeldete
+  Verbindungen haben ein eigenes Kontingent (`MaxUnidentifiedConnections`, Standard 250) und eine Grenze je
+  Absender-IP (`MaxUnidentifiedConnectionsPerAddress`, Standard 20); wer sich nicht innerhalb von
+  `UnidentifiedTimeoutSeconds` anmeldet (S2 30 s, SecurIP 60 s), wird getrennt, bei S2 außerdem nach
+  `UnidentifiedMaxTelegrams` (30) Telegrammen ohne Identifikation. Angemeldete ÜE werden davon nicht verdrängt;
+  `MaxConnections` (1000) begrenzt alle Verbindungen eines Moduls. Liegen viele ÜE hinter einer gemeinsamen
+  öffentlichen IP (NAT), die sich gleichzeitig neu verbinden, die Grenze je IP erhöhen.
 - **Datenbanksicherung bei Updates:** Stehen beim Start Datenbankmigrationen an, wird die Datenbank vorher nach
   `<Datenverzeichnis>/backups/vor-migration-<Zeit>-<Migration>.db` gesichert; schlägt das fehl, startet der Dienst
   nicht. Diese Sicherungen werden nicht automatisch gelöscht.

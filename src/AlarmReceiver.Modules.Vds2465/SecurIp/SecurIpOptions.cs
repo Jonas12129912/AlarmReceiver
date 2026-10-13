@@ -43,4 +43,23 @@ public sealed class SecurIpOptions
 
     /// <summary>Max. gleichzeitige Verbindungen.</summary>
     public int MaxConnections { get; set; } = 1000;
+
+    /// <summary>Max. gleichzeitige, noch nicht angemeldete Verbindungen (eigenes Kontingent).</summary>
+    public int MaxUnidentifiedConnections { get; set; } = 250;
+
+    /// <summary>Max. gleichzeitige, noch nicht angemeldete Verbindungen je Absender-IP-Adresse.</summary>
+    public int MaxUnidentifiedConnectionsPerAddress { get; set; } = 20;
+
+    /// <summary>
+    /// Höchstdauer bis zur vollständigen Anmeldung (Sync, Verzögerung, SESSION_KEY, Uhrzeit); danach Abbau. Länger
+    /// als bei S2, weil Sync-Wartezeit, Verzögerung und Schlüsselwechsel mit Wiederholungen zusammenkommen.
+    /// </summary>
+    public int UnidentifiedTimeoutSeconds { get; set; } = 60;
+
+    internal TcpConnectionLimits ConnectionLimits => new()
+    {
+        MaxUnidentified = Math.Max(1, MaxUnidentifiedConnections),
+        MaxUnidentifiedPerAddress = Math.Max(1, MaxUnidentifiedConnectionsPerAddress),
+        UnidentifiedTimeout = TimeSpan.FromSeconds(Math.Max(1, UnidentifiedTimeoutSeconds)),
+    };
 }

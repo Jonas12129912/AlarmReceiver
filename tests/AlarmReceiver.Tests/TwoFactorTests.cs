@@ -137,6 +137,20 @@ public sealed class TwoFactorTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_code_is_accepted_only_once_even_by_parallel_requests()
+    {
+        var id = await AddUserAsync();
+        var (secret, codes) = await EnableAsync(id);
+
+        var code = CodeAt(secret);
+        var totp = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(() => _service.VerifyAsync(id, code, _actor))));
+        Assert.Single(totp, r => r == TwoFactorResult.Ok);
+
+        var recovery = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(() => _service.VerifyAsync(id, codes[0], _actor))));
+        Assert.Single(recovery, r => r == TwoFactorResult.OkRecoveryCode);
+    }
+
+    [Fact]
     public async Task A_code_is_accepted_once_and_only_within_one_step_of_the_clock()
     {
         var id = await AddUserAsync();

@@ -16,7 +16,7 @@ public sealed class SecurIpModule(
     ILoggerFactory loggerFactory,
     TimeProvider time,
     AlarmReceiver.Core.Services.TelegramTrace? trace = null)
-    : TcpReceiverModule(core, loggerFactory.CreateLogger<SecurIpModule>(), options.Value.MaxConnections)
+    : TcpReceiverModule(core, loggerFactory.CreateLogger<SecurIpModule>(), options.Value.MaxConnections, options.Value.ConnectionLimits)
 {
     public const string ModuleId = "vds-securip";
 
