@@ -184,13 +184,17 @@ public static class VdsRecords
         return bytes;
     }
 
-    /// <summary>Datum/Uhrzeit (binär): Jahr%100, Jahrhundert, Monat, Tag, Stunde, Minute[, Sekunde].</summary>
+    /// <summary>
+    /// Datum/Uhrzeit (binär): Jahr%100, Jahrhundert, Monat, Tag, Stunde, Minute[, Sekunde]. Unplausible Werte
+    /// (Jahr außerhalb 2000–2199, Jahr%100 &gt; 99, ungültiges Datum) ergeben null.
+    /// </summary>
     public static DateTime? DecodeDateTime(byte[] d)
     {
-        if (d.Length < 6) return null;
+        if (d.Length < 6 || d[0] > 99) return null;
         try
         {
             int year = d[1] * 100 + d[0];
+            if (year is < 2000 or > 2199) return null;
             return new DateTime(year, d[2], d[3], d[4], d[5], d.Length >= 7 ? d[6] : 0, DateTimeKind.Unspecified);
         }
         catch (ArgumentOutOfRangeException)

@@ -49,6 +49,11 @@ internal sealed class ReceiverSession(
     private string? _closeDetails;
     private bool _faulted;
     private byte[]? _key;
+    /// <summary>Schlüsselnummer der SYNC-Response; -1 bis zur Synchronisation. Danach ist jede Abweichung ein Protokollfehler.</summary>
+    private volatile int _syncKeyNumber = -1;
+    /// <summary>Noch zu sendende Quittungen/Antworten, die nicht mehr in das letzte Telegramm passten.</summary>
+    private readonly Queue<VdsRecord> _pendingReplies = new();
+    private int _unidentifiedTelegrams;
 
     public Guid Id { get; } = Guid.NewGuid();
     public string Remote { get; } = client.Client.RemoteEndPoint?.ToString() ?? "?";
@@ -113,7 +118,8 @@ internal sealed class ReceiverSession(
         }
         catch (Exception ex) when (ex is IOException or SocketException or ChannelClosedException or ObjectDisposedException)
         {
-            _closeDetails = ex.InnerException?.Message ?? ex.Message;
+            // Nach regulärem Ende (z. B. Satztyp FF) bleibt der bereits gesetzte Grund erhalten.
+            _closeDetails ??= ex.InnerException?.Message ?? ex.Message;
             logger.LogInformation("VdS {Remote}: Verbindung beendet: {Message}", Remote, _closeDetails);
         }
         catch (Exception ex)
@@ -149,8 +155,9 @@ internal sealed class ReceiverSession(
                 if (raw is null) break;
                 var (keyNumber, block) = raw.Value;
                 LastTrafficUtc = time.GetUtcNow().UtcDateTime;
-                if (keyNumber != 0 && KeyNumber == 0 && SelectKeyByTrial(keyNumber, block) is { } first)
+                if (keyNumber != 0 && KeyNumber == 0 && _syncKeyNumber < 0 && SelectKeyByTrial(keyNumber, block) is { } first)
                 {
+                    _syncKeyNumber = keyNumber;
                     TraceLine("<-", Describe(first));
                     await _incoming.Writer.WriteAsync(first, ct);
                     continue;
@@ -167,6 +174,9 @@ internal sealed class ReceiverSession(
                     TraceLine("!!", $"Schlüssel {keyNumber}: {ex.Message} {hint} Block {Convert.ToHexString(block)}");
                     throw new S2FrameException($"{ex.Message} {hint}".Trim());
                 }
+                // Die SYNC-Response legt die Schlüsselnummer der Verbindung fest (gleiche Bedingung wie im Protokollablauf).
+                if (_syncKeyNumber < 0 && frame.Ik == Ik.SyncResponse && frame.Rc == unchecked(_myTc + 1))
+                    _syncKeyNumber = keyNumber;
                 logger.LogTrace("VdS {Remote} <- {Ik} TC={Tc:X8} RC={Rc:X8}", Remote, frame.Ik, frame.Tc, frame.Rc);
                 TraceLine("<-", Describe(frame));
                 await _incoming.Writer.WriteAsync(frame, ct);
@@ -181,15 +191,19 @@ internal sealed class ReceiverSession(
 
     private byte[]? ResolveKey(ushort keyNumber)
     {
-        if (keyNumber == 0) return null;
+        // Nach der Synchronisation ist jede Abweichung ein Protokollfehler – auch der Wechsel zwischen
+        // verschlüsselt und unverschlüsselt (0 ↔ ≠ 0), da sonst die Prüfungen bei der Anmeldung umgangen würden.
+        if (_syncKeyNumber >= 0 && keyNumber != _syncKeyNumber)
+            throw new ProtocolViolationException($"Schlüsselnummer wechselt innerhalb der Verbindung ({_syncKeyNumber} → {keyNumber}).");
         if (KeyNumber != 0)
         {
             return keyNumber == KeyNumber
                 ? _key
                 : throw new ProtocolViolationException($"Schlüsselnummer wechselt innerhalb der Verbindung ({KeyNumber} → {keyNumber}).");
         }
+        if (keyNumber == 0) return null;
 
-        var candidates = core.FindByKeyNumber(keyNumber, Role);
+        var candidates = KeyCandidates(keyNumber);
         if (candidates.Count == 0)
             throw new UnknownKeyException($"Unbekannte Schlüsselnummer {keyNumber} von {Remote}.");
         var match = candidates[0];
@@ -199,6 +213,13 @@ internal sealed class ReceiverSession(
         UseKey(keyNumber, match);
         return _key;
     }
+
+    /// <summary>
+    /// Schlüsselnummern gehören zu einem Übertragungsweg: berücksichtigt werden nur Wege der Rolle dieser
+    /// Verbindung (Empfangsport), damit Freigabe, Betriebsart und Abfragezyklus des richtigen Wegs gelten.
+    /// </summary>
+    private List<(TransmitterConfig Transmitter, PathConfig Path)> KeyCandidates(ushort keyNumber) =>
+        core.FindByKeyNumber(keyNumber, Role).Where(c => c.Path.Role == Role).ToList();
 
     private void UseKey(ushort keyNumber, (TransmitterConfig Transmitter, PathConfig Path) match)
     {
@@ -215,7 +236,7 @@ internal sealed class ReceiverSession(
     /// </summary>
     private S2Frame? SelectKeyByTrial(ushort keyNumber, byte[] block)
     {
-        var candidates = core.FindByKeyNumber(keyNumber, Role).Where(c => c.Path.Key is { Length: 16 }).ToList();
+        var candidates = KeyCandidates(keyNumber).Where(c => c.Path.Key is { Length: 16 }).ToList();
         if (candidates.Count <= 1) return null;
 
         foreach (var c in candidates)
@@ -288,6 +309,11 @@ internal sealed class ReceiverSession(
 
             while (true)
             {
+                // Nicht identifizierte Gegenstellen dürfen die Verbindung nicht beliebig lange halten.
+                if (Transmitter is null && ++_unidentifiedTelegrams > options.UnidentifiedMaxTelegrams)
+                    throw new ProtocolViolationException(
+                        $"ÜE nach {options.UnidentifiedMaxTelegrams} Telegrammen nicht identifiziert – Verbindung beendet.");
+
                 var result = await HandleAsync(frame, ct);
                 dataExchanged |= result.HadData;
 
@@ -300,9 +326,11 @@ internal sealed class ReceiverSession(
                     TraceLine("··", "Satztyp FF der ÜE bei stehender Verbindung – Verbindung bleibt bestehen");
                 }
 
+                EnqueueReplies(result.Replies);
+
                 if (result.EndRequested)
                 {
-                    if (releaseSent)
+                    if (releaseSent && _pendingReplies.Count == 0)
                     {
                         // ÜE bestätigt unsere Trennfreigabe – Abbau erfolgt durch die ÜE.
                         _closeDetails = "Bedarfsgesteuerte Verbindung beendet (Satztyp FF bestätigt).";
@@ -310,12 +338,25 @@ internal sealed class ReceiverSession(
                         return;
                     }
 
-                    // ÜE benötigt die Verbindung nicht mehr – mit FF bestätigen, Abbau durch die ÜE (VdS 2465 8.2.32).
-                    result.Replies.Add(new VdsRecord(RecordType.EndOfConnection, []));
-                    await SendAsync(NewFrame(Ik.Data, VdsRecords.Build(result.Replies)), ct);
-                    _closeDetails = "Verbindung von der ÜE nicht mehr benötigt (Satztyp FF).";
-                    await ReceiveAsync(TimeSpan.FromSeconds(options.ResponseTimeoutSeconds), ct);
-                    return;
+                    if (PendingRepliesFit(reserve: 2))
+                    {
+                        // ÜE benötigt die Verbindung nicht mehr – offene Quittungen mit FF bestätigen, Abbau durch
+                        // die ÜE (VdS 2465 8.2.32). Gilt auch, wenn die ÜE auf unsere Trennfreigabe noch neue
+                        // Meldungen mit FF schickt (Telenot comXline) – ohne Quittung würde sie diese wiederholen.
+                        var payload = VdsRecords.Build([.. TakePendingReplies(), new VdsRecord(RecordType.EndOfConnection, [])]);
+                        await SendAsync(NewFrame(Ik.Data, payload), ct);
+                        _closeDetails = releaseSent
+                            ? "Bedarfsgesteuerte Verbindung beendet (Satztyp FF bestätigt)."
+                            : "Verbindung von der ÜE nicht mehr benötigt (Satztyp FF).";
+                        await ReceiveAsync(TimeSpan.FromSeconds(options.ResponseTimeoutSeconds), ct);
+                        return;
+                    }
+
+                    // Quittungen passen nicht in ein Telegramm: zuerst ohne FF quittieren, die Trennfreigabe
+                    // folgt nach der letzten Quittung.
+                    releaseSent = false;
+                    next = NewFrame(Ik.Data, VdsRecords.Build(TakePendingReplies()));
+                    break;
                 }
 
                 if (result.ReplyIk is { } replyIk)
@@ -323,10 +364,12 @@ internal sealed class ReceiverSession(
                     next = NewFrame(replyIk, []);
                     break;
                 }
-                if (result.Replies.Count > 0)
+                if (_pendingReplies.Count > 0)
                 {
-                    // Quittung unmittelbar als nächstes Telegramm (Fenstergröße 1)
-                    next = NewFrame(Ik.Data, VdsRecords.Build(result.Replies));
+                    // Quittung unmittelbar als nächstes Telegramm (Fenstergröße 1). Hat die ÜE nach unserer
+                    // Trennfreigabe noch Daten gesendet, wird nach den Quittungen erneut freigegeben.
+                    releaseSent = false;
+                    next = NewFrame(Ik.Data, VdsRecords.Build(TakePendingReplies()));
                     break;
                 }
 
@@ -363,6 +406,42 @@ internal sealed class ReceiverSession(
         : TimeSpan.FromMilliseconds(options.OnDemandPollMilliseconds);
 
     private S2Frame NewFrame(Ik ik, byte[] payload) => new(KeyNumber, unchecked(_myTc + 1), unchecked(_peerTc + 1), ik, payload);
+
+    /// <summary>Antworten in aufsteigender Satztyp-Reihenfolge (VdS 2465 8.4) einreihen; gleiche Satztypen behalten ihre Folge.</summary>
+    private void EnqueueReplies(List<VdsRecord> replies)
+    {
+        foreach (var r in replies.OrderBy(r => r.Type))
+            _pendingReplies.Enqueue(r);
+    }
+
+    private bool PendingRepliesFit(int reserve) =>
+        _pendingReplies.Sum(r => r.Data.Length + 2) + reserve <= S2Frame.MaxPayload;
+
+    /// <summary>
+    /// Entnimmt so viele Antworten, wie in ein Telegramm passen (max. 255 Byte Nutzdaten); der Rest folgt in
+    /// den nächsten Telegrammen. So scheitert das Senden nie an der Länge – auch nicht nach dem Speichern.
+    /// </summary>
+    private List<VdsRecord> TakePendingReplies()
+    {
+        var chunk = new List<VdsRecord>();
+        int size = 0;
+        while (_pendingReplies.TryPeek(out var r))
+        {
+            int length = r.Data.Length + 2;
+            if (length > S2Frame.MaxPayload)
+            {
+                _pendingReplies.Dequeue();
+                logger.LogWarning("VdS {Remote}: Antwortsatz {Type:X2}H zu lang ({Length} Byte) – verworfen", Remote, r.Type, length);
+                continue;
+            }
+            if (size + length > S2Frame.MaxPayload) break;
+            chunk.Add(_pendingReplies.Dequeue());
+            size += length;
+        }
+        if (_pendingReplies.Count > 0)
+            TraceLine("··", $"Antwort zu lang für ein Telegramm – {_pendingReplies.Count} Sätze folgen im nächsten Telegramm");
+        return chunk;
+    }
 
     private async Task SendAsync(S2Frame frame, CancellationToken ct)
     {
@@ -496,6 +575,8 @@ internal sealed class ReceiverSession(
         bool test = false;
         var messages = new List<VdsMessage>();
         var blockStates = new List<(int Line, bool Active)>();
+        var answeredRequests = new HashSet<byte>();
+        bool unknownTypeReported = false;
 
         foreach (var r in records)
         {
@@ -517,14 +598,20 @@ internal sealed class ReceiverSession(
                     blockStates.AddRange(BlockStatus.Inputs(r));
                     break;
                 case RecordType.Request:
-                    result.Replies.Add(AnswerRequest(r));
+                    // Je angefragtem Satztyp nur eine Antwort
+                    if (answeredRequests.Add(RequestedType(r)))
+                        result.Replies.Add(AnswerRequest(r));
                     break;
                 case RecordType.Error:
                     logger.LogWarning("VdS {Remote}: Fehlersatz der ÜE {Data}", Remote, Convert.ToHexString(r.Data));
                     break;
                 default:
-                    if (!RecordType.IsKnown(r.Type))
+                    // Unbekannte Satztypen: ein Fehlersatz je Telegramm genügt (nennt den ersten unbekannten Typ)
+                    if (!RecordType.IsKnown(r.Type) && !unknownTypeReported)
+                    {
+                        unknownTypeReported = true;
                         result.Replies.Add(new VdsRecord(RecordType.Error, [0x00, ErrorCode.UnknownRecordType, r.Type]));
+                    }
                     break;
             }
         }
@@ -576,7 +663,13 @@ internal sealed class ReceiverSession(
             IsInformation: m.IsInformation)).ToList();
         signals.AddRange(blockStates.Select(b => new LineSignal(b.Line, b.Active, null, null, "Blockstatus", StatusOnly: true)));
 
-        DateTimeOffset? txTime = stamp is { } s ? new DateTimeOffset(s, TimeZoneInfo.Local.GetUtcOffset(s)) : null;
+        DateTimeOffset? txTime = null;
+        if (stamp is { } s)
+        {
+            // Zeitstempel am Rand des darstellbaren Bereichs (UTC vor Jahr 1 bzw. nach 9999) verwerfen statt abbrechen
+            try { txTime = new DateTimeOffset(s, TimeZoneInfo.Local.GetUtcOffset(s)); }
+            catch (ArgumentException) { txTime = null; }
+        }
 
         try
         {
@@ -597,14 +690,15 @@ internal sealed class ReceiverSession(
             result.Replies.Add(new VdsRecord(RecordType.TestAcknowledge, []));
             result.Replies.Add(VdsRecords.EncodeDateTime(time.GetLocalNow().DateTime));
         }
-        // Sätze in aufsteigender Reihenfolge (VdS 2465 8.4)
-        result.Replies.Sort((a, b) => a.Type.CompareTo(b.Type));
+        // Sortierung in aufsteigender Satztyp-Reihenfolge (VdS 2465 8.4) beim Einreihen (EnqueueReplies)
     }
+
+    private static byte RequestedType(VdsRecord request) => request.Data.Length > 0 ? request.Data[^1] : (byte)0;
 
     /// <summary>Abfrage (Satztyp 10H) der ÜE beantworten: unterstützte Satztypen, sonst „nicht erfüllbar“.</summary>
     private static VdsRecord AnswerRequest(VdsRecord request)
     {
-        byte requested = request.Data.Length > 0 ? request.Data[^1] : (byte)0;
+        byte requested = RequestedType(request);
         return requested == RecordType.SupportedTypes
             ? new VdsRecord(RecordType.SupportedTypes, [0x00, .. RecordType.SupportedByReceiver])
             : new VdsRecord(RecordType.Error, [0x00, ErrorCode.NotPossible]);

@@ -18,7 +18,7 @@ public sealed class Vds2465Module(
     ILoggerFactory loggerFactory,
     TimeProvider time,
     AlarmReceiver.Core.Services.TelegramTrace? trace = null)
-    : TcpReceiverModule(core, loggerFactory.CreateLogger<Vds2465Module>(), options.Value.MaxConnections)
+    : TcpReceiverModule(core, loggerFactory.CreateLogger<Vds2465Module>(), options.Value.MaxConnections, options.Value.ConnectionLimits)
 {
     public const string ModuleId = "vds2465";
 

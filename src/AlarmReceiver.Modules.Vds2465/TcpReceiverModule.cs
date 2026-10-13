@@ -20,14 +20,35 @@ public interface ITcpReceiverSession
 }
 
 /// <summary>
+/// Grenzen für noch nicht identifizierte Verbindungen (vor dem Aufruf von onIdentified). Schützt die
+/// Verbindungsplätze vor Gegenstellen, die sich nie anmelden: eigenes, kleineres Kontingent, Begrenzung
+/// je Absenderadresse und Höchstdauer bis zur Identifikation.
+/// </summary>
+public sealed record TcpConnectionLimits
+{
+    /// <summary>Max. gleichzeitige nicht identifizierte Verbindungen je Modul.</summary>
+    public int MaxUnidentified { get; init; } = 250;
+
+    /// <summary>Max. gleichzeitige nicht identifizierte Verbindungen je Absender-IP-Adresse.</summary>
+    public int MaxUnidentifiedPerAddress { get; init; } = 20;
+
+    /// <summary>Höchstdauer bis zur Identifikation; danach wird die Verbindung beendet.</summary>
+    public TimeSpan UnidentifiedTimeout { get; init; } = TimeSpan.FromSeconds(30);
+}
+
+/// <summary>
 /// Gemeinsame Grundlage der TCP-Empfangsmodule: öffnet die konfigurierten Empfangsports, nimmt Verbindungen an
 /// und verwaltet die Sitzungen. Die Rolle (Primär-/Sekundärweg) ergibt sich aus dem Empfangsport.
 /// </summary>
-public abstract class TcpReceiverModule(IAlarmCore core, ILogger logger, int maxConnections) : IReceiverModule
+public abstract class TcpReceiverModule(IAlarmCore core, ILogger logger, int maxConnections, TcpConnectionLimits? limits = null) : IReceiverModule
 {
     private readonly ConcurrentDictionary<Guid, ITcpReceiverSession> _sessions = new();
     private readonly ConcurrentDictionary<Guid, Task> _sessionTasks = new();
     private readonly ConcurrentDictionary<Guid, ITcpReceiverSession> _identified = new();
+    /// <summary>Noch nicht identifizierte Sitzungen mit Absenderadresse (Zugriff unter <see cref="_gate"/>).</summary>
+    private readonly Dictionary<Guid, IPAddress> _unidentified = [];
+    private readonly Lock _gate = new();
+    private readonly TcpConnectionLimits _limits = limits ?? new TcpConnectionLimits();
     private readonly List<TcpListener> _listeners = [];
     private readonly List<Task> _acceptLoops = [];
     private CancellationTokenSource? _cts;
@@ -134,37 +155,84 @@ public abstract class TcpReceiverModule(IAlarmCore core, ILogger logger, int max
                 continue;
             }
 
-            if (_sessions.Count >= maxConnections)
+            var address = RemoteAddress(client);
+            ITcpReceiverSession session;
+            lock (_gate)
             {
-                logger.LogWarning("{Module}: max. Verbindungsanzahl erreicht, {Remote} abgewiesen", DisplayName, client.Client.RemoteEndPoint);
-                client.Dispose();
-                continue;
+                var rejection = Admission(address);
+                if (rejection is not null)
+                {
+                    logger.LogWarning("{Module}: {Reason}, {Remote} abgewiesen", DisplayName, rejection, client.Client.RemoteEndPoint);
+                    client.Dispose();
+                    continue;
+                }
+                session = CreateSession(client, ep, OnIdentified);
+                _sessions[session.Id] = session;
+                _unidentified[session.Id] = address;
             }
-
-            var session = CreateSession(client, ep, OnIdentified);
-            _sessions[session.Id] = session;
             logger.LogDebug("{Module}: Verbindung von {Remote} auf Port {Port}", DisplayName, session.Remote, ep.Port);
+
+            // Erst registrieren, dann starten – sonst könnte eine sofort endende Sitzung ihren Eintrag
+            // entfernen, bevor er angelegt ist.
+            var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             _sessionTasks[session.Id] = Task.Run(async () =>
             {
+                await start.Task;
+                using var unidentifiedTimer = new CancellationTokenSource(_limits.UnidentifiedTimeout);
+                using var registration = unidentifiedTimer.Token.Register(() => AbortIfUnidentified(session));
                 try { await session.RunAsync(ct); }
                 finally
                 {
                     _sessions.TryRemove(session.Id, out _);
                     _identified.TryRemove(session.Id, out _);
+                    lock (_gate) _unidentified.Remove(session.Id);
                     _sessionTasks.TryRemove(session.Id, out _);
                 }
             }, CancellationToken.None);
+            start.SetResult();
         }
     }
 
-    /// <summary>Eine ÜE hat je Weg nur eine Verbindung – ältere Verbindungen werden beendet.</summary>
+    /// <summary>Zulassungsprüfung einer neuen Verbindung (unter <see cref="_gate"/>); null = zulassen.</summary>
+    private string? Admission(IPAddress address)
+    {
+        if (_sessions.Count >= maxConnections)
+            return "max. Verbindungsanzahl erreicht";
+        if (_unidentified.Count >= _limits.MaxUnidentified)
+            return $"max. Anzahl nicht identifizierter Verbindungen ({_limits.MaxUnidentified}) erreicht";
+        if (_unidentified.Values.Count(a => a.Equals(address)) >= _limits.MaxUnidentifiedPerAddress)
+            return $"max. Anzahl nicht identifizierter Verbindungen je Adresse ({_limits.MaxUnidentifiedPerAddress}) erreicht";
+        return null;
+    }
+
+    private static IPAddress RemoteAddress(TcpClient client)
+    {
+        var address = (client.Client.RemoteEndPoint as IPEndPoint)?.Address ?? IPAddress.None;
+        return address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
+    }
+
+    private void AbortIfUnidentified(ITcpReceiverSession session)
+    {
+        bool pending;
+        lock (_gate) pending = _unidentified.ContainsKey(session.Id);
+        if (!pending) return;
+        logger.LogWarning("{Module}: {Remote} hat sich nicht innerhalb von {Seconds:0} s identifiziert – Verbindung beendet",
+            DisplayName, session.Remote, _limits.UnidentifiedTimeout.TotalSeconds);
+        session.Abort($"Keine Identifikation innerhalb von {_limits.UnidentifiedTimeout.TotalSeconds:0} s.");
+    }
+
     /// <summary>Besteht für das Objekt eine angemeldete Verbindung auf dem Primärweg?</summary>
     protected bool HasPrimaryConnection(int siteId) =>
         _identified.Values.Any(s => s.Role == PathRole.Primary && s.Transmitter?.SiteId == siteId);
 
+    /// <summary>
+    /// Die Sitzung hat sich identifiziert: aus dem Kontingent der nicht identifizierten Verbindungen nehmen.
+    /// Eine ÜE hat je Weg nur eine Verbindung – ältere Verbindungen werden beendet.
+    /// </summary>
     private void OnIdentified(ITcpReceiverSession session)
     {
         _identified[session.Id] = session;
+        lock (_gate) _unidentified.Remove(session.Id);
         foreach (var other in _sessions.Values)
         {
             if (other.Id != session.Id && other.Role == session.Role && other.Transmitter?.SiteId == session.Transmitter?.SiteId)

@@ -28,4 +28,23 @@ public sealed class Vds2465Options
 
     /// <summary>Max. gleichzeitige Verbindungen je Modul.</summary>
     public int MaxConnections { get; set; } = 1000;
+
+    /// <summary>Max. gleichzeitige, noch nicht identifizierte Verbindungen je Modul (eigenes Kontingent).</summary>
+    public int MaxUnidentifiedConnections { get; set; } = 250;
+
+    /// <summary>Max. gleichzeitige, noch nicht identifizierte Verbindungen je Absender-IP-Adresse.</summary>
+    public int MaxUnidentifiedConnectionsPerAddress { get; set; } = 20;
+
+    /// <summary>Höchstdauer bis zur Identifikation der ÜE (Identnummer bzw. Schlüsselnummer); danach Abbau.</summary>
+    public int UnidentifiedTimeoutSeconds { get; set; } = 30;
+
+    /// <summary>Max. Anzahl empfangener Telegramme nach der Synchronisation, solange die ÜE nicht identifiziert ist.</summary>
+    public int UnidentifiedMaxTelegrams { get; set; } = 30;
+
+    internal TcpConnectionLimits ConnectionLimits => new()
+    {
+        MaxUnidentified = Math.Max(1, MaxUnidentifiedConnections),
+        MaxUnidentifiedPerAddress = Math.Max(1, MaxUnidentifiedConnectionsPerAddress),
+        UnidentifiedTimeout = TimeSpan.FromSeconds(Math.Max(1, UnidentifiedTimeoutSeconds)),
+    };
 }

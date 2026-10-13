@@ -113,6 +113,19 @@ public class ProtocolTests
         Assert.Equal(t, VdsRecords.DecodeDateTime(VdsRecords.EncodeDateTime(t).Data));
     }
 
+    /// <summary>Unplausible Zeitstempel (Bereichsrand, Jahr%100 &gt; 99, ungültiges Datum) ergeben null statt einer Ausnahme.</summary>
+    [Theory]
+    [InlineData("0100010100 1E")]   // Jahr 1 – in UTC ggf. vor Jahr 1
+    [InlineData("6363010100 00")]   // Jahr 9999 (99 + 99·100)
+    [InlineData("1A00010100 00")]   // Jahrhundert 0
+    [InlineData("6414010100 00")]   // Jahr%100 = 100
+    [InlineData("1A140D0100 00")]   // Monat 13
+    [InlineData("1A14")]            // zu kurz
+    public void Implausible_date_time_record_is_ignored(string hex)
+    {
+        Assert.Null(VdsRecords.DecodeDateTime(Convert.FromHexString(hex.Replace(" ", ""))));
+    }
+
     /// <summary>
     /// Blockstatus 24H, wie ihn eine Telenot comXline sendet: Startadresse 0, Bit 0 = ML1, Bit = 0 bedeutet ausgelöst.
     /// Beobachtet: ML5 ausgelöst → 6FH (Bit 4 = 0). Mit Startadresse 0 wörtlich genommen wurde ML5 als Linie 4 gebucht.
