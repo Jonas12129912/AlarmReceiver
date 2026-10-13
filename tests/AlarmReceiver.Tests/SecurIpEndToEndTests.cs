@@ -107,9 +107,10 @@ public sealed class SecurIpEndToEndTests : IAsyncLifetime
 
             await using var db = _factory.CreateDbContext();
             site = await db.Sites.SingleAsync(s => s.Id == siteId);
-            Assert.Null(site.ProtectedInitKey);
+            // INIT_KEY bleibt bis zur ersten Anmeldung mit dem MASTER_KEY erhalten
+            Assert.NotNull(site.ProtectedInitKey);
             Assert.Equal("p:" + Convert.ToHexString(commissioning.MasterKey!), site.ProtectedMasterKey);
-            Assert.NotNull(site.SecurIpCommissionedUtc);
+            Assert.Null(site.SecurIpCommissionedUtc);
             initKey = commissioning.MasterKey!;
         }
 
@@ -121,6 +122,10 @@ public sealed class SecurIpEndToEndTests : IAsyncLifetime
 
         await using (var db = _factory.CreateDbContext())
         {
+            site = await db.Sites.SingleAsync(s => s.Id == siteId);
+            Assert.Null(site.ProtectedInitKey);
+            Assert.NotNull(site.SecurIpCommissionedUtc);
+            Assert.True(await db.Events.AnyAsync(e => e.SiteId == siteId && e.Details!.Contains("Erstinbetriebnahme abgeschlossen")));
             var alarm = await db.Events.SingleAsync(e => e.SiteId == siteId && e.Kind == EventKind.LineActivated);
             Assert.Equal(4, alarm.LineNumber);
             Assert.Equal("Einbruch Büro", alarm.ConfiguredText);

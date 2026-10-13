@@ -75,16 +75,27 @@ public interface IAlarmCore
     TransmitterConfig? FindBySecurIpIdentifier(long identifier);
 
     /// <summary>
-    /// Speichert den bei der Erstinbetriebnahme ausgehandelten MASTER_KEY dauerhaft und löscht den INIT_KEY
-    /// (VdS 2465-2 9.1). Die Rückgabe erfolgt erst nach dauerhafter Speicherung.
+    /// Speichert den bei der Erstinbetriebnahme vergebenen MASTER_KEY dauerhaft, bevor er an die ÜE gesendet wird
+    /// (VdS 2465-2 9.1). Der INIT_KEY bleibt erhalten, bis sich die ÜE mit dem MASTER_KEY angemeldet hat
+    /// (<see cref="CompleteSecurIpCommissioningAsync"/>) – so bleibt eine ÜE, die den MASTER_KEY nicht übernommen hat,
+    /// erreichbar. Die Rückgabe erfolgt erst nach dauerhafter Speicherung.
     /// </summary>
     Task StoreSecurIpMasterKeyAsync(int siteId, byte[] masterKey, CancellationToken ct);
+
+    /// <summary>
+    /// Erste Anmeldung mit dem MASTER_KEY: löscht den INIT_KEY, sofern noch <paramref name="masterKey"/> hinterlegt
+    /// ist, und schließt die Erstinbetriebnahme ab.
+    /// </summary>
+    Task CompleteSecurIpCommissioningAsync(int siteId, byte[] masterKey, CancellationToken ct);
 
     /// <summary>Übermittelt Geräteidentifikation und ermittelte Zeitabweichung einer ÜE.</summary>
     Task ReportDeviceInfoAsync(int siteId, string? deviceInfo, int? clockOffsetSeconds, CancellationToken ct);
 }
 
-/// <summary>Schlüsselmaterial einer SecurIP-ÜE. Genau einer der Schlüssel ist gesetzt.</summary>
+/// <summary>
+/// Schlüsselmaterial einer SecurIP-ÜE. Sind beide Schlüssel gesetzt, ist die Erstinbetriebnahme noch nicht durch eine
+/// Anmeldung mit dem MASTER_KEY abgeschlossen.
+/// </summary>
 public sealed record SecurIpCredentials(long Identifier, byte[]? InitKey, byte[]? MasterKey);
 
 public sealed record TransmitterConfig(

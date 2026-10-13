@@ -272,17 +272,39 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
         {
             var site = await ctx.Db.Sites.FirstOrDefaultAsync(s => s.Id == siteId, ctx.Ct)
                 ?? throw new InvalidOperationException($"Objekt {siteId} existiert nicht.");
+            // INIT_KEY bleibt bis zur ersten Anmeldung mit dem MASTER_KEY erhalten (CompleteSecurIpCommissioningAsync).
             site.ProtectedMasterKey = _protector.Protect(Convert.ToHexString(masterKey));
-            site.ProtectedInitKey = null;
-            site.SecurIpCommissionedUtc = ctx.NowUtc;
             ctx.AddEvent(new AlarmEvent
             {
                 Kind = EventKind.System, SiteId = site.Id, SiteName = site.Name,
-                Details = "VdS-SecurIP: Erstinbetriebnahme abgeschlossen, MASTER_KEY gespeichert, INIT_KEY gelöscht.",
+                Details = "VdS-SecurIP: Erstinbetriebnahme – MASTER_KEY vergeben und an die ÜE übertragen. Der INIT_KEY bleibt bis zur ersten Anmeldung mit dem MASTER_KEY gültig.",
             });
-            Audit.Add(ctx.Db, AuditActor.System, "Schlüssel", "SecurIP-Erstinbetriebnahme durch die ÜE: MASTER_KEY vergeben, INIT_KEY gelöscht", ctx.NowUtc, site);
+            Audit.Add(ctx.Db, AuditActor.System, "Schlüssel", "SecurIP-Erstinbetriebnahme durch die ÜE: MASTER_KEY vergeben, INIT_KEY bis zur ersten Anmeldung mit dem MASTER_KEY beibehalten", ctx.NowUtc, site);
         }, ct);
         await _directory.ReloadAsync(ct);
+    }
+
+    public async Task CompleteSecurIpCommissioningAsync(int siteId, byte[] masterKey, CancellationToken ct)
+    {
+        bool changed = false;
+        await RunAsync(async ctx =>
+        {
+            var site = await ctx.Db.Sites.FirstOrDefaultAsync(s => s.Id == siteId, ctx.Ct);
+            // Nur wenn noch genau dieser MASTER_KEY hinterlegt ist – ein inzwischen neu erzeugter INIT_KEY bleibt.
+            if (site?.ProtectedInitKey is null || site.ProtectedMasterKey is null ||
+                !string.Equals(_protector.Unprotect(site.ProtectedMasterKey), Convert.ToHexString(masterKey), StringComparison.OrdinalIgnoreCase))
+                return;
+            site.ProtectedInitKey = null;
+            site.SecurIpCommissionedUtc = ctx.NowUtc;
+            changed = true;
+            ctx.AddEvent(new AlarmEvent
+            {
+                Kind = EventKind.System, SiteId = site.Id, SiteName = site.Name,
+                Details = "VdS-SecurIP: Erstinbetriebnahme abgeschlossen – erste Anmeldung mit dem MASTER_KEY, INIT_KEY gelöscht.",
+            });
+            Audit.Add(ctx.Db, AuditActor.System, "Schlüssel", "SecurIP-Erstinbetriebnahme abgeschlossen: erste Anmeldung mit dem MASTER_KEY, INIT_KEY gelöscht", ctx.NowUtc, site);
+        }, ct);
+        if (changed) await _directory.ReloadAsync(ct);
     }
 
     public Task ReportDeviceInfoAsync(int siteId, string? deviceInfo, int? clockOffsetSeconds, CancellationToken ct) =>

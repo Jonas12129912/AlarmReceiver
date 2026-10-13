@@ -37,7 +37,8 @@ public static class EncryptionType
 
     public static byte For(byte[]? key) => key is null ? None : key.Length == 32 ? Aes256 : Aes128;
 
-    public static int KeyLength(byte type) => type == Aes256 ? 32 : 16;
+    /// <summary>Schlüssellänge in Byte zur Verschlüsselungsart; 0 bei unverschlüsselt bzw. unbekannter Art.</summary>
+    public static int KeyLength(byte type) => type switch { Aes128 => 16, Aes256 => 32, _ => 0 };
 }
 
 /// <summary>
@@ -55,6 +56,9 @@ public sealed record SecurIpFrame(byte EncryptionType, long Identifier, uint Tc,
     public const int MinPadding = 8;
     public const int MaxTelegramLength = 0x400;
     public const long UnknownIdentifier = 0xFFFFFFFFFFFF;
+
+    /// <summary>Größte Nutzdatenlänge L, die verschlüsselt (mit mindestens 8 Füllbytes) in 0400H passt.</summary>
+    public const int MaxPayloadLength = MaxTelegramLength - FixedSize - MinPadding;
 }
 
 /// <summary>Ein empfangenes, noch verschlüsseltes Telegramm.</summary>
@@ -128,17 +132,28 @@ public static class SecurIpCodec
         return new SecurIpRaw(header[1], ReadIdentifier(header.AsSpan(4)), block);
     }
 
-    /// <summary>Entschlüsselt (sofern verschlüsselt) und prüft ein Telegramm.</summary>
+    /// <summary>
+    /// Entschlüsselt und prüft ein Telegramm. Ohne Schlüssel wird nur ein unverschlüsseltes Telegramm (00H) angenommen
+    /// (Sync Request), mit Schlüssel nur die dazu passende Verschlüsselungsart 01H bzw. 02H – sonst könnte sich eine
+    /// Gegenstelle ohne Schlüssel mit unverschlüsselten Telegrammen anmelden.
+    /// </summary>
     public static SecurIpFrame Decode(SecurIpRaw raw, byte[]? key, byte[]? iv)
     {
         byte[] plain;
-        if (raw.EncryptionType == EncryptionType.None)
+        if (key is null)
         {
+            if (raw.EncryptionType != EncryptionType.None) throw new S2FrameException("Kein Schlüssel für verschlüsseltes Telegramm.");
             plain = raw.Block;
+        }
+        else if (raw.EncryptionType == EncryptionType.None)
+        {
+            throw new S2FrameException("Unverschlüsseltes Telegramm (Verschlüsselungsart 00H) nach dem Sync Request nicht zulässig.");
         }
         else
         {
-            if (key is null || iv is null) throw new S2FrameException("Kein Schlüssel für verschlüsseltes Telegramm.");
+            if (EncryptionType.KeyLength(raw.EncryptionType) == 0)
+                throw new S2FrameException($"Unbekannte Verschlüsselungsart {raw.EncryptionType:X2}H.");
+            if (iv is null) throw new S2FrameException("Kein IV für verschlüsseltes Telegramm.");
             if (raw.Block.Length % 16 != 0) throw new S2FrameException("Verschlüsselte Telegrammlänge ist kein Vielfaches von 16.");
             if (EncryptionType.KeyLength(raw.EncryptionType) != key.Length)
                 throw new S2FrameException($"Verschlüsselungsart {raw.EncryptionType:X2}H passt nicht zum Schlüssel.");

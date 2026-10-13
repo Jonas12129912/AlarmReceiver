@@ -51,6 +51,8 @@ internal sealed class SecurIpSession(
     private byte[] _syncResponseLastBlock = [];
     private byte[]? _baseKey;
     private byte[] _lastSent = [];
+    private byte[]? _lastReceivedBlock;
+    private readonly List<VdsRecord> _outbox = [];
 
     private DateTime _sessionKeySince;
     private int _telegramPairs;
@@ -183,26 +185,36 @@ internal sealed class SecurIpSession(
             return;
         }
 
-        bool commissioning = credentials.MasterKey is null;
-        var baseKey = credentials.MasterKey ?? credentials.InitKey!;
-        var iv = SecurIpCrypto.DeriveIv(baseKey, preIv);
-        (_preIv, _initialIv, _baseKey, _syncResponseLastBlock) = (preIv, iv, baseKey, raw.LastCipherBlock);
-        _key = baseKey;
-        _ivReceive = iv;
         _identifier = raw.Identifier;
         Transmitter = t; // für Fehlermeldungen und Mitschnitt; Meldungserlaubnis erst nach vollständiger Anmeldung
-        SecurIpFrame sync;
-        try
+        if (raw.EncryptionType == EncryptionType.None)
         {
-            sync = SecurIpCodec.Decode(raw, baseKey, iv);
+            // Nur der Sync Request ist unverschlüsselt; eine unverschlüsselte Sync Response würde eine Anmeldung bzw.
+            // Erstinbetriebnahme ohne Kenntnis des Schlüssels erlauben.
+            TraceLine("!!", "Sync Response unverschlüsselt – abgewiesen");
+            throw new S2FrameException($"Sync Response von {t.SiteName} unverschlüsselt (Verschlüsselungsart 00H) – abgewiesen.");
         }
-        catch (S2FrameException ex)
+
+        // MASTER_KEY zuerst; ist zusätzlich noch der INIT_KEY hinterlegt, hat die ÜE die letzte Erstinbetriebnahme
+        // womöglich nicht übernommen – dann wird sie mit dem INIT_KEY wiederholt (VdS 2465-2 9.1).
+        var (sync, baseKey, iv) = TryDecodeSync(raw, credentials.MasterKey, preIv) is { } m
+            ? (m.Frame, credentials.MasterKey!, m.Iv)
+            : TryDecodeSync(raw, credentials.InitKey, preIv) is { } i
+                ? (i.Frame, credentials.InitKey!, i.Iv)
+                : (null, credentials.MasterKey ?? credentials.InitKey!, null);
+        bool commissioning = baseKey != credentials.MasterKey;
+        if (sync is null || iv is null)
         {
+            var keyName = credentials.MasterKey is null ? "INIT_KEY" : credentials.InitKey is null ? "MASTER_KEY" : "MASTER_KEY bzw. INIT_KEY";
             var hint = DiagnoseSyncResponse(raw, baseKey, preIv);
-            TraceLine("!!", $"Sync Response nicht entschlüsselbar ({(commissioning ? "INIT_KEY" : "MASTER_KEY")}): {ex.Message} {hint}");
-            throw new S2FrameException(
-                $"Sync Response von {t.SiteName} nicht entschlüsselbar – {(commissioning ? "INIT_KEY" : "MASTER_KEY")} stimmt nicht mit der ÜE überein. {hint}".Trim());
+            TraceLine("!!", $"Sync Response nicht entschlüsselbar ({keyName}): {hint}");
+            throw new S2FrameException($"Sync Response von {t.SiteName} nicht entschlüsselbar – {keyName} stimmt nicht mit der ÜE überein. {hint}".Trim());
         }
+        if (commissioning && credentials.MasterKey is not null)
+            TraceLine("··", "Sync Response mit dem INIT_KEY statt dem MASTER_KEY – die ÜE hat den MASTER_KEY nicht übernommen, Erstinbetriebnahme wird wiederholt");
+        (_preIv, _initialIv, _baseKey, _syncResponseLastBlock) = (preIv, iv, baseKey, raw.LastCipherBlock);
+        _key = baseKey;
+        _lastReceivedBlock = raw.Block;
         TraceLine("<-", Describe(sync, raw.EncryptionType));
         if (sync.Ik != SecurIpIk.SyncResponse)
             throw new ProtocolViolationException($"Sync Response erwartet, IK {sync.Ik:X2}H empfangen.");
@@ -237,13 +249,18 @@ internal sealed class SecurIpSession(
         // 4. SESSION_KEY aushandeln (VdS 2465-2 8.1)
         await ChangeSessionKeyAsync(sessionKeyLength, ct);
 
+        // Erste Anmeldung mit dem MASTER_KEY: erst jetzt ist sicher, dass die ÜE ihn übernommen hat.
+        if (credentials.InitKey is not null)
+            await CompleteCommissioningAsync(t, credentials.MasterKey!, ct);
+
         // 5. Uhrzeitsynchronisation, Geräteidentifikation (VdS 2465-2 6.9, VdS 2465-3 4.2.1)
         await SendTimeSyncAsync(ct);
         var timeResponse = await ReceiveResponseAsync(ct);
         var initial = await HandleAsync(timeResponse, ct);
 
         // 6. Mitteilung der Überwachungszeit → Meldungserlaubnis
-        var next = initial.Replies.Count > 0 ? (SecurIpIk.Data, VdsRecords.Build(initial.Replies)) : (SecurIpIk.Poll, PollPayload());
+        _outbox.AddRange(initial.Replies);
+        var next = _outbox.Count > 0 ? (SecurIpIk.Data, TakeReplies()) : (SecurIpIk.Poll, PollPayload());
         await SendAsync(next.Item1, next.Item2, ct);
         var frame = await ReceiveResponseAsync(ct);
 
@@ -269,26 +286,33 @@ internal sealed class SecurIpSession(
             $"VdS-SecurIP: unbekannter Identifikator {identifier:X12} bzw. keine Schlüssel hinterlegt.", Remote: Remote), ct);
     }
 
-    /// <summary>Erstinbetriebnahme: MASTER_KEY erzeugen, mit INIT_KEY übertragen, Bestätigung abwarten (8.1, 9.1).</summary>
+    /// <summary>
+    /// Erstinbetriebnahme: MASTER_KEY erzeugen, mit INIT_KEY übertragen, Bestätigung abwarten (8.1, 9.1). Der
+    /// MASTER_KEY wird schon vor dem Senden gespeichert und der INIT_KEY bleibt bis zur ersten Anmeldung mit dem
+    /// MASTER_KEY erhalten: Bricht die Verbindung zwischen Übernahme in der ÜE und Bestätigung ab, meldet sich die ÜE
+    /// mit dem MASTER_KEY an; hat sie ihn nicht übernommen, wird die Erstinbetriebnahme mit dem INIT_KEY wiederholt.
+    /// </summary>
     private async Task CommissionAsync(TransmitterConfig t, CancellationToken ct)
     {
         var masterKey = SecurIpCrypto.GenerateKey(32, t.SecurIp!.InitKey);
+        await core.StoreSecurIpMasterKeyAsync(t.SiteId, masterKey, ct);
         await SendAsync(SecurIpIk.KeyChange, SecurIpCrypto.BuildKeyChange(KeyChangeCode.MasterKeySend, masterKey), ct);
 
         _previousKey = _key;
         _key = masterKey; // die Bestätigung wird bereits mit dem MASTER_KEY verschlüsselt
         var confirm = await ReceiveResponseAsync(ct);
+        if (_key != masterKey) // Antwort noch mit dem INIT_KEY: Accept hat den Wechsel verworfen
+            throw new ProtocolViolationException("MASTER_KEY_CONFIRM erwartet – die ÜE antwortet weiter mit dem INIT_KEY.");
         var (_, code, _) = confirm.Ik == SecurIpIk.KeyChange
             ? SecurIpCrypto.ParseKeyChange(confirm.Payload)
             : throw new ProtocolViolationException($"MASTER_KEY_CONFIRM erwartet, IK {confirm.Ik:X2}H empfangen.");
         if (code != KeyChangeCode.MasterKeyConfirm)
             throw new ProtocolViolationException($"MASTER_KEY_CONFIRM erwartet, Kennung {code:X2}H empfangen.");
 
-        await core.StoreSecurIpMasterKeyAsync(t.SiteId, masterKey, ct);
-        logger.LogInformation("SecurIP {Remote}: Erstinbetriebnahme für {Site} abgeschlossen", Remote, t.SiteName);
+        logger.LogInformation("SecurIP {Remote}: MASTER_KEY von {Site} bestätigt", Remote, t.SiteName);
 
         await SendAsync(SecurIpIk.Poll, PollPayload(), ct);
-        _closeDetails = "Erstinbetriebnahme abgeschlossen – die ÜE verbindet sich neu mit dem MASTER_KEY.";
+        _closeDetails = "MASTER_KEY übertragen – die ÜE verbindet sich neu mit dem MASTER_KEY, danach wird der INIT_KEY gelöscht.";
         try
         {
             await ReceiveRawAsync(TimeSpan.FromSeconds(options.ResponseTimeoutSeconds), ct);
@@ -307,11 +331,58 @@ internal sealed class SecurIpSession(
         _previousKey = _key; // bis zur Bestätigung beibehalten (VdS 2465-2 8.1)
         _key = sessionKey;
         var confirm = await ReceiveResponseAsync(ct);
-        if (confirm.Ik != SecurIpIk.KeyChange || SecurIpCrypto.ParseKeyChange(confirm.Payload).Code != KeyChangeCode.SessionKeyConfirm)
+        // Accept verwirft den bisherigen Schlüssel und setzt Laufzeit und Zähler erst mit der Bestätigung zurück.
+        if (_key != sessionKey || _previousKey is not null || !IsKeyConfirm(confirm, KeyChangeCode.SessionKeyConfirm))
             throw new ProtocolViolationException("SESSION_KEY_CONFIRM erwartet.");
-        _previousKey = null;
-        _sessionKeySince = time.GetUtcNow().UtcDateTime;
-        _telegramPairs = 0;
+    }
+
+    /// <summary>Erste Anmeldung mit dem MASTER_KEY: INIT_KEY löschen, Erstinbetriebnahme abschließen.</summary>
+    private async Task CompleteCommissioningAsync(TransmitterConfig t, byte[] masterKey, CancellationToken ct)
+    {
+        try
+        {
+            await core.CompleteSecurIpCommissioningAsync(t.SiteId, masterKey, ct);
+            TraceLine("··", "Erste Anmeldung mit dem MASTER_KEY – Erstinbetriebnahme abgeschlossen, INIT_KEY gelöscht");
+            logger.LogInformation("SecurIP {Remote}: Erstinbetriebnahme für {Site} abgeschlossen", Remote, t.SiteName);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Kein Grund, die Verbindung abzuweisen: der INIT_KEY wird bei der nächsten Anmeldung gelöscht.
+            logger.LogError(ex, "SecurIP {Remote}: INIT_KEY für {Site} konnte nicht gelöscht werden", Remote, t.SiteName);
+        }
+    }
+
+    private static bool IsKeyConfirm(SecurIpFrame f, byte code) =>
+        f.Ik == SecurIpIk.KeyChange && f.Payload.Length >= 3 && f.Payload[2] == code;
+
+    /// <summary>
+    /// Mit dem bisherigen Schlüssel entschlüsselbar, obwohl ein neuer gesendet wurde: Eine ÜE, die den Wechsel nicht
+    /// übernommen hat, antwortet mit dem bisherigen Schlüssel – dann gilt dieser weiter. Bestätigt sie mit dem neuen
+    /// Schlüssel, wird der bisherige verworfen; erst dann beginnen Laufzeit und Telegrammzähler des SESSION_KEY neu.
+    /// </summary>
+    private void TrackKeyChange(SecurIpFrame frame, bool withPreviousKey)
+    {
+        if (_previousKey is null) return;
+        if (withPreviousKey)
+        {
+            TraceLine("!!", "Antwort noch mit dem bisherigen Schlüssel – Schlüsselwechsel von der ÜE nicht übernommen");
+            logger.LogWarning("SecurIP {Remote}: Schlüsselwechsel von der ÜE nicht übernommen", Remote);
+            (_key, _previousKey) = (_previousKey, null);
+        }
+        else if (IsKeyConfirm(frame, KeyChangeCode.SessionKeyConfirm) || IsKeyConfirm(frame, KeyChangeCode.MasterKeyConfirm))
+        {
+            _previousKey = null;
+            _sessionKeySince = time.GetUtcNow().UtcDateTime;
+            _telegramPairs = 0;
+        }
+    }
+
+    /// <summary>Entschlüsselt die Sync Response mit dem aus dem Prä-IV abgeleiteten IV des Schlüssels.</summary>
+    private static (SecurIpFrame Frame, byte[] Iv)? TryDecodeSync(SecurIpRaw raw, byte[]? key, byte[] preIv)
+    {
+        if (key is null) return null;
+        var iv = SecurIpCrypto.DeriveIv(key, preIv);
+        return TryDecode(raw, key, iv) is { } f ? (f, iv) : null;
     }
 
     // ------------------------------------------------------------------ Betrieb
@@ -321,11 +392,13 @@ internal sealed class SecurIpSession(
         int extraPolls = 0;
         int idlePolls = 0;
         bool releaseSent = false;
+        bool endRequested = false;
         bool spontaneous = false;
 
         while (true)
         {
             var result = await HandleAsync(frame, ct);
+            _outbox.AddRange(result.Replies);
             if (result.HadData || result.ServiceRequest)
             {
                 // Zufällige Anzahl zusätzlicher Pollingzyklen, damit Meldungen nicht erkennbar sind (8.7)
@@ -333,29 +406,47 @@ internal sealed class SecurIpSession(
                 idlePolls = 0;
             }
 
-            if (result.EndRequested)
+            if (releaseSent && !result.EndRequested)
             {
-                if (!releaseSent)
+                // Die ÜE hat unsere Freigabe nicht mit FFH beantwortet (z. B. weil noch Meldungen anstanden):
+                // Verbindung fortsetzen und frühestens nach weiteren Pollingzyklen erneut freigeben.
+                releaseSent = false;
+                idlePolls = 0;
+            }
+
+            if (result.EndRequested || endRequested)
+            {
+                // Verbindungsende (FFH, VdS 2465-3 4.2.27): ausstehende Quittungen werden trotzdem gesendet, FFH im
+                // letzten Telegramm. Nach unserer eigenen Freigabe ist FFH der ÜE bereits die Bestätigung – dann nur
+                // noch Quittungen (mit FFH), sofern die ÜE mit der Bestätigung Meldungen geschickt hat.
+                endRequested = true;
+                var replies = TakeReplies(EndRecordLength);
+                if (_outbox.Count > 0)
                 {
-                    result.Replies.Add(new VdsRecord(SecurIpRecordType.EndOfConnection, []));
-                    await SendAsync(SecurIpIk.Data, VdsRecords.Build(Sorted(result.Replies)), ct);
+                    await SendAsync(SecurIpIk.Data, replies, ct);
+                    frame = await ReceiveResponseAsync(ct);
+                    continue;
                 }
+                if (!releaseSent || replies.Length > 0)
+                    await SendAsync(SecurIpIk.Data, [.. replies, .. EndRecord()], ct);
                 _closeDetails = "Bedarfsgesteuerte Verbindung beendet (Satztyp FFH).";
                 await WaitForCloseAsync(ct);
                 return;
             }
 
             (byte Ik, byte[] Payload) next;
-            bool immediate = spontaneous || result.BlockStatusPending || extraPolls > 0 || result.Replies.Count > 0 || result.ReplyIk is not null;
+            bool immediate = spontaneous || result.BlockStatusPending || extraPolls > 0 || _outbox.Count > 0 || result.ReplyIk is not null;
             spontaneous = false;
 
             if (result.ReplyIk is { } replyIk)
             {
                 next = (replyIk, []);
             }
-            else if (result.Replies.Count > 0)
+            else if (_outbox.Count > 0)
             {
-                next = (SecurIpIk.Data, VdsRecords.Build(Sorted(result.Replies)));
+                // Passen nicht alle Antwortsätze in ein Telegramm, folgen die übrigen in den nächsten (Quittungen sind
+                // länger als die Meldungen, die sie quittieren).
+                next = (SecurIpIk.Data, TakeReplies());
             }
             else
             {
@@ -366,17 +457,20 @@ internal sealed class SecurIpSession(
                     if (Mode == ConnectionMode.OnDemand && !releaseSent && idlePolls >= options.OnDemandReleaseAfterPolls)
                     {
                         // Bedarfsgesteuert: Freigabe frühestens nach zehn Pollingzyklen (VdS 2465-3 4.2.27)
-                        await SendAsync(SecurIpIk.Data, VdsRecords.Build([new VdsRecord(SecurIpRecordType.EndOfConnection, [])]), ct);
+                        await SendAsync(SecurIpIk.Data, EndRecord(), ct);
                         releaseSent = true;
                         frame = await ReceiveResponseAsync(ct);
                         continue;
                     }
 
-                    // Ruhephase: die ÜE darf einen Service Request (IK 07H) senden.
-                    var raw = await WaitIdleAsync(ct);
-                    if (raw is not null)
+                    // Ruhephase: die ÜE darf einen Service Request (IK 07H) senden. Verworfene Telegramme
+                    // (Wiederholungen) verlängern die Ruhephase.
+                    SecurIpFrame? incoming = null;
+                    while (incoming is null && await WaitIdleAsync(ct) is { } raw)
+                        incoming = await AcceptAsync(raw, ct);
+                    if (incoming is not null)
                     {
-                        frame = Accept(raw) ?? throw new ProtocolViolationException("Telegramm in der Ruhephase nicht entschlüsselbar.");
+                        frame = incoming;
                         spontaneous = true;
                         continue;
                     }
@@ -462,16 +556,17 @@ internal sealed class SecurIpSession(
     private bool TimeSyncDue() =>
         time.GetUtcNow().UtcDateTime - _lastTimeSync >= TimeSpan.FromHours(options.TimeSyncIntervalHours);
 
-    /// <summary>Zyklischer Wechsel des SESSION_KEY, initiiert von der AE (8.1, 9.6).</summary>
+    /// <summary>
+    /// Zyklischer Wechsel des SESSION_KEY, initiiert von der AE (8.1, 9.6). Der bisherige Schlüssel bleibt bis zur
+    /// Bestätigung gültig (<see cref="TrackKeyChange"/>); lehnt die ÜE ab, wird der Wechsel beim nächsten Mal wiederholt.
+    /// </summary>
     private async Task RenewSessionKeyAsync(int length, CancellationToken ct)
     {
         var sessionKey = SecurIpCrypto.GenerateKey(length, _key);
         await SendAsync(SecurIpIk.KeyChange, SecurIpCrypto.BuildKeyChange(KeyChangeCode.SessionKeySend, sessionKey), ct);
         _previousKey = _key;
         _key = sessionKey;
-        _sessionKeySince = time.GetUtcNow().UtcDateTime;
-        _telegramPairs = 0;
-        logger.LogDebug("SecurIP {Remote}: SESSION_KEY gewechselt", Remote);
+        logger.LogDebug("SecurIP {Remote}: SESSION_KEY gesendet", Remote);
     }
 
     private async Task SendTimeSyncAsync(CancellationToken ct)
@@ -545,7 +640,7 @@ internal sealed class SecurIpSession(
             var raw = await ReceiveRawAsync(timeout, ct);
             if (raw is not null)
             {
-                if (Accept(raw) is not { } frame)
+                if (await AcceptAsync(raw, ct) is not { } frame)
                 {
                     repetition--;
                     continue;
@@ -562,23 +657,36 @@ internal sealed class SecurIpSession(
         }
     }
 
-    /// <summary>Entschlüsselt ein Telegramm, prüft Identifikator und Zähler und schreibt die IV-Verkettung fort.</summary>
-    private SecurIpFrame? Accept(SecurIpRaw raw)
+    /// <summary>
+    /// Entschlüsselt ein Telegramm, prüft Identifikator und Zähler und schreibt die IV-Verkettung fort. Null, wenn das
+    /// Telegramm verworfen wird (gekreuzter Service Request, unveränderte Wiederholung).
+    /// </summary>
+    private async Task<SecurIpFrame?> AcceptAsync(SecurIpRaw raw, CancellationToken ct)
     {
         if (raw.Identifier != _identifier)
             throw new ProtocolViolationException($"Identifikator wechselt innerhalb der Verbindung ({raw.Identifier:X12}).");
 
+        if (_lastReceivedBlock is not null && raw.Block.AsSpan().SequenceEqual(_lastReceivedBlock))
+        {
+            // Unveränderte Wiederholung: unsere Antwort kam bei der ÜE nicht (rechtzeitig) an – sie wird ebenfalls
+            // unverändert wiederholt. Die Kette bleibt unverändert, da das Telegramm schon verarbeitet ist.
+            TraceLine("<-", "Telegramm unverändert wiederholt – letzte Antwort wird wiederholt");
+            logger.LogDebug("SecurIP {Remote}: Wiederholung der ÜE, letzte Antwort erneut gesendet", Remote);
+            await _stream!.WriteAsync(_lastSent, ct);
+            return null;
+        }
+
         SecurIpFrame frame;
+        bool withPreviousKey = false;
         try
         {
             frame = SecurIpCodec.Decode(raw, _key, _ivReceive);
-            _previousKey = null;
         }
         catch (S2FrameException) when (_previousKey is not null && TryDecode(raw, _previousKey, _ivReceive) is { } old)
         {
             // Schlüsselwechsel noch nicht bestätigt: Telegramm noch mit dem bisherigen Schlüssel (8.1)
             frame = old;
-            (_key, _previousKey) = (_previousKey, null);
+            withPreviousKey = true;
         }
         catch (S2FrameException ex)
         {
@@ -588,11 +696,13 @@ internal sealed class SecurIpSession(
         }
 
         _ivReceive = raw.LastCipherBlock; // Kette der ÜE fortschreiben, auch wenn das Telegramm verworfen wird
+        _lastReceivedBlock = raw.Block;
 
         if (frame.Ik == SecurIpIk.ServiceRequest && frame.Tc == _peerTc && frame.Rc == _myTc)
         {
             // Service Request hat sich mit unserem Telegramm gekreuzt (RC bezieht sich auf das vorige) – verwerfen,
-            // die Antwort auf unser Telegramm folgt.
+            // die Antwort auf unser Telegramm folgt. Ein laufender Schlüsselwechsel bleibt offen: der Service Request
+            // ist noch mit dem bisherigen Schlüssel verschlüsselt, die Bestätigung folgt mit dem neuen.
             TraceLine("<-", "IK 07H Service Request (gekreuzt mit unserem Telegramm, verworfen)");
             return null;
         }
@@ -613,6 +723,7 @@ internal sealed class SecurIpSession(
             _peerTc = frame.Tc;
         }
 
+        TrackKeyChange(frame, withPreviousKey);
         logger.LogTrace("SecurIP {Remote} <- IK {Ik:X2} TC={Tc:X8}", Remote, frame.Ik, frame.Tc);
         TraceLine("<-", Describe(frame, raw.EncryptionType));
         return frame;
@@ -808,8 +919,30 @@ internal sealed class SecurIpSession(
             : SecurIpRecords.Error(0x00);
     }
 
-    /// <summary>Sätze in aufsteigender Reihenfolge, gleiche Satztypen nur einmal (VdS 2465-3 4.1).</summary>
-    private static IEnumerable<VdsRecord> Sorted(IEnumerable<VdsRecord> records) => records.OrderBy(r => r.Type);
+    private const int EndRecordLength = 2;
+
+    private static byte[] EndRecord() => new VdsRecord(SecurIpRecordType.EndOfConnection, []).ToBytes();
+
+    /// <summary>
+    /// Entnimmt ausstehende Antwortsätze in aufsteigender Reihenfolge (VdS 2465-3 4.1), so viele in ein Telegramm
+    /// passen (höchstens 0400H); die übrigen bleiben für die nächsten Telegramme stehen. So wird jede gespeicherte
+    /// Meldung quittiert, auch wenn die Quittungen zusammen länger sind als ein Telegramm.
+    /// </summary>
+    private byte[] TakeReplies(int reserve = 0)
+    {
+        var sorted = _outbox.OrderBy(r => r.Type).ToList();
+        _outbox.Clear();
+        var payload = new List<byte>();
+        foreach (var r in sorted)
+        {
+            var bytes = r.ToBytes();
+            if (_outbox.Count == 0 && (payload.Count == 0 || payload.Count + bytes.Length + reserve <= SecurIpFrame.MaxPayloadLength))
+                payload.AddRange(bytes);
+            else
+                _outbox.Add(r);
+        }
+        return [.. payload];
+    }
 
     private async Task DelayAfterSyncAsync(CancellationToken ct)
     {

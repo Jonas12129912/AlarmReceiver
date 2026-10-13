@@ -43,10 +43,26 @@ internal sealed class FakeCore : IAlarmCore
         StoredMasterKeys[siteId] = masterKey;
         lock (Transmitters)
         {
-            // Wie der echte Kerndienst: INIT_KEY löschen, MASTER_KEY übernehmen.
+            // Wie der echte Kerndienst: MASTER_KEY übernehmen, INIT_KEY bis zur ersten Anmeldung behalten.
             var i = Transmitters.FindIndex(t => t.SiteId == siteId);
             if (i >= 0)
-                Transmitters[i] = Transmitters[i] with { SecurIp = Transmitters[i].SecurIp! with { InitKey = null, MasterKey = masterKey } };
+                Transmitters[i] = Transmitters[i] with { SecurIp = Transmitters[i].SecurIp! with { MasterKey = masterKey } };
+        }
+        return Task.CompletedTask;
+    }
+
+    public ConcurrentQueue<int> CompletedCommissionings { get; } = new();
+
+    public Task CompleteSecurIpCommissioningAsync(int siteId, byte[] masterKey, CancellationToken ct)
+    {
+        lock (Transmitters)
+        {
+            var i = Transmitters.FindIndex(t => t.SiteId == siteId);
+            if (i >= 0 && Transmitters[i].SecurIp is { InitKey: not null } c && c.MasterKey?.AsSpan().SequenceEqual(masterKey) == true)
+            {
+                Transmitters[i] = Transmitters[i] with { SecurIp = c with { InitKey = null } };
+                CompletedCommissionings.Enqueue(siteId);
+            }
         }
         return Task.CompletedTask;
     }
