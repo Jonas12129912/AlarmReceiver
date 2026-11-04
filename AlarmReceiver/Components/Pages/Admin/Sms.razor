@@ -267,10 +267,31 @@
         return g;
     }
 
+    private static string Origin(string url) =>
+        Uri.TryCreate(url.Replace("{{", "").Replace("}}", ""), UriKind.Absolute, out var u)
+            ? $"{u.Scheme}://{u.Authority}".ToLowerInvariant()
+            : url.Trim().ToLowerInvariant();
+
+    /// <summary>
+    /// Das gespeicherte Passwort bzw. Token geht nur an den Server, für den es eingegeben wurde: Zeigt die Adresse auf
+    /// einen anderen Server (bzw. ein anderes Schema), muss es neu eingegeben werden – sonst ließe es sich mit einer
+    /// geänderten Adresse und einem Testversand abgreifen.
+    /// </summary>
+    private async Task<string?> CheckSecretTargetAsync(SmsGateway g)
+    {
+        if (g.Id == 0 || string.IsNullOrEmpty(g.ProtectedSecret) || !string.IsNullOrEmpty(_secret)) return null;
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var stored = await db.SmsGateways.AsNoTracking().FirstOrDefaultAsync(x => x.Id == g.Id);
+        return stored is not null && Origin(stored.Url) != Origin(g.Url)
+            ? $"Die Adresse zeigt jetzt auf {Origin(g.Url)} statt {Origin(stored.Url)} – bitte Passwort bzw. Token erneut eingeben."
+            : null;
+    }
+
     private async Task SaveAsync()
     {
         var g = Effective();
         if (SmsGatewayRequest.Validate(g) is { } error) { _error = error; return; }
+        if (await CheckSecretTargetAsync(g) is { } secretError) { _error = secretError; return; }
         await using var db = await DbFactory.CreateDbContextAsync();
         var isNew = g.Id == 0;
         if (isNew) db.SmsGateways.Add(g);
@@ -328,6 +349,7 @@
         if (string.IsNullOrWhiteSpace(_testText)) { _testError = "Bitte einen Text angeben."; return; }
         var g = Effective();
         if (SmsGatewayRequest.Validate(g) is { } error) { _testError = error; return; }
+        if (await CheckSecretTargetAsync(g) is { } secretError) { _testError = secretError; return; }
         _testing = true;
         try
         {

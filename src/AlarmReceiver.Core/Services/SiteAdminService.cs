@@ -7,7 +7,8 @@ namespace AlarmReceiver.Core.Services;
 /// <summary>
 /// Konfigurationsänderungen an Objekten. Es werden ausschließlich Konfigurationsfelder übernommen,
 /// Laufzeitzustände (Linien-/Wegezustand) bleiben unberührt, da der Kerndienst sie parallel pflegt. Wo eine Änderung
-/// den Linienzustand berührt (Meldelinien), läuft sie in der Warteschlange des Kerndiensts (ein Schreiber).
+/// den Linien- bzw. Wegezustand berührt (Meldelinien, Übertragungswege), läuft sie in der Warteschlange des Kerndiensts
+/// (ein Schreiber).
 /// </summary>
 /// <param name="processor">Kerndienst; ohne (Tests ohne laufende Verarbeitung) wird direkt gespeichert.</param>
 public sealed class SiteAdminService(
@@ -321,11 +322,30 @@ public sealed class SiteAdminService(
     {
         if (input.GroupBy(p => p.Role).Any(g => g.Count() > 1)) return "Je Rolle ist nur ein Übertragungsweg möglich.";
 
-        await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var existing = await db.Paths.Where(p => p.SiteId == siteId).ToListAsync(ct);
+        string? error = null;
+        // Deaktivieren bzw. Entfernen beendet eine Wegstörung (Wegezustand): daher in der Warteschlange des Kerndiensts,
+        // sonst könnte die Wegeüberwachung bzw. ein Verbindungsbericht gleichzeitig denselben Weg schreiben.
+        await WriteStateAsync(async ctx =>
+        {
+            error = await SavePathsAsync(ctx, siteId, input, newKeys, actor);
+            if (error is not null) ctx.Db.ChangeTracker.Clear();
+        }, ct);
+        if (error is null) signal.NotifyTransmittersChanged();
+        return error;
+    }
+
+    private async Task<string?> SavePathsAsync(AlarmProcessor.WorkContext ctx, int siteId, IReadOnlyList<TransmissionPath> input,
+        IReadOnlyDictionary<PathRole, string?> newKeys, AuditActor actor)
+    {
+        var db = ctx.Db;
+        var ct = ctx.Ct;
+        var site = await db.Sites.Include(s => s.Paths).FirstOrDefaultAsync(s => s.Id == siteId, ct);
+        if (site is null) return "Das Objekt existiert nicht mehr.";
+        var existing = site.Paths.ToList();
         // VdS-SecurIP ist immer verschlüsselt; die Schlüssel werden objektbezogen verwaltet.
-        bool securIp = await db.Sites.AnyAsync(s => s.Id == siteId && s.Protocol == ReceiverProtocol.VdsSecurIp, ct);
-        var ended = new List<(PathRole Role, string Reason)>();
+        bool securIp = site.Protocol == ReceiverProtocol.VdsSecurIp;
+        bool wasTotal = existing.Any(p => p.Enabled) && existing.Where(p => p.Enabled).All(p => p.IsFailed);
+        var ended = new List<(TransmissionPath Path, string Reason)>();
 
         foreach (var src in input)
         {
@@ -380,31 +400,37 @@ public sealed class SiteAdminService(
             target.TestToleranceSeconds = src.TestToleranceSeconds;
             target.PollIntervalSeconds = src.PollIntervalSeconds;
             target.StandingTimeoutSeconds = src.StandingTimeoutSeconds;
-            if (!target.Enabled && target.IsFailed) ended.Add((target.Role, "Weg deaktiviert"));
-            if (!target.Enabled) target.IsFailed = false;
+            if (!target.Enabled && target.IsFailed) ended.Add((target, "Weg deaktiviert"));
         }
 
         var removed = existing.Where(e => input.All(i => i.Role != e.Role)).ToList();
-        ended.AddRange(removed.Where(p => p.IsFailed).Select(p => (p.Role, "Weg entfernt")));
+        ended.AddRange(removed.Where(p => p.IsFailed).Select(p => (p, "Weg entfernt")));
         db.Paths.RemoveRange(removed);
-        // Ausfallzeit für die Verfügbarkeit beenden (PathAvailability rechnet sonst bis heute weiter)
-        if (ended.Count > 0)
+        // Störung beenden: Ausfallzeit für die Verfügbarkeit (PathAvailability rechnet sonst bis heute weiter) und
+        // Benachrichtigung wie bei einer behobenen Störung, damit die Empfänger der Störungsmeldung das Ende erfahren.
+        foreach (var (path, reason) in ended)
         {
-            var name = (await db.Sites.FirstAsync(s => s.Id == siteId, ct)).Name;
-            foreach (var (role, reason) in ended)
+            path.IsFailed = false;
+            path.FailedSinceUtc = null;
+            var e = ctx.AddEvent(new AlarmEvent
             {
-                var path = existing.FirstOrDefault(p => p.Role == role);
-                if (path is not null) path.FailedSinceUtc = null;
-                db.Events.Add(new AlarmEvent
-                {
-                    Kind = EventKind.PathRestored, SiteId = siteId, SiteName = name, Path = role, Details = reason,
-                    Severity = EventSeverity.Normal, ReceivedUtc = time.GetUtcNow().UtcDateTime,
-                });
-            }
+                Kind = EventKind.PathRestored, SiteId = siteId, SiteName = site.Name, Path = path.Role, Details = reason,
+                Severity = EventSeverity.Normal,
+            });
+            await ctx.NotifyAsync(site, e, NotificationTarget.ForPath(siteId, path.Role), activation: false);
         }
-        Audit.Add(db, actor, "Übertragungswege", "Übertragungswege gespeichert", time.GetUtcNow().UtcDateTime, await db.Sites.FirstAsync(s => s.Id == siteId, ct));
-        await db.SaveChangesAsync(ct);
-        signal.NotifyTransmittersChanged();
+        var remaining = existing.Except(removed).Where(p => p.Enabled).ToList();
+        if (wasTotal && ended.Count > 0 && !(remaining.Count > 0 && remaining.All(p => p.IsFailed)))
+        {
+            var total = ctx.AddEvent(new AlarmEvent
+            {
+                Kind = EventKind.TotalPathRestored, SiteId = siteId, SiteName = site.Name,
+                Details = $"Gesamtausfall beendet ({string.Join(", ", ended.Select(x => x.Reason))}).",
+            });
+            await ctx.NotifyAsync(site, total, NotificationTarget.TotalFailure(siteId), activation: false);
+        }
+        ctx.StateChanged = true;
+        Audit.Add(db, actor, "Übertragungswege", "Übertragungswege gespeichert", ctx.NowUtc, site);
         return null;
     }
 
@@ -445,8 +471,9 @@ public sealed class SiteAdminService(
         string? error = null;
         // Typwechsel, Bereichswechsel und das Abschalten von „speichernd“ ändern den Linienzustand: daher in der
         // Warteschlange des Kerndiensts, sonst könnte eine gleichzeitig verarbeitete Auslösung überschrieben werden.
-        await WriteLineStateAsync(async db =>
+        await WriteStateAsync(async ctx =>
         {
+            var db = ctx.Db;
             var areaIds = await db.Areas.Where(a => a.SiteId == siteId).Select(a => a.Id).ToListAsync(ct);
             if (input.FirstOrDefault(l => l.AreaId is { } a && !areaIds.Contains(a)) is { } bad)
             {
@@ -455,6 +482,7 @@ public sealed class SiteAdminService(
             }
 
             var existing = await db.Lines.Where(l => l.SiteId == siteId).ToListAsync(ct);
+            var restored = new List<Line>();
             db.Lines.RemoveRange(existing.Where(e => input.All(i => i.Id != e.Id)));
             foreach (var src in input)
             {
@@ -485,31 +513,46 @@ public sealed class SiteAdminService(
                 line.Latching = src.Latching && AlarmProcessor.Acknowledgeable(line);
                 if (!line.Latching && line.ResetPending)
                 {
-                    // nicht mehr speichernd: die bereits eingegangene Rücksetzung gilt sofort
+                    // nicht mehr speichernd: die bereits eingegangene Rücksetzung gilt sofort – wie bei der Quittierung
+                    // entfallen noch verzögerte Auslösebenachrichtigungen samt zurückgehaltener Rücksetzung
                     line.IsActive = false;
                     line.ResetPending = false;
                     line.Unacknowledged = false;
+                    line.ActiveConditions = null;
+                    line.LastChangeUtc = ctx.NowUtc;
+                    await NotificationPlanner.DiscardDelayedAsync(db, line, ctx.NowUtc, ct);
+                    restored.Add(line);
                 }
             }
-            Audit.Add(db, actor, "Linien", "Meldelinien gespeichert", time.GetUtcNow().UtcDateTime, await db.Sites.FirstAsync(s => s.Id == siteId, ct));
+            var site = await db.Sites.Include(s => s.Areas).FirstAsync(s => s.Id == siteId, ct);
+            foreach (var line in restored)
+            {
+                ctx.AddEvent(new AlarmEvent
+                {
+                    Kind = EventKind.LineRestored, SiteId = site.Id, SiteName = site.Name, LineNumber = line.Number, LineType = line.Type,
+                    AreaName = site.Areas.FirstOrDefault(a => a.Id == line.AreaId)?.Label, ConfiguredText = line.Text,
+                    Severity = EventSeverity.Normal, Details = $"Linie nicht mehr speichernd ({actor.Name}) – Rücksetzung übernommen",
+                });
+            }
+            Audit.Add(db, actor, "Linien", "Meldelinien gespeichert", ctx.NowUtc, site);
         }, ct);
         return error;
     }
 
-    /// <summary>Änderung mit Linienzustand: in der Warteschlange des Kerndiensts (dort gespeichert), sonst direkt.</summary>
-    private async Task WriteLineStateAsync(Func<AlarmDbContext, Task> work, CancellationToken ct)
+    /// <summary>Änderung mit Linien- bzw. Wegezustand: in der Warteschlange des Kerndiensts (dort gespeichert), sonst direkt.</summary>
+    private async Task WriteStateAsync(Func<AlarmProcessor.WorkContext, Task> work, CancellationToken ct)
     {
         if (processor is not null)
         {
             await processor.RunAsync(async ctx =>
             {
-                await work(ctx.Db);
+                await work(ctx);
                 ctx.StateChanged = true;
             }, ct);
             return;
         }
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        await work(db);
+        await work(new AlarmProcessor.WorkContext(db, time.GetUtcNow().UtcDateTime, time.LocalTimeZone, ct));
         await db.SaveChangesAsync(ct);
     }
 

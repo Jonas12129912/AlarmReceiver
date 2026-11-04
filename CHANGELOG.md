@@ -32,6 +32,20 @@ Paketnamen (`AlarmReceiver_<rid>.<version>.zip`); in Klammern steht jeweils der 
 - Befunde der Vollprüfung vom 13.10.2026 in Anmeldung (Sperren, 2FA), HTTPS, Startinitialisierung, `/health`,
   SecurIP-Verschlüsselung, Quittungen und Wiederholungen sowie in der S2-Empfangssitzung.
 - App: Speicherleck beim Abfragen behoben.
+- Zeitfensterüberwachung: Lang andauernde Verletzungen (z. B. übers Wochenende „nicht scharf“) bremsen die
+  Meldungsverarbeitung nicht mehr; je Prüflauf wird nur noch die Zeit seit dem vorigen Lauf durchsucht.
+- Stehende Verbindung: War die Testmeldung während eines Verbindungsausfalls fällig, ist der Weg mit dem Wiederaufbau
+  wieder in Ordnung, statt bis zur nächsten Meldung gestört zu bleiben.
+- SMS in Teilen: Nach einem Fehlschlag wird nur der noch nicht versendete Rest gesendet, auch über einen anderen
+  Versandweg – keine doppelten Teile mehr.
+- SMS: Eine ungültige Mobilnummer wird auch nach dem Ausfall eines Versandwegs sofort aufgegeben; ist sie nur für einen
+  Versandweg ungültig (Ländervorwahl, Nummernformat), wird der nächste versucht.
+- SMS-Versandweg: Zeigt die Adresse auf einen anderen Server, muss das gespeicherte Passwort bzw. Token für Speichern
+  und Testversand neu eingegeben werden.
+- „Speichernd“ abschalten bei bereits zurückgesetzter Linie: Noch verzögerte Benachrichtigungen entfallen, die
+  Rücksetzung steht in der Meldungsliste.
+- Weg deaktivieren bzw. entfernen beendet eine Wegstörung jetzt mit Benachrichtigung und beendet auch einen
+  Gesamtausfall; die Änderung läuft in der Verarbeitungswarteschlange.
 
 ## [1.0.6] – 2026-10-10 (997a6b6)
 

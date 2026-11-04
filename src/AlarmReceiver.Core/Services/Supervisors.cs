@@ -99,11 +99,18 @@ public sealed class PathSupervisor(AlarmProcessor processor, TimeProvider time, 
         if (interval <= 0) return null;
 
         // Bezugspunkt: letzte Meldung, frühestens Dienststart bzw. Umschaltung des Intervalls bei Primärausfall.
+        var limit = TimeSpan.FromSeconds(interval + Math.Max(0, path.TestToleranceSeconds));
         var baseline = Max(path.LastActivityUtc ?? startedUtc, startedUtc);
         if (primaryFailedSinceUtc is { } pf && path.TestIntervalPrimaryFailedSeconds is > 0)
             baseline = Max(baseline, pf);
+        // Lief die Frist ab, bevor die stehende Verbindung (wieder) aufgebaut war, und ist der Weg nicht gestört, fiel sie
+        // in den Verbindungsausfall (bei bestehender Verbindung hätte die Überwachung den Weg gestört gemeldet): Die ÜE
+        // konnte keine Testmeldung absetzen, der Wiederaufbau ist der neue Bezugspunkt (AlarmProcessor.HandleConnectionAsync).
+        if (path.Mode == ConnectionMode.Standing && path.IsConnected && !path.IsFailed
+            && path.StateChangedUtc is { } connectedSince && connectedSince - baseline > limit)
+            baseline = connectedSince;
 
-        return nowUtc - baseline > TimeSpan.FromSeconds(interval + Math.Max(0, path.TestToleranceSeconds))
+        return nowUtc - baseline > limit
             ? $"Testmeldung ausgeblieben (Intervall {FormatInterval(interval)})"
             : null;
     }
@@ -128,11 +135,14 @@ public sealed class ArmWindowMonitor(AlarmProcessor processor, TimeProvider time
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         using var timer = new PeriodicTimer(CheckInterval, time);
+        CheckState? state = null;
         while (await timer.WaitForNextTickAsync(stoppingToken))
         {
             try
             {
-                await processor.RunAsync(CheckAsync, stoppingToken);
+                CheckState? next = null;
+                await processor.RunAsync(async ctx => next = await CheckAsync(ctx, state), stoppingToken);
+                state = next;
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -140,6 +150,11 @@ public sealed class ArmWindowMonitor(AlarmProcessor processor, TimeProvider time
             }
         }
     }
+
+    /// <summary>Ergebnis eines gespeicherten Prüflaufs: Zeitpunkt und die Linien, deren Verletzung danach andauerte.</summary>
+    public sealed record CheckState(DateTime CheckedUtc, IReadOnlySet<int> ViolatingLineIds);
+
+    public static Task CheckAsync(AlarmProcessor.WorkContext ctx) => CheckAsync(ctx, null);
 
     /// <summary>Meldungen einer Zeitfensterverletzung (Beginn der aktuellen Verletzung).</summary>
     private static readonly EventKind[] ViolationKinds =
@@ -154,7 +169,11 @@ public sealed class ArmWindowMonitor(AlarmProcessor processor, TimeProvider time
     /// signalisiert. War der Zustand seit Beginn der Verletzung zwischenzeitlich zulässig, ohne dass eine Prüfung in
     /// diese Zeit fiel (Dienst angehalten), gilt die alte Verletzung als beendet und die jetzige als neue.
     /// </summary>
-    public static async Task CheckAsync(AlarmProcessor.WorkContext ctx)
+    /// <param name="previous">
+    /// Voriger Prüflauf: Bestand die Verletzung einer Linie schon damals, wird erst ab diesem Zeitpunkt nach einer
+    /// Unterbrechung gesucht – sonst durchsuchte jeder Lauf alle Tage seit Beginn der Verletzung. Null = ab Beginn.
+    /// </param>
+    public static async Task<CheckState> CheckAsync(AlarmProcessor.WorkContext ctx, CheckState? previous)
     {
         // Nur Linien mit bekanntem Zustand prüfen, sonst würden neu angelegte Linien sofort als Verletzung gelten.
         var lines = await ctx.Db.Lines.Include(l => l.Site).ThenInclude(s => s!.Areas).Include(l => l.Area)
@@ -163,14 +182,15 @@ public sealed class ArmWindowMonitor(AlarmProcessor processor, TimeProvider time
             .ToListAsync(ctx.Ct);
 
         var nowLocal = TimeZoneInfo.ConvertTimeFromUtc(ctx.NowUtc, ctx.TimeZone);
+        var days = new DayCache(ctx.Db, ctx.Ct);
         foreach (var line in lines)
         {
             var site = line.Site!;
-            var days = new DayCache(ctx.Db, site, ctx.Ct);
             var v = await ViolationAtAsync(days, site, line, line.IsActive, nowLocal);
             if (line.ArmViolation)
             {
-                bool interrupted = v is not null && await PermittedSinceViolationAsync(ctx, days, site, line, nowLocal);
+                var checkedSince = previous is not null && previous.ViolatingLineIds.Contains(line.Id) ? previous.CheckedUtc : (DateTime?)null;
+                bool interrupted = v is not null && await PermittedSinceViolationAsync(ctx, days, site, line, nowLocal, checkedSince);
                 if (v is not null && !interrupted) continue; // dieselbe Verletzung dauert an
                 await AlarmProcessor.ClearArmViolationAsync(ctx, site, line, new AlarmEvent
                 {
@@ -201,6 +221,7 @@ public sealed class ArmWindowMonitor(AlarmProcessor processor, TimeProvider time
             await ctx.NotifyAsync(site, e, NotificationTarget.ArmWindow(area.Id, line.Id), activation: true);
             ctx.StateChanged = true;
         }
+        return new CheckState(ctx.NowUtc, lines.Where(l => l.ArmViolation).Select(l => l.Id).ToHashSet());
     }
 
     /// <summary>
@@ -208,7 +229,7 @@ public sealed class ArmWindowMonitor(AlarmProcessor processor, TimeProvider time
     /// Linien gegen alle Bereiche) und liefert die erste Verletzung. <paramref name="site"/> muss mit Bereichen geladen sein.
     /// </summary>
     public static Task<(ArmArea Area, DaySchedule Day)?> FindViolationAsync(AlarmProcessor.WorkContext ctx, Site site, Line line, bool armed) =>
-        ViolationAtAsync(new DayCache(ctx.Db, site, ctx.Ct), site, line, armed, TimeZoneInfo.ConvertTimeFromUtc(ctx.NowUtc, ctx.TimeZone));
+        ViolationAtAsync(new DayCache(ctx.Db, ctx.Ct), site, line, armed, TimeZoneInfo.ConvertTimeFromUtc(ctx.NowUtc, ctx.TimeZone));
 
     private static IEnumerable<ArmArea> MonitoredAreas(Site site, Line line) =>
         site.Areas.Where(a => a.ArmMonitoringEnabled && (line.AreaId is null || a.Id == line.AreaId)).OrderBy(a => a.Number);
@@ -220,15 +241,15 @@ public sealed class ArmWindowMonitor(AlarmProcessor processor, TimeProvider time
         var time = TimeOnly.FromDateTime(local);
         foreach (var area in MonitoredAreas(site, line))
         {
-            var day = await days.GetAsync(area, date);
+            var day = await days.GetAsync(site, area, date);
             var tolerance = Tolerance(area);
             bool allowed;
             if (armed) allowed = ArmScheduleResolver.ArmAllowed(day, time, tolerance);
             else
             {
                 var t = time.ToTimeSpan();
-                var previous = t < tolerance ? await days.GetAsync(area, date.AddDays(-1)) : null;
-                var next = t >= TimeSpan.FromDays(1) - tolerance ? await days.GetAsync(area, date.AddDays(1)) : null;
+                var previous = t < tolerance ? await days.GetAsync(site, area, date.AddDays(-1)) : null;
+                var next = t >= TimeSpan.FromDays(1) - tolerance ? await days.GetAsync(site, area, date.AddDays(1)) : null;
                 allowed = ArmScheduleResolver.DisarmAllowed(day, time, tolerance, previous, next);
             }
             if (!allowed) return (area, day);
@@ -243,9 +264,11 @@ public sealed class ArmWindowMonitor(AlarmProcessor processor, TimeProvider time
     /// zulässig? Geprüft werden die Zeitpunkte, an denen ein zulässiger Zeitraum beginnen kann: Tagesbeginn, Beginn des
     /// Unscharf-Zeitfensters abzüglich Toleranz und Ende der Pflicht-Unscharfzeit abzüglich Toleranz.
     /// </summary>
-    private static async Task<bool> PermittedSinceViolationAsync(AlarmProcessor.WorkContext ctx, DayCache days, Site site, Line line, DateTime nowLocal)
+    /// <param name="checkedSinceUtc">Bis hierhin wurde die andauernde Verletzung schon geprüft; null = ab ihrem Beginn.</param>
+    private static async Task<bool> PermittedSinceViolationAsync(AlarmProcessor.WorkContext ctx, DayCache days, Site site, Line line,
+        DateTime nowLocal, DateTime? checkedSinceUtc)
     {
-        var sinceUtc = await ctx.Db.Events
+        var sinceUtc = checkedSinceUtc ?? await ctx.Db.Events
             .Where(e => e.SiteId == site.Id && e.LineNumber == line.Number && ViolationKinds.Contains(e.Kind))
             .MaxAsync(e => (DateTime?)e.ReceivedUtc, ctx.Ct) ?? line.LastChangeUtc;
         if (sinceUtc is null) return false;
@@ -261,7 +284,7 @@ public sealed class ArmWindowMonitor(AlarmProcessor processor, TimeProvider time
             candidates.Add(start);
             foreach (var area in MonitoredAreas(site, line))
             {
-                var day = await days.GetAsync(area, date);
+                var day = await days.GetAsync(site, area, date);
                 var tolerance = Tolerance(area);
                 if (day.HasDisarmWindow) candidates.Add(start + day.DisarmFrom!.Value.ToTimeSpan() - tolerance);
                 if (day.HasMustDisarm) candidates.Add(start + day.MustDisarmUntil!.Value.ToTimeSpan() - tolerance);
@@ -272,31 +295,50 @@ public sealed class ArmWindowMonitor(AlarmProcessor processor, TimeProvider time
         return false;
     }
 
-    /// <summary>Zeitfenster je Bereich und Tag, innerhalb eines Prüflaufs nur einmal ermittelt.</summary>
-    private sealed class DayCache(Data.AlarmDbContext db, Site site, CancellationToken ct)
+    /// <summary>
+    /// Zeitfenster je Bereich und Tag, innerhalb eines Prüflaufs nur einmal ermittelt; Wochenplan je Bereich und die
+    /// Feiertagsregion werden ebenfalls nur einmal gelesen.
+    /// </summary>
+    private sealed class DayCache(Data.AlarmDbContext db, CancellationToken ct)
     {
         private readonly Dictionary<(int AreaId, DateOnly Date), DaySchedule> _days = [];
+        private readonly Dictionary<int, List<ArmScheduleEntry>> _schedules = [];
+        private string? _defaultRegion;
+        private bool _defaultRegionLoaded;
 
-        public async Task<DaySchedule> GetAsync(ArmArea area, DateOnly date)
+        public async Task<DaySchedule> GetAsync(Site site, ArmArea area, DateOnly date)
         {
-            if (!_days.TryGetValue((area.Id, date), out var day))
-                _days[(area.Id, date)] = day = await ResolveAsync(db, site, area, date, ct);
-            return day;
+            if (_days.TryGetValue((area.Id, date), out var day)) return day;
+            if (!_schedules.TryGetValue(area.Id, out var schedule))
+                _schedules[area.Id] = schedule = await db.ScheduleEntries.AsNoTracking().Where(e => e.AreaId == area.Id).ToListAsync(ct);
+            var region = site.HolidayRegion;
+            if (string.IsNullOrEmpty(region))
+            {
+                if (!_defaultRegionLoaded) (_defaultRegion, _defaultRegionLoaded) = (await DefaultRegionAsync(db, ct), true);
+                region = _defaultRegion;
+            }
+            return _days[(area.Id, date)] = await ResolveAsync(db, site, area, date, schedule, region, ct);
         }
     }
 
     public static async Task<DaySchedule> ResolveAsync(Data.AlarmDbContext db, Site site, ArmArea area, DateOnly date, CancellationToken ct)
     {
         var schedule = await db.ScheduleEntries.AsNoTracking().Where(e => e.AreaId == area.Id).ToListAsync(ct);
+        var region = string.IsNullOrEmpty(site.HolidayRegion) ? await DefaultRegionAsync(db, ct) : site.HolidayRegion;
+        return await ResolveAsync(db, site, area, date, schedule, region, ct);
+    }
+
+    private static async Task<DaySchedule> ResolveAsync(Data.AlarmDbContext db, Site site, ArmArea area, DateOnly date,
+        List<ArmScheduleEntry> schedule, string? region, CancellationToken ct)
+    {
         var overrides = await db.CalendarOverrides.AsNoTracking()
             .Where(o => o.AreaId == area.Id && o.StartDate <= date && o.EndDate >= date).ToListAsync(ct);
         var custom = await db.CustomHolidays.AsNoTracking()
             .Where(h => h.Date == date && (h.SiteId == null || h.SiteId == site.Id)).ToListAsync(ct);
-        var region = site.HolidayRegion;
-        if (string.IsNullOrEmpty(region))
-            region = (await db.Settings.AsNoTracking().FirstOrDefaultAsync(s => s.Key == AlarmProcessor.HolidayRegionSetting, ct))?.Value;
-
         var holidays = new HolidayCalendar(region, custom);
         return ArmScheduleResolver.Resolve(date, schedule, overrides, holidays.NameOf);
     }
+
+    private static async Task<string?> DefaultRegionAsync(Data.AlarmDbContext db, CancellationToken ct) =>
+        (await db.Settings.AsNoTracking().FirstOrDefaultAsync(s => s.Key == AlarmProcessor.HolidayRegionSetting, ct))?.Value;
 }

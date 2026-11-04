@@ -130,10 +130,13 @@ public sealed class CoreConsistencyTests : IAsyncLifetime
         return await db.Events.CountAsync(e => e.Kind == kind && (line == null || e.LineNumber == line));
     }
 
+    private ArmWindowMonitor.CheckState? _armState;
+
+    /// <summary>Prüflauf wie im Dienst: mit dem Ergebnis des vorigen Laufs.</summary>
     private async Task CheckAtAsync(int day, int hour, int minute)
     {
         _time.SetUtcNow(new DateTimeOffset(2026, 10, day, hour, minute, 0, TimeSpan.Zero));
-        await _processor.RunAsync(ArmWindowMonitor.CheckAsync);
+        await _processor.RunAsync(async ctx => _armState = await ArmWindowMonitor.CheckAsync(ctx, _armState));
     }
 
     private Task CheckPathsAsync() => _processor.RunAsync(ctx => PathSupervisor.CheckAsync(ctx, _processor.StartedUtc));
@@ -354,6 +357,34 @@ public sealed class CoreConsistencyTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Reconnect_restores_a_path_whose_test_message_was_due_during_the_outage()
+    {
+        var conn = Guid.NewGuid();
+        var now = _time.GetUtcNow().UtcDateTime;
+        await _processor.ReportConnectionAsync(new ConnectionReport("vds2465", conn, _siteId, PathRole.Primary, ConnectionMode.Standing, ConnectionReportKind.Established, null, now), default);
+        await SubmitAsync(new LineSignal(1, false, null, null, "Ruhe"));
+        _time.Advance(TimeSpan.FromSeconds(60));
+        now = _time.GetUtcNow().UtcDateTime;
+        await _processor.ReportConnectionAsync(new ConnectionReport("vds2465", conn, _siteId, PathRole.Primary, ConnectionMode.Standing, ConnectionReportKind.Closed, null, now), default);
+        _time.Advance(TimeSpan.FromSeconds(31));
+        await CheckPathsAsync();
+        Assert.Equal(1, await CountAsync(EventKind.PathFailure)); // stehende Verbindung ausgefallen
+
+        _time.Advance(TimeSpan.FromHours(2)); // Testintervall 600 s im Ausfall verstrichen
+        await CheckPathsAsync();
+        now = _time.GetUtcNow().UtcDateTime;
+        await _processor.ReportConnectionAsync(new ConnectionReport("vds2465", Guid.NewGuid(), _siteId, PathRole.Primary, ConnectionMode.Standing, ConnectionReportKind.Established, null, now), default);
+        Assert.Equal(1, await CountAsync(EventKind.PathRestored));
+
+        _time.Advance(PathSupervisor.CheckInterval);
+        await CheckPathsAsync();
+        Assert.Equal(1, await CountAsync(EventKind.PathFailure)); // nicht sofort wieder gestört
+        _time.Advance(TimeSpan.FromSeconds(600));
+        await CheckPathsAsync();
+        Assert.Equal(2, await CountAsync(EventKind.PathFailure)); // Testmeldung ab Wiederaufbau ausgeblieben
+    }
+
+    [Fact]
     public async Task Disabling_a_failed_path_ends_its_downtime()
     {
         var start = _time.GetUtcNow().UtcDateTime;
@@ -406,5 +437,55 @@ public sealed class CoreConsistencyTests : IAsyncLifetime
         Assert.False(line.Latching);
         Assert.True(stateChanged > 0); // in der Warteschlange gespeichert, Übersicht aktualisiert
         Assert.Equal(_area1Id, (await LineAsync(1)).AreaId);
+        await using (var db = _factory.CreateDbContext()) // übernommene Rücksetzung in der Meldungsliste
+            Assert.Single(await db.Events.Where(e => e.Kind == EventKind.LineRestored && e.Details!.Contains("nicht mehr speichernd")).ToListAsync());
+    }
+
+    [Fact]
+    public async Task Switching_off_latching_discards_delayed_activation_notification()
+    {
+        await using (var db = _factory.CreateDbContext())
+        {
+            var rule = await db.NotificationRules.SingleAsync(r => r.Line!.Number == 3);
+            rule.DelayMinutes = 5;
+            await db.SaveChangesAsync();
+        }
+        await SubmitAsync(new LineSignal(3, true, null, null, "Überfall"));
+        await SubmitAsync(new LineSignal(3, false, null, null, "Überfall Ende"));
+        Assert.True((await LineAsync(3)).ResetPending);
+
+        var admin = new SiteAdminService(_factory, new PlainProtector(), new ConfigurationSignal(), _time, _processor);
+        await using (var db = _factory.CreateDbContext())
+        {
+            var lines = await db.Lines.AsNoTracking().Where(l => l.SiteId == _siteId).ToListAsync();
+            lines.Single(l => l.Number == 3).Latching = false;
+            Assert.Null(await admin.SaveLinesAsync(_siteId, lines, _operator));
+        }
+
+        await using (var db = _factory.CreateDbContext())
+        {
+            var pending = await db.Outbox.Where(o => o.ConditionKey!.StartsWith("line:") && o.SentUtc == null && !o.Abandoned).ToListAsync();
+            Assert.Empty(pending); // weder die verzögerte Auslösung noch die zurückgehaltene Rücksetzung geht hinaus
+        }
+    }
+
+    [Fact]
+    public async Task Removing_the_only_failed_path_ends_the_total_failure()
+    {
+        var now = _time.GetUtcNow().UtcDateTime;
+        await _processor.ReportConnectionAsync(new ConnectionReport("vds2465", Guid.NewGuid(), _siteId, PathRole.Primary, ConnectionMode.Standing, ConnectionReportKind.Established, null, now), default);
+        await using (var db = _factory.CreateDbContext())
+        {
+            await db.Paths.Where(p => p.SiteId == _siteId && p.Role == PathRole.Secondary).ExecuteDeleteAsync();
+        }
+        _time.Advance(TimeSpan.FromSeconds(601));
+        await CheckPathsAsync();
+        Assert.Equal(1, await CountAsync(EventKind.TotalPathFailure));
+
+        var admin = new SiteAdminService(_factory, new PlainProtector(), new ConfigurationSignal(), _time, _processor);
+        Assert.Null(await admin.SavePathsAsync(_siteId, [], new Dictionary<PathRole, string?>(), _operator));
+
+        Assert.Equal(1, await CountAsync(EventKind.PathRestored));
+        Assert.Equal(1, await CountAsync(EventKind.TotalPathRestored));
     }
 }

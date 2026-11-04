@@ -166,12 +166,16 @@ public sealed class SmsSenderTests : IAsyncLifetime
     private sealed class StubHandler : HttpMessageHandler
     {
         public Dictionary<string, (HttpStatusCode Status, string Body)> Responses { get; } = [];
+        /// <summary>Je Host vorrangig abzuarbeitende Status (z. B. erst OK, dann Fehler).</summary>
+        public Dictionary<string, Queue<HttpStatusCode>> Sequence { get; } = [];
         public List<(string Host, string Uri)> Requests { get; } = [];
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             var host = request.RequestUri!.Host;
             Requests.Add((host, request.RequestUri.AbsoluteUri));
+            if (Sequence.TryGetValue(host, out var next) && next.Count > 0)
+                return Task.FromResult(new HttpResponseMessage(next.Dequeue()) { Content = new StringContent("") });
             if (!Responses.TryGetValue(host, out var r)) throw new HttpRequestException($"Host {host} nicht erreichbar");
             return Task.FromResult(new HttpResponseMessage(r.Status) { Content = new StringContent(r.Body) });
         }
@@ -194,13 +198,13 @@ public sealed class SmsSenderTests : IAsyncLifetime
 
     private DateTime Now => _time.GetUtcNow().UtcDateTime;
 
-    private async Task AddGatewayAsync(string name, string host, int order, bool enabled = true, int maxLength = 0)
+    private async Task AddGatewayAsync(string name, string host, int order, bool enabled = true, int maxLength = 0, string countryCode = "49")
     {
         await using var db = _factory.CreateDbContext();
         db.SmsGateways.Add(new SmsGateway
         {
             Name = name, SortOrder = order, Enabled = enabled, Method = SmsHttpMethod.Get, BodyFormat = SmsBodyFormat.None,
-            Url = $"https://{host}/send?to={{{{Nummer}}}}&text={{{{Text}}}}", MaxLength = maxLength,
+            Url = $"https://{host}/send?to={{{{Nummer}}}}&text={{{{Text}}}}", MaxLength = maxLength, CountryCode = countryCode,
         });
         await db.SaveChangesAsync();
     }
@@ -282,6 +286,61 @@ public sealed class SmsSenderTests : IAsyncLifetime
         Assert.True(o.Abandoned);
         Assert.Contains("Ungültige Mobilnummer", o.LastError);
         Assert.Empty(_http.Requests);
+    }
+
+    [Fact]
+    public async Task Invalid_number_is_abandoned_even_after_an_unreachable_gateway()
+    {
+        await AddGatewayAsync("Router", "router.example.org", 0);
+        await AddGatewayAsync("Anbieter", "provider.example.org", 1);
+        _http.Responses["provider.example.org"] = (HttpStatusCode.OK, "");
+        await QueueAsync("0151 1234567"); // Router fällt dabei für den Durchlauf aus
+        var id = await QueueAsync("1234");
+
+        await _sender.ProcessOutboxAsync(default);
+
+        var o = await GetAsync(id);
+        Assert.True(o.Abandoned);
+        Assert.Contains("Ungültige Mobilnummer", o.LastError);
+    }
+
+    [Fact]
+    public async Task Number_invalid_for_one_gateway_is_sent_over_the_next()
+    {
+        await AddGatewayAsync("Router", "router.example.org", 0, countryCode: "0"); // nationale Nummer hier nicht umsetzbar
+        await AddGatewayAsync("Anbieter", "provider.example.org", 1);
+        _http.Responses["router.example.org"] = (HttpStatusCode.OK, "");
+        _http.Responses["provider.example.org"] = (HttpStatusCode.OK, "");
+        var id = await QueueAsync("0151 1234567");
+
+        await _sender.ProcessOutboxAsync(default);
+
+        Assert.Equal("Anbieter", (await GetAsync(id)).SentVia);
+        Assert.Equal(["provider.example.org"], _http.Requests.Select(r => r.Host));
+    }
+
+    [Fact]
+    public async Task Parts_already_sent_are_not_repeated_on_failover()
+    {
+        await AddGatewayAsync("Router", "router.example.org", 0, maxLength: 160);
+        await AddGatewayAsync("Anbieter", "provider.example.org", 1);
+        _http.Sequence["router.example.org"] = new([HttpStatusCode.OK, HttpStatusCode.ServiceUnavailable]);
+        _http.Responses["provider.example.org"] = (HttpStatusCode.OK, "");
+        var words = Enumerable.Range(1, 60).Select(i => $"W{i:00}").ToList();
+        var id = await QueueAsync("0151 1234567", string.Join(' ', words));
+
+        await _sender.ProcessOutboxAsync(default);
+
+        var o = await GetAsync(id);
+        Assert.Equal("Anbieter", o.SentVia);
+        var rest = Uri.UnescapeDataString(_http.Requests.Last().Uri);
+        Assert.Equal("provider.example.org", _http.Requests.Last().Host);
+        Assert.DoesNotContain("W01", rest);
+        Assert.Contains("W60", rest);
+        var first = Uri.UnescapeDataString(_http.Requests[0].Uri);
+        var lastOfFirst = words.Last(w => first.Contains(w));
+        var next = words[words.IndexOf(lastOfFirst) + 1];
+        Assert.Contains($"text={next}", rest); // nahtlos ab dem ersten nicht versendeten Wort
     }
 
     [Fact]

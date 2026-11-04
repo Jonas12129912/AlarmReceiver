@@ -543,6 +543,12 @@ public class NotificationOutbox
 
     /// <summary>SMS: Name des Versandwegs, über den die Nachricht hinausging.</summary>
     [MaxLength(100)] public string? SentVia { get; set; }
+
+    /// <summary>
+    /// SMS in Teilen: so viele Zeichen des (getrimmten) Texts sind bereits hinausgegangen. Ein neuer Versuch – auch über
+    /// einen anderen Versandweg – sendet nur noch den Rest, damit der Empfänger keine Teile doppelt erhält.
+    /// </summary>
+    public int SmsSentChars { get; set; }
 }
 
 /// <summary>

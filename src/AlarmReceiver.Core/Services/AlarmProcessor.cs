@@ -664,6 +664,7 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
 
         if (r.Kind == ConnectionReportKind.Established)
         {
+            DateTime? downSince = path.IsConnected ? null : path.StateChangedUtc ?? StartedUtc;
             _activeConnections[key] = r.ConnectionId;
             path.IsConnected = true;
             path.RemoteEndPoint = r.Remote;
@@ -671,10 +672,12 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
             ctx.StateChanged = true;
             if (path.Mode == ConnectionMode.Standing)
                 ctx.AddEvent(Base(EventKind.ConnectionEstablished, r.Details));
-            // Nur eine Störung beheben, die die Verbindung tatsächlich behebt (Ausfall der stehenden Verbindung); fehlt
-            // die Testmeldung, bleibt der Weg gestört, bis eine Meldung eingeht – sonst meldete die Wegeüberwachung
-            // ihn Sekunden später erneut als gestört.
-            if (path.IsFailed && PathSupervisor.FailureReason(path, PrimaryFailedSince(site, path), ctx.NowUtc, StartedUtc) is null)
+            // Nur eine Störung beheben, die die Verbindung tatsächlich behebt: Ausfall der stehenden Verbindung bzw. eine
+            // Testmeldung, die während des Verbindungsausfalls ausblieb (die ÜE konnte sie nicht absetzen; der Wiederaufbau
+            // gilt als neuer Bezugspunkt, PathSupervisor.FailureReason). Blieb die Testmeldung bei bestehender Verbindung
+            // aus, bleibt der Weg gestört, bis eine Meldung eingeht – sonst flatterte er mit jedem Neuaufbau.
+            bool failedWhileDown = path.Mode == ConnectionMode.Standing && downSince is { } d && path.FailedSinceUtc > d;
+            if (path.IsFailed && (failedWhileDown || PathSupervisor.FailureReason(path, PrimaryFailedSince(site, path), ctx.NowUtc, StartedUtc) is null))
                 await RestorePathAsync(ctx, site, path, "Verbindung wieder aufgebaut");
             return;
         }

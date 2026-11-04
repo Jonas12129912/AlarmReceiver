@@ -12,7 +12,8 @@ namespace AlarmReceiver.Core.Services;
 /// Versendet SMS aus der Benachrichtigungs-Warteschlange über die eingerichteten Versandwege (<see cref="SmsGateway"/>).
 /// Je Nachricht werden die aktiven Versandwege in ihrer Reihenfolge versucht, bis einer annimmt; scheitern alle, wird
 /// wie bei der E-Mail wiederholt (<see cref="OutboxQueue"/>). Eine ungültige Mobilnummer wird sofort aufgegeben.
-/// Ein in Teile zerlegter Text gilt als versendet, sobald alle Teile über denselben Versandweg hinausgingen.
+/// Ein in Teile zerlegter Text gilt als versendet, sobald alle Teile hinausgingen; nach einem Fehlschlag wird nur der
+/// noch nicht versendete Rest erneut gesendet (<see cref="NotificationOutbox.SmsSentChars"/>).
 /// </summary>
 public sealed class SmsSender(
     IDbContextFactory<AlarmDbContext> dbFactory,
@@ -90,10 +91,13 @@ public sealed class SmsSender(
             foreach (var o in due)
             {
                 var errors = new List<string>();
-                var invalidNumber = false;
+                // Die Gültigkeit hängt vom Nummernformat bzw. der Ländervorwahl des Versandwegs ab: endgültig ungültig
+                // erst, wenn kein Versandweg die Nummer annimmt.
+                var invalidNumber = gateways.All(g => SmsGatewayRequest.NormalizeNumber(o.Recipient, g.NumberFormat, g.CountryCode) is null);
+                if (invalidNumber) errors.Add($"Ungültige Mobilnummer „{o.Recipient}“");
                 try
                 {
-                    foreach (var g in gateways)
+                    foreach (var g in invalidNumber ? (IEnumerable<SmsGateway>)[] : gateways)
                     {
                         if (unusable.TryGetValue(g.Id, out var reason))
                         {
@@ -103,11 +107,15 @@ public sealed class SmsSender(
                         var number = SmsGatewayRequest.NormalizeNumber(o.Recipient, g.NumberFormat, g.CountryCode);
                         if (number is null)
                         {
-                            errors.Add($"Ungültige Mobilnummer „{o.Recipient}“");
-                            invalidNumber = errors.Count == 1;
-                            break;
+                            errors.Add($"{g.Name}: Ungültige Mobilnummer „{o.Recipient}“");
+                            continue;
                         }
-                        var (error, gatewayUnusable) = await TrySendAllPartsAsync(clients, g, number, o.Body, ct);
+                        var text = o.Body.Trim();
+                        var remaining = text[Math.Min(o.SmsSentChars, text.Length)..];
+                        var (error, gatewayUnusable, delivered) = string.IsNullOrWhiteSpace(remaining)
+                            ? (null, false, 0)
+                            : await TrySendAllPartsAsync(clients, g, number, remaining, ct);
+                        o.SmsSentChars += delivered;
                         if (error is null)
                         {
                             o.SentUtc = time.GetUtcNow().UtcDateTime;
@@ -145,12 +153,14 @@ public sealed class SmsSender(
 
     /// <summary>
     /// Sendet alle Teile eines Texts über einen Versandweg. Liefert null bei Erfolg, sonst den Fehler und ob der
-    /// Versandweg als nicht erreichbar bzw. nicht nutzbar gilt (keine Antwort, Geheimnis nicht lesbar, Vorlage fehlerhaft).
+    /// Versandweg als nicht erreichbar bzw. nicht nutzbar gilt (keine Antwort, Geheimnis nicht lesbar, Vorlage fehlerhaft),
+    /// sowie in jedem Fall, wie viele Zeichen von <paramref name="text"/> mit den angenommenen Teilen hinausgingen.
     /// Jeder Fehler außer dem Abbruch des Dienstes gilt als Fehlschlag dieses Versandwegs.
     /// </summary>
-    private async Task<(string? Error, bool Unusable)> TrySendAllPartsAsync(Dictionary<int, HttpMessageInvoker> clients, SmsGateway g,
-        string number, string text, CancellationToken ct)
+    private async Task<(string? Error, bool Unusable, int Delivered)> TrySendAllPartsAsync(Dictionary<int, HttpMessageInvoker> clients,
+        SmsGateway g, string number, string text, CancellationToken ct)
     {
+        var delivered = 0;
         try
         {
             if (!clients.TryGetValue(g.Id, out var client)) clients[g.Id] = client = CreateClient(g);
@@ -160,9 +170,12 @@ public sealed class SmsSender(
             {
                 var result = await SendAsync(client, g, number, parts[i], secret, ct);
                 if (!result.Success)
-                    return (parts.Count > 1 ? $"Teil {i + 1}/{parts.Count}: {result.Error}" : result.Error, result.StatusCode is null);
+                    return (parts.Count > 1 ? $"Teil {i + 1}/{parts.Count}: {result.Error}" : result.Error, result.StatusCode is null, delivered);
+                // Teile sind fortlaufende Ausschnitte des Texts (nur Leerraum dazwischen entfällt); gekürzt gilt als ganz versendet.
+                var at = text.IndexOf(parts[i], delivered, StringComparison.Ordinal);
+                delivered = at < 0 ? text.Length : at + parts[i].Length;
             }
-            return (null, false);
+            return (null, false, text.Length);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
@@ -172,7 +185,7 @@ public sealed class SmsSender(
                 UriFormatException => "Adresse ungültig: " + Describe(ex),
                 _ => Describe(ex),
             };
-            return (error, true);
+            return (error, true, delivered);
         }
     }
 
