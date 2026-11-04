@@ -1,0 +1,125 @@
+# Änderungsprotokoll
+
+Alle nennenswerten Änderungen am AlarmReceiver-Server und an der App. Die Versionsnummer des Servers steht nur im
+Paketnamen (`AlarmReceiver_<rid>.<version>.zip`); in Klammern steht jeweils der Commit, aus dem das Paket gebaut wurde.
+
+## [Unveröffentlicht] – geplant als 1.0.7
+
+### Neu
+- SMS-Versand über frei konfigurierbare HTTP-Versandwege: Vorlagen für Adresse, Kopfzeilen und Inhalt, optional
+  Basic-Anmeldung, Nummernformat, Aufteilen/Kürzen, Erfolgsprüfung und Zertifikats-Fingerabdruck. Mehrere Versandwege
+  werden der Reihe nach versucht. Vorlagen für cm.com und LANCOM-Router, Testversand, Status in Übersicht und `/health`.
+- Quittierung von Auslösungen: Alarm- und Störungslinien sowie Zeitfensterverletzungen bleiben bis zur Quittierung
+  signalisiert (Übersicht je Objekt, Objektstatus je Linie). Quittierungen stehen in Meldungsliste und Protokoll.
+- Speichernde Meldelinien bleiben bis zur Quittierung ausgelöst, auch wenn die ÜE vorher zurücksetzt.
+- App-API: `Acknowledged` je Objekt, `Unacknowledged` je Linie.
+
+### Geändert (bitte vor dem Update beachten)
+- **HTTP-Port 5080 beantwortet nur noch `/health`** und leitet alles andere auf HTTPS 5443 um. Hinter einem Reverse
+  Proxy mit HTTP-Weitergabe muss `AlarmReceiver__AllowHttp=true` gesetzt werden.
+- Neue Installationen: Der Benutzer `admin` muss beim ersten Anmelden das Passwort ändern.
+- VdS-SecurIP: Unverschlüsselte Telegramme werden abgewiesen, sobald ein Schlüssel hinterlegt ist. Der INIT_KEY bleibt
+  bis zur ersten Anmeldung mit dem MASTER_KEY erhalten.
+- VdS 2465-S2: Eine Schlüsselnummer, die nur auf dem anderen Weg gilt, wird abgewiesen. Geräte-Zeitstempel außerhalb
+  der Jahre 2000–2199 werden ignoriert.
+- Verbindungsgrenzen für noch nicht angemeldete Verbindungen: S2 30 s, SecurIP 60 s, höchstens 20 je IP-Adresse.
+- Windows: Die Datenbank-Initialisierung läuft erst nach der Anmeldung beim Dienstmanager; die Firewall-Regeln gelten
+  nur noch für die Profile Domäne und Privat.
+- Zeitfenster dürfen über Mitternacht bzw. mehrere Tage reichen.
+- Installationsskripte robuster, systemd-Watchdog mit Toleranz.
+
+### Behoben
+- Befunde der Vollprüfung vom 13.10.2026 in Anmeldung (Sperren, 2FA), HTTPS, Startinitialisierung, `/health`,
+  SecurIP-Verschlüsselung, Quittungen und Wiederholungen sowie in der S2-Empfangssitzung.
+- App: Speicherleck beim Abfragen behoben.
+
+## [1.0.6] – 2026-10-10 (997a6b6)
+
+Programmcode wie 1.0.5; erstmals für linux-x64, linux-arm64 und win-x64 gebaut.
+
+### Neu
+- Windows-Installationspaket mit `install.ps1`/`install.cmd`: Installation, Update und Rollback als Dienst.
+- Lizenz EUPL-1.2; `LICENSE` und der Lizenztext der eingebetteten PDF-Schrift liegen den Paketen bei.
+- SBOM (CycloneDX) zum Paket.
+
+### Geändert
+- Eigene S2-Testtelegramme statt Beispielen aus der Richtlinie; Markenhinweis zu VdS im README.
+
+## [1.0.5] – 2026-10-09 (405a4c5)
+
+### Neu
+- Exportieren mit Formatauswahl, zusätzlich als JSON; „Filter löschen“.
+- Symbole (Fluent UI System Icons) in der Weboberfläche.
+- Erweiterungen der App-API für die AlarmReceiver-App.
+
+### Geändert
+- Administration neu sortiert.
+
+## [1.0.4] – 2026-10-09 (5ec6026)
+
+### Neu
+- App-Funktion (Serverseite): eigener HTTPS-Port (Standard 5444) mit App-API `/app/v1`, Kopplung per QR-Code unter
+  „Mein Konto“, höchstens drei Geräte je Benutzer, global und je Benutzer abschaltbar.
+
+## [1.0.3] – 2026-10-09 (3c2c8d6)
+
+### Neu
+- Zwei-Faktor-Anmeldung (TOTP) und erzwungener Passwortwechsel.
+- Anmeldung: „Angemeldet bleiben“.
+- Übersicht: Objekte mit Alarm oder Störung oben absetzen (je Ansicht schaltbar).
+
+### Geändert
+- Scharf/Unscharf-Linien werden als Vorhängeschloss angezeigt, größere Statuslampen der Meldelinien.
+
+## [1.0.2] – 2026-10-07 (2633b7f)
+
+### Neu
+- Ausgelöste Meldelinien manuell zurücksetzen (nur Administratoren, mit Eintrag in Meldungsliste und Protokoll).
+
+## [1.0.1] – 2026-10-07 (744f223)
+
+### Geändert
+- Abschaltung (51H) wird wie 52H/53H als Meldung ohne Zustand behandelt, z. B. eine Notschärfung auf frei gewählter
+  Meldelinie: Eintrag und Benachrichtigung wie eine Auslösung, der Linienzustand bleibt unverändert.
+
+### Behoben
+- Migration gibt durch 51H hängengebliebene Linien frei.
+
+## [1.0.0] – 2026-10-07 (a7ade20)
+
+Erste ausgelieferte Version.
+
+### Empfang und Auswertung
+- Empfangsmodule für VdS 2465-S2 und VdS-SecurIP (verschlüsselt, Erst- und Zweitweg), Protokollwahl je Objekt.
+- Wegeüberwachung nach VdS 2471/2311, Zweitweg wird bei Ausfall des Erstwegs mit dessen Zeiten gepollt.
+- Eventcodetabelle VdS 2465-5 (auch als ZIP einlesbar), objektbezogene S2-Schlüsselnummern mit Schlüsselgenerator.
+- Sicherungsbereiche, Linienarten, Einstufung gelb/rot; Scharf/Unscharf über den Bereich; Linie 0 als Sammellinie für
+  Störungen von ÜE und Zentrale; Neustart (53H) und Rücksetzen (52H) als Information.
+- Wiederholte Meldungen (gleicher Ereigniszähler) werden nur einmal verarbeitet.
+- Geräteinformation und Uhrzeitabweichung im Objektstatus; Diagnose-Mitschnitt und Schlüsseldiagnose.
+- Konsolen-Simulator für VdS-SecurIP.
+
+### Benachrichtigung und Oberfläche
+- Benachrichtigung per E-Mail mit Verzögerung, Sammeln je Ansprechpartner, Vorlagen, HTML-Mails mit Signatur.
+- Kundenportal-API: Ansprechpartner, Benachrichtigung, Pause, Wochenplan und Ausnahmen.
+- Meldungsliste mit Export als XLSX und PDF, Filter für atypische Scharf-/Unscharfschaltungen.
+- Protokoll (Audit-Log) für Benutzer-, API- und Systemaktionen mit Export als CSV, XLSX und PDF.
+- Darstellung anpassbar (Logo, Farben), Signalton.
+
+### Betrieb
+- Linux (Debian 13): systemd-Dienst mit Watchdog, Installationsskript mit Update und Rollback, Schlüsselringschutz.
+- Windows: Datenverzeichnis nur für SYSTEM, Administratoren und Dienstkonto.
+- HTTPS mit selbst erzeugtem Zertifikat (Port 5443), `/health`.
+- Sicherung vor Migrationen, tägliche Sicherung, Sofort-Sicherung und Notfallanleitung
+  (`docs/notfall-wiederherstellung.md`).
+
+---
+
+## App (Android)
+
+### [1.0.1] – 2026-10-10 (4fa748b), Versionscode 2
+- Lizenzseite mit EUPL-1.2, Fremdkomponenten und Lizenztexten.
+
+### [1.0.0] – 2026-10-09 (ae5ac80)
+- Erste Version (.NET MAUI): Übersicht, Meldungen und Objekte, mehrere AlarmReceiver-Dienste, Kopplung per QR-Code,
+  signierte Release-APK.
