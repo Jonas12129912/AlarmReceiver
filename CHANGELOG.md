@@ -3,7 +3,7 @@
 Alle nennenswerten Änderungen am AlarmReceiver-Server und an der App. Die Versionsnummer des Servers steht nur im
 Paketnamen (`AlarmReceiver_<rid>.<version>.zip`); in Klammern steht jeweils der Commit, aus dem das Paket gebaut wurde.
 
-## [Unveröffentlicht] – geplant als 1.0.7
+## [1.0.7] – 2026-11-04 (d9425e7)
 
 ### Neu
 - SMS-Versand über frei konfigurierbare HTTP-Versandwege: Vorlagen für Adresse, Kopfzeilen und Inhalt, optional
