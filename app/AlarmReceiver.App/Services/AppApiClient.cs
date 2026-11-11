@@ -103,14 +103,34 @@ public sealed class AppApiClient(ConnectionStore store)
 
     // ---------------------------------------------------------------- Push
 
-    public Task<AppPushStatus> PushStatusAsync(ServerConnection c, CancellationToken ct = default) =>
-        GetAsync(c, "push", ApiJsonContext.Default.AppPushStatus, ct);
+    /// <summary>Hinweis für Dienste vor Version 1.0.8 (ohne Push-Schnittstelle).</summary>
+    public const string PushNotSupported = "Dieser AlarmReceiver kennt noch keine Push-Benachrichtigungen – dafür muss der Dienst auf Version 1.0.8 oder neuer aktualisiert werden.";
+
+    public async Task<AppPushStatus> PushStatusAsync(ServerConnection c, CancellationToken ct = default)
+    {
+        try
+        {
+            return await GetAsync(c, "push", ApiJsonContext.Default.AppPushStatus, ct);
+        }
+        catch (AppApiException ex) when (ex.Status is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed
+                                         || (ex.Status is { } st && (int)st < 300 && ex.InnerException is JsonException or NotSupportedException))
+        {
+            throw new AppApiException(PushNotSupported, ex.Status, ex);
+        }
+    }
 
     public async Task<AppPushStatus> RegisterPushAsync(ServerConnection c, AppPushRegistration registration, CancellationToken ct = default)
     {
         using var message = await AuthorizedAsync(c, HttpMethod.Put, "push");
         message.Content = JsonContent.Create(registration, ApiJsonContext.Default.AppPushRegistration);
-        return await SendAsync(Client(c.Url, c.Pin), message, ApiJsonContext.Default.AppPushStatus, ct);
+        try
+        {
+            return await SendAsync(Client(c.Url, c.Pin), message, ApiJsonContext.Default.AppPushStatus, ct);
+        }
+        catch (AppApiException ex) when (ex.Status is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)
+        {
+            throw new AppApiException(PushNotSupported, ex.Status, ex);
+        }
     }
 
     public async Task UnregisterPushAsync(ServerConnection c, CancellationToken ct = default)

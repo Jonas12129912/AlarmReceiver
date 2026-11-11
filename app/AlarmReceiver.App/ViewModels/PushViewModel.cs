@@ -81,9 +81,9 @@ public sealed partial class PushViewModel(ConnectionStore store, AppApiClient ap
                 Problem = s.Problem ?? "Der Dienst kennt dieses Gerät nicht mehr für Push. Bitte „Übernehmen“ tippen, um es neu zu registrieren.";
             else if (s.Problem is not null) Problem = s.Problem;
         }
-        catch (AppApiException ex)
+        catch (Exception ex)
         {
-            ServerInfo = ex.Message;
+            ServerInfo = ex is AppApiException ? ex.Message : $"Stand des Dienstes nicht abrufbar: {ex.Message}";
         }
     }
 
