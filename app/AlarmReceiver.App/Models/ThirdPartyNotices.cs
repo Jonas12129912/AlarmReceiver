@@ -28,6 +28,10 @@ public static class ThirdPartyNotices
         new("Glide", "4.16.0", "Google LLC; Bindungen: Microsoft Corporation", "BSD-2-Clause", "Apache-2.0", "MIT"),
         new("Gson, Guava ListenableFuture, Tink, Error Prone, AutoValue", "diverse", "Google LLC; Bindungen: Microsoft Corporation", "Apache-2.0", "MIT"),
         new("JSR 305, JetBrains Annotations, JSpecify", "diverse", "jeweilige Autoren; Bindungen: Microsoft Corporation", "Apache-2.0", "MIT"),
+        new("Firebase Cloud Messaging, Installations, Common, Datatransport (Xamarin-Bindungen, nur für Push)", "125.1.3 / 119.1.2 / 122.2.1 / diverse",
+            "Google LLC; Bindungen: Microsoft Corporation", "Apache-2.0", "MIT"),
+        new("Google-Play-Dienste: Basement, Base, Tasks, Cloud Messaging, Stats (Xamarin-Bindungen, nur für Push)", "118.11.0 / 118.10.1 / 118.4.1 / 117.4.0 / 117.1.0",
+            "Google LLC; Bindungen: Microsoft Corporation", "LicenseRef-Android-SDK", "MIT"),
         new("Open Sans (Schrift)", "1.10", "Digitized data © 2010–2011 Google Corporation", "Apache-2.0"),
         new("Fluent UI System Icons", "1.1.344", "© 2020 Microsoft Corporation", "MIT"),
     ];

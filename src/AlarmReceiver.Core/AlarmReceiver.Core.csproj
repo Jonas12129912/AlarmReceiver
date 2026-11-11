@@ -17,6 +17,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Datenformat der App-API, u. a. Inhalt und Verschlüsselung der Push-Benachrichtigungen -->
+    <ProjectReference Include="..\AlarmReceiver.AppContracts\AlarmReceiver.AppContracts.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
     <EmbeddedResource Include="Branding/logo-placeholder.png" LogicalName="AlarmReceiver.Core.Branding.logo-placeholder.png" />
   </ItemGroup>
 

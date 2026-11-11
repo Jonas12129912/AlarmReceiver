@@ -63,7 +63,12 @@ public static partial class NotificationTemplates
         _ => "Sammelbenachrichtigung Alarme",
     };
 
-    public static string ChannelName(NotificationChannel c) => c == NotificationChannel.Email ? "E-Mail" : "SMS";
+    public static string ChannelName(NotificationChannel c) => c switch
+    {
+        NotificationChannel.Email => "E-Mail",
+        NotificationChannel.Push => "Push (App)",
+        _ => "SMS",
+    };
 
     /// <summary>E-Mail-Vorlagen sind HTML.</summary>
     public static bool IsHtml(NotificationChannel c) => c == NotificationChannel.Email;

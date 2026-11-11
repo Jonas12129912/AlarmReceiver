@@ -6,6 +6,7 @@
 @inject LiveUpdates Live
 @inject EmailSender Email
 @inject SmsSender Sms
+@inject PushSender Push
 @inject AlarmProcessor Processor
 @inject CurrentActor Actor
 @inject AuthenticationStateProvider Auth
@@ -26,6 +27,15 @@
         <strong>SMS-Benachrichtigung gestört:</strong> @DeliveryProblem(sms)
         <AuthorizeView Roles="@Roles.Operator" Context="op"><a href="/notifications">Benachrichtigungen</a></AuthorizeView>
         <AuthorizeView Roles="@Roles.Administrator" Context="admin"> · <a href="/admin/sms">SMS-Versand</a></AuthorizeView>
+    </div>
+}
+
+@if (_push is { HasProblem: true } push)
+{
+    <div class="alert @(push.AbandonedLast24h > 0 ? "error" : "warn")">
+        <strong>Push-Benachrichtigung gestört:</strong> @DeliveryProblem(push)
+        <AuthorizeView Roles="@Roles.Operator" Context="op"><a href="/notifications">Benachrichtigungen</a></AuthorizeView>
+        <AuthorizeView Roles="@Roles.Administrator" Context="admin"> · <a href="/admin/app">App</a></AuthorizeView>
     </div>
 }
 
@@ -145,7 +155,7 @@ else
     private Dashboard? _current;
     private List<Site> _sites = [];
     private List<AlarmEvent> _events = [];
-    private DeliveryStatus? _email, _sms;
+    private DeliveryStatus? _email, _sms, _push;
     private DateTime _refreshed = DateTime.Now;
     private volatile bool _dirty;
     private readonly CancellationTokenSource _cts = new();
@@ -176,7 +186,9 @@ else
                     {
                         var email = await Email.GetStatusAsync(_cts.Token);
                         var sms = await Sms.GetStatusAsync(_cts.Token);
-                        if (email != _email || sms != _sms) await InvokeAsync(() => { _email = email; _sms = sms; StateHasChanged(); });
+                        var push = await Push.GetStatusAsync(_cts.Token);
+                        if (email != _email || sms != _sms || push != _push)
+                            await InvokeAsync(() => { _email = email; _sms = sms; _push = push; StateHasChanged(); });
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {
@@ -208,6 +220,7 @@ else
     {
         _email = await Email.GetStatusAsync();
         _sms = await Sms.GetStatusAsync();
+        _push = await Push.GetStatusAsync();
         await using var db = await DbFactory.CreateDbContextAsync();
         _dashboards = await db.Dashboards.AsNoTracking().OrderBy(d => d.SortOrder).ThenBy(d => d.Name).ToListAsync();
         _current = _dashboards.FirstOrDefault(d => d.Id == Id) ?? _dashboards.FirstOrDefault();

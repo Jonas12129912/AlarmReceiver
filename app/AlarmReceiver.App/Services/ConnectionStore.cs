@@ -24,6 +24,18 @@ public sealed class ServerConnection
     /// <summary>Der Dienst hat das Gerät abgewiesen (entfernt, gesperrt oder nach 180 Tagen gelöscht).</summary>
     public bool Disconnected { get; set; }
 
+    /// <summary>Push-Benachrichtigungen für diese Verbindung eingeschaltet (beim Dienst registriert).</summary>
+    public bool PushEnabled { get; set; }
+
+    /// <summary>Gewählte Meldungsarten; null = Voreinstellung.</summary>
+    public List<AlarmReceiver.AppContracts.AppPushType>? PushTypes { get; set; }
+
+    /// <summary>Zufällige Kennung dieser Verbindung in den Push-Benachrichtigungen.</summary>
+    public string? PushHandle { get; set; }
+
+    /// <summary>Letzter Fehler beim Registrieren bzw. Meldung des Dienstes zur Zustellung.</summary>
+    public string? PushProblem { get; set; }
+
     [JsonIgnore]
     public string Host => Uri.TryCreate(Url, UriKind.Absolute, out var u) ? u.Authority : Url;
 }
@@ -71,6 +83,7 @@ public sealed class ConnectionStore
     public void Remove(ServerConnection connection)
     {
         SecureStorage.Default.Remove(TokenKey(connection));
+        SecureStorage.Default.Remove(PushKeyName(connection));
         _connections.RemoveAll(c => c.Id == connection.Id);
         if (Preferences.Get(ActiveKey, "") == connection.Id) Preferences.Remove(ActiveKey);
         Save();
@@ -90,4 +103,20 @@ public sealed class ConnectionStore
     }
 
     private static string TokenKey(ServerConnection c) => $"token.{c.Id}";
+
+    private static string PushKeyName(ServerConnection c) => $"pushkey.{c.Id}";
+
+    /// <summary>Schlüssel für den Inhalt der Push-Benachrichtigungen dieser Verbindung; wird beim ersten Abruf erzeugt.</summary>
+    public static async Task<byte[]> PushKeyAsync(ServerConnection c, bool create)
+    {
+        if (await SecureStorage.Default.GetAsync(PushKeyName(c)) is { Length: > 0 } stored) return Convert.FromBase64String(stored);
+        if (!create) return [];
+        var key = System.Security.Cryptography.RandomNumberGenerator.GetBytes(AlarmReceiver.AppContracts.AppPush.KeyLength);
+        await SecureStorage.Default.SetAsync(PushKeyName(c), Convert.ToBase64String(key));
+        return key;
+    }
+
+    /// <summary>Verbindung zu einer Push-Benachrichtigung (über die Kennung in der Benachrichtigung).</summary>
+    public ServerConnection? ByPushHandle(string? handle) =>
+        handle is null ? null : _connections.FirstOrDefault(c => c.PushHandle == handle);
 }

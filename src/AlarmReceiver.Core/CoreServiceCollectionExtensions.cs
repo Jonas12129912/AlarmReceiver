@@ -49,6 +49,9 @@ public static class CoreServiceCollectionExtensions
         services.AddHostedService(sp => sp.GetRequiredService<EmailSender>());
         services.AddSingleton<SmsSender>();
         services.AddHostedService(sp => sp.GetRequiredService<SmsSender>());
+        services.AddSingleton<PushService>();
+        services.AddSingleton<PushSender>();
+        services.AddHostedService(sp => sp.GetRequiredService<PushSender>());
         return services;
     }
 }

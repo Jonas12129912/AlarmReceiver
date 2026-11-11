@@ -76,8 +76,11 @@ public sealed class AlarmProcessor : BackgroundService, IAlarmCore
             return e;
         }
 
-        public Task NotifyAsync(Site site, AlarmEvent e, NotificationTarget target, bool activation) =>
-            NotificationPlanner.PlanAsync(Db, site, e, target, activation, TimeZone, NowUtc, Ct, eventCodes);
+        public async Task NotifyAsync(Site site, AlarmEvent e, NotificationTarget target, bool activation)
+        {
+            await NotificationPlanner.PlanAsync(Db, site, e, target, activation, TimeZone, NowUtc, Ct, eventCodes);
+            if (activation) await PushPlanner.PlanAsync(Db, site, e, target, TimeZone, NowUtc, Ct);
+        }
     }
 
     /// <summary>Führt einen Arbeitsschritt in der Verarbeitungswarteschlange aus und wartet auf die Speicherung.</summary>

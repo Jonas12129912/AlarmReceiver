@@ -20,6 +20,8 @@ namespace AlarmReceiver.App.Services;
 [JsonSerializable(typeof(List<AppSiteStatus>))]
 [JsonSerializable(typeof(AppSiteDetail))]
 [JsonSerializable(typeof(AppEventPage))]
+[JsonSerializable(typeof(AppPushStatus))]
+[JsonSerializable(typeof(AppPushRegistration))]
 [JsonSerializable(typeof(Problem))]
 internal sealed partial class ApiJsonContext : JsonSerializerContext;
 
@@ -98,6 +100,32 @@ public sealed class AppApiClient(ConnectionStore store)
     public Task<AppEventPage> EventsAsync(ServerConnection c, EventFilter filter, long? before, int take = 50,
         CancellationToken ct = default) =>
         GetAsync(c, $"events?{filter.Query()}&take={take}" + (before is { } b ? $"&before={b}" : ""), ApiJsonContext.Default.AppEventPage, ct);
+
+    // ---------------------------------------------------------------- Push
+
+    public Task<AppPushStatus> PushStatusAsync(ServerConnection c, CancellationToken ct = default) =>
+        GetAsync(c, "push", ApiJsonContext.Default.AppPushStatus, ct);
+
+    public async Task<AppPushStatus> RegisterPushAsync(ServerConnection c, AppPushRegistration registration, CancellationToken ct = default)
+    {
+        using var message = await AuthorizedAsync(c, HttpMethod.Put, "push");
+        message.Content = JsonContent.Create(registration, ApiJsonContext.Default.AppPushRegistration);
+        return await SendAsync(Client(c.Url, c.Pin), message, ApiJsonContext.Default.AppPushStatus, ct);
+    }
+
+    public async Task UnregisterPushAsync(ServerConnection c, CancellationToken ct = default)
+    {
+        using var message = await AuthorizedAsync(c, HttpMethod.Delete, "push");
+        using var response = await SendRawAsync(Client(c.Url, c.Pin), message, ct);
+        if (!response.IsSuccessStatusCode && response.StatusCode != HttpStatusCode.Unauthorized) throw await ErrorAsync(response, ct);
+    }
+
+    public async Task TestPushAsync(ServerConnection c, CancellationToken ct = default)
+    {
+        using var message = await AuthorizedAsync(c, HttpMethod.Post, "push/test");
+        using var response = await SendRawAsync(Client(c.Url, c.Pin), message, ct);
+        if (!response.IsSuccessStatusCode) throw await ErrorAsync(response, ct);
+    }
 
     private async Task<T> GetAsync<T>(ServerConnection c, string path, JsonTypeInfo<T> type, CancellationToken ct)
     {

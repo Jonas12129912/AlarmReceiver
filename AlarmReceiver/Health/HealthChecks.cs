@@ -27,6 +27,7 @@ public static class HealthEndpoints
             .AddCheck<ModulesHealthCheck>("empfang")
             .AddCheck<EmailHealthCheck>("email")
             .AddCheck<SmsHealthCheck>("sms")
+            .AddCheck<PushHealthCheck>("push")
             .AddCheck<BackupHealthCheck>("sicherung");
         services.AddSingleton<ProcessingProbe>();
         services.AddRateLimiter(o => o.AddPolicy(RateLimit, ctx => RateLimitPartition.GetFixedWindowLimiter(
@@ -52,6 +53,7 @@ public static class HealthEndpoints
         "empfang" => "Empfang",
         "email" => "E-Mail-Versand",
         "sms" => "SMS-Versand",
+        "push" => "Push-Versand (App)",
         "sicherung" => "Sicherung",
         _ => check,
     };
@@ -186,6 +188,19 @@ public sealed class SmsHealthCheck(SmsSender sms) : IHealthCheck
         if (s.HasProblem)
             return HealthCheckResult.Degraded($"SMS-Versand gestört: {s.Retrying} Nachricht(en) in Wiederholung, {s.AbandonedLast24h} in 24 h aufgegeben");
         return HealthCheckResult.Healthy(s.Waiting > 0 ? $"{s.Waiting} Nachricht(en) in Zustellung" : "SMS-Versand bereit");
+    }
+}
+
+/// <summary>Push-Benachrichtigungen gehen hinaus: keine aufgegebenen oder wiederholt fehlschlagenden Nachrichten.</summary>
+public sealed class PushHealthCheck(PushSender push) : IHealthCheck
+{
+    public async Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken ct = default)
+    {
+        var s = await push.GetStatusAsync(ct);
+        if (!s.Configured) return HealthCheckResult.Healthy("Push-Versand nicht eingerichtet");
+        if (s.HasProblem)
+            return HealthCheckResult.Degraded($"Push-Versand gestört: {s.Retrying} Nachricht(en) in Wiederholung, {s.AbandonedLast24h} in 24 h aufgegeben");
+        return HealthCheckResult.Healthy(s.Waiting > 0 ? $"{s.Waiting} Nachricht(en) in Zustellung" : "Push-Versand bereit");
     }
 }
 

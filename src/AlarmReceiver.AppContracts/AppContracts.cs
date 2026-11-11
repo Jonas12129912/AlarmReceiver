@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace AlarmReceiver.AppContracts;
@@ -140,3 +141,133 @@ public sealed record AppEventPage(IReadOnlyList<AppEvent> Items, long? NextBefor
 
 [JsonConverter(typeof(JsonStringEnumConverter<AppEventCategory>))]
 public enum AppEventCategory { All, Critical, Lines, ArmState, Paths, System, AtypicalArm, AtypicalDisarm }
+
+// ---------------------------------------------------------------- Push-Benachrichtigungen
+
+/// <summary>Meldungsarten, die als Push-Benachrichtigung hinausgehen können (nur „rote“ Meldungen, nur bei Auslösung).</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<AppPushType>))]
+public enum AppPushType
+{
+    Burglary,
+    HoldUp,
+    Tamper,
+    Fire,
+    Water,
+    Gas,
+
+    /// <summary>Alarmlinie ohne nähere Art.</summary>
+    Alarm,
+
+    /// <summary>Ausfall aller Übertragungswege.</summary>
+    TotalFailure,
+
+    /// <summary>Verletzung des Scharf/Unscharf-Zeitfensters.</summary>
+    ArmWindow,
+}
+
+public static class AppPush
+{
+    /// <summary>Firebase Cloud Messaging (Android).</summary>
+    public const string ProviderFcm = "fcm";
+
+    /// <summary>Länge des Geräteschlüssels für die Inhaltsverschlüsselung (AES-256-GCM).</summary>
+    public const int KeyLength = 32;
+
+    /// <summary>Voreinstellung: Überfall, Einbruch, Sabotage.</summary>
+    public static readonly IReadOnlyList<AppPushType> DefaultTypes = [AppPushType.HoldUp, AppPushType.Burglary, AppPushType.Tamper];
+
+    /// <summary>Reihenfolge und Bezeichnung für Auswahllisten.</summary>
+    public static readonly IReadOnlyList<(AppPushType Type, string Name)> Types =
+    [
+        (AppPushType.HoldUp, "Überfall"),
+        (AppPushType.Burglary, "Einbruch"),
+        (AppPushType.Tamper, "Sabotage"),
+        (AppPushType.Fire, "Brand"),
+        (AppPushType.Water, "Wasser"),
+        (AppPushType.Gas, "Gas"),
+        (AppPushType.Alarm, "Alarm (sonstige Alarmlinie)"),
+        (AppPushType.TotalFailure, "Ausfall aller Übertragungswege"),
+        (AppPushType.ArmWindow, "Zeitfensterverletzung"),
+    ];
+
+    public static string NameOf(AppPushType type) => Types.FirstOrDefault(t => t.Type == type).Name ?? type.ToString();
+
+    /// <summary>Gültige Kennung einer Push-Registrierung (<see cref="AppPushRegistration.Handle"/>).</summary>
+    public static bool IsValidHandle(string? handle) =>
+        handle is { Length: >= 16 and <= 64 } h && h.All(c => c is >= 'a' and <= 'z' or >= '0' and <= '9');
+}
+
+/// <summary>Stand der Push-Benachrichtigungen dieses Geräts (<c>GET /push</c>).</summary>
+/// <param name="ServerReady">Der Dienst ist für Push eingerichtet (Firebase-Dienstkonto hinterlegt).</param>
+/// <param name="ProjectId">Firebase-Projekt des Dienstes; die App muss mit demselben Projekt gebaut sein.</param>
+/// <param name="Registered">Dieses Gerät ist registriert und erhält Push-Benachrichtigungen.</param>
+/// <param name="Types">Gewählte Meldungsarten (nicht registriert: Voreinstellung).</param>
+/// <param name="Problem">Letzter Fehler der Zustellung an dieses Gerät, z. B. falsches Firebase-Projekt.</param>
+public sealed record AppPushStatus(bool ServerReady, string? ProjectId, bool Registered, IReadOnlyList<AppPushType> Types, string? Problem);
+
+/// <summary>Push-Registrierung bzw. Änderung der Meldungsarten (<c>PUT /push</c>).</summary>
+/// <param name="Provider"><see cref="AppPush.ProviderFcm"/></param>
+/// <param name="ProjectId">Firebase-Projekt, mit dem die App gebaut wurde.</param>
+/// <param name="Token">Registrierungstoken des Geräts beim Push-Dienst.</param>
+/// <param name="Key">Geräteschlüssel (Base64, <see cref="AppPush.KeyLength"/> Bytes): Der Dienst verschlüsselt damit den Inhalt.</param>
+/// <param name="Handle">Zufällige Kennung dieser Verbindung in der App (16–64 Zeichen a–z, 0–9); steht unverschlüsselt in jeder Benachrichtigung.</param>
+public sealed record AppPushRegistration(string Provider, string ProjectId, string Token, string Key, string Handle, IReadOnlyList<AppPushType> Types);
+
+/// <summary>Inhalt einer Push-Benachrichtigung; wird verschlüsselt übertragen (<see cref="AppPushCrypto"/>).</summary>
+/// <param name="EventId">Meldung in der Meldungsliste; 0 bei einer Testbenachrichtigung.</param>
+/// <param name="Title">z. B. „Einbruch – Lager Nord“</param>
+/// <param name="Text">z. B. „Linie 3 Halle hinten · SB 1“</param>
+public sealed record AppPushMessage(
+    long EventId, DateTime TimeUtc, AppPushType? Type, string Title, string Text, int? SiteId, string? ServerName, bool Test = false);
+
+/// <summary>
+/// Verschlüsselung des Push-Inhalts mit AES-256-GCM und dem Geräteschlüssel. Die Benachrichtigung enthält als Daten
+/// <c>v</c> (Version, „1“), <c>h</c> (Handle der Verbindung), <c>n</c> (Nonce, Base64) und <c>d</c> (Chiffrat mit Tag,
+/// Base64). Der Handle ist zugleich zusätzlich authentisierte Daten. Der Push-Dienst sieht nur diese Werte.
+/// </summary>
+public static class AppPushCrypto
+{
+    public const string Version = "1";
+    public const string FieldVersion = "v", FieldHandle = "h", FieldNonce = "n", FieldData = "d";
+    private const int NonceLength = 12, TagLength = 16;
+
+    public static IReadOnlyDictionary<string, string> Seal(byte[] key, string handle, byte[] plaintext)
+    {
+        var nonce = System.Security.Cryptography.RandomNumberGenerator.GetBytes(NonceLength);
+        var output = new byte[plaintext.Length + TagLength];
+        using (var aes = new System.Security.Cryptography.AesGcm(key, TagLength))
+            aes.Encrypt(nonce, plaintext, output.AsSpan(0, plaintext.Length), output.AsSpan(plaintext.Length), System.Text.Encoding.UTF8.GetBytes(handle));
+        return new Dictionary<string, string>
+        {
+            [FieldVersion] = Version,
+            [FieldHandle] = handle,
+            [FieldNonce] = Convert.ToBase64String(nonce),
+            [FieldData] = Convert.ToBase64String(output),
+        };
+    }
+
+    /// <summary>Entschlüsselt; null bei fremdem Format, falschem Schlüssel oder veränderten Daten.</summary>
+    public static byte[]? Open(byte[] key, IReadOnlyDictionary<string, string> data)
+    {
+        try
+        {
+            if (data.GetValueOrDefault(FieldVersion) != Version || data.GetValueOrDefault(FieldHandle) is not { } handle
+                || data.GetValueOrDefault(FieldNonce) is not { } n || data.GetValueOrDefault(FieldData) is not { } d) return null;
+            var nonce = Convert.FromBase64String(n);
+            var sealedData = Convert.FromBase64String(d);
+            if (nonce.Length != NonceLength || sealedData.Length < TagLength) return null;
+            var plaintext = new byte[sealedData.Length - TagLength];
+            using var aes = new System.Security.Cryptography.AesGcm(key, TagLength);
+            aes.Decrypt(nonce, sealedData.AsSpan(0, plaintext.Length), sealedData.AsSpan(plaintext.Length), plaintext, System.Text.Encoding.UTF8.GetBytes(handle));
+            return plaintext;
+        }
+        catch (Exception ex) when (ex is FormatException or System.Security.Cryptography.CryptographicException or ArgumentException)
+        {
+            return null;
+        }
+    }
+}
+
+[JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
+[JsonSerializable(typeof(AppPushMessage))]
+public sealed partial class AppPushJsonContext : JsonSerializerContext;

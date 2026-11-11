@@ -173,7 +173,7 @@
 
     private RenderFragment Cell(RowKey key, Contact c) => __builder =>
     {
-        foreach (var ch in Enum.GetValues<NotificationChannel>())
+        foreach (var ch in NotificationChannels.Rules)
         {
             var r = Rule(key, c.Id, ch);
             bool available = NotificationPlanner.IsAvailable(ch);

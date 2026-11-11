@@ -1,9 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-	<application android:allowBackup="false" android:icon="@mipmap/appicon" android:roundIcon="@mipmap/appicon_round" android:supportsRtl="true" android:label="AlarmReceiver"></application>
+	<application android:allowBackup="false" android:icon="@mipmap/appicon" android:roundIcon="@mipmap/appicon_round" android:supportsRtl="true" android:label="AlarmReceiver">
+		<!-- Firebase erst starten, wenn Push für eine Verbindung eingeschaltet wird; keine Statistik an Google -->
+		<meta-data android:name="firebase_messaging_auto_init_enabled" android:value="false" />
+		<meta-data android:name="firebase_analytics_collection_enabled" android:value="false" />
+		<meta-data android:name="com.google.firebase.messaging.default_notification_channel_id" android:value="alarme" />
+	</application>
 	<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 	<uses-permission android:name="android.permission.INTERNET" />
 	<!-- QR-Code zur Kopplung scannen -->
 	<uses-permission android:name="android.permission.CAMERA" />
 	<uses-feature android:name="android.hardware.camera" android:required="false" />
+	<!-- Push-Benachrichtigungen anzeigen (ab Android 13) -->
+	<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 </manifest>

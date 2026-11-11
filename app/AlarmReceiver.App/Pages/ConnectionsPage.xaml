@@ -26,6 +26,12 @@
                                     <Label Text="{Binding Title}" FontAttributes="Bold" FontSize="16" TextColor="#164194" />
                                     <Label Text="{Binding Subtitle}" FontSize="12" TextColor="#6B7280" />
                                     <Label Text="{Binding State}" FontSize="12" TextColor="{Binding StateColor}" />
+                                    <Label Text="{Binding PushText}" FontSize="12" TextColor="{Binding PushColor}" TextDecorations="Underline" Padding="0,4,8,0">
+                                        <Label.GestureRecognizers>
+                                            <TapGestureRecognizer Command="{Binding PushCommand, Source={RelativeSource AncestorType={x:Type vm:ConnectionsViewModel}}, x:DataType=vm:ConnectionsViewModel}"
+                                                                  CommandParameter="{Binding .}" />
+                                        </Label.GestureRecognizers>
+                                    </Label>
                                 </VerticalStackLayout>
                                 <Button Grid.Column="1" Text="Entfernen" ImageSource="btn_delete_red.png" ContentLayout="Left,4" FontSize="12" Padding="10,0" HeightRequest="36"
                                         BackgroundColor="White" TextColor="#DC2626" BorderColor="#DC2626" BorderWidth="1"

@@ -15,3 +15,12 @@ sim-key*.txt
 /out/
 /AlarmReceiver_*.zip
 /AlarmReceiver*.sbom.cdx.json
+
+# Persönliches Schlüsselmaterial: Firebase-Konfiguration der App, Dienstkonto-Dateien, gebaute Apps und Zertifikate
+google-services.json
+GoogleService-Info.plist
+*firebase-adminsdk*.json
+/AlarmReceiver-*.apk
+/AlarmReceiver-*.aab
+*.pem
+*.keystore

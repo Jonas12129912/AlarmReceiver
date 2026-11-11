@@ -213,12 +213,18 @@ Dienstes) und je Benutzer („App erlaubt“). Benutzer verbinden Geräte unter 
 Verbindung gelöscht. Hinter einem Reverse Proxy dessen Adresse eintragen, sonst wird `X-Forwarded-For` ignoriert.
 Dokumentation und Proxy-Beispiel: [`docs/api/app-api.md`](docs/api/app-api.md).
 
+**Push-Benachrichtigungen** (ab 1.0.8, Android): „rote“ Meldungen beim Auslösen, je Gerät nach gewählten Meldungsarten
+(Voreinstellung Überfall, Einbruch, Sabotage), über Firebase Cloud Messaging mit Ende-zu-Ende-verschlüsseltem Inhalt.
+Jede Installation braucht ein eigenes Firebase-Projekt; `google-services.json` (beim Bauen der App) und der
+Dienstkonto-Schlüssel (Administration → App) liegen außerhalb des Repositorys. Anleitung: [`docs/push.md`](docs/push.md).
+
 ### App (`app/AlarmReceiver.App`, .NET MAUI)
 
 Eigene Projektmappe `AlarmReceiver.App.slnx`, damit Server-Build und Tests ohne MAUI auskommen. Reiter Übersicht (Ansicht
 wählen, Objekte mit Alarm/Störung oben, Aktualisierung alle 15 s), Meldungen (Filter wie in der Weboberfläche, Filter
 löschen, Nachladen beim Scrollen), Objekte
-(Suche, Details mit Wegen, Linien, letzten Meldungen und Sprung zu allen Meldungen) und Dienste (mehrere AlarmReceiver, wechseln, entfernen).
+(Suche, Details mit Wegen, Linien, letzten Meldungen und Sprung zu allen Meldungen) und Dienste (mehrere AlarmReceiver, wechseln, entfernen,
+Push je Dienst ein-/ausschalten und Meldungsarten wählen; eine angetippte Benachrichtigung öffnet die Meldungen des Dienstes).
 Kopplung per QR-Code (Scanner in der App, ZXing, rein lokal) oder über den Link `alarmreceiver://pair…`, den die
 Kamera-App öffnet. Geräteschlüssel im geschützten Speicher des Geräts; wird das Gerät im Dienst entfernt, zeigt die App
 die Verbindung als getrennt.
@@ -240,7 +246,8 @@ dotnet publish app/AlarmReceiver.App/AlarmReceiver.App.csproj -f net10.0-android
 
 Der Signaturschlüssel liegt außerhalb des Repositorys in `%USERPROFILE%\.android-signing\alarmreceiver`
 (`alarmreceiver-release.keystore`, Passwort in `keystore.password`; abweichender Ort über `ALARMRECEIVER_SIGNING_DIR`).
-Fehlt er, warnt der Build und signiert nur mit dem Debug-Schlüssel. **Schlüssel und Passwort sichern:** Ohne sie lassen
+Fehlt er, warnt der Build und signiert nur mit dem Debug-Schlüssel. Liegt dort auch eine `google-services.json`
+(abweichend: `ALARMRECEIVER_PUSH_DIR`), wird die App mit Push gebaut, sonst ohne (der Build meldet beides). **Schlüssel und Passwort sichern:** Ohne sie lassen
 sich installierte Apps nicht mehr aktualisieren; eine neue Signatur erfordert Deinstallation und Neukopplung.
 
 ## Meldelinien und Einstufung

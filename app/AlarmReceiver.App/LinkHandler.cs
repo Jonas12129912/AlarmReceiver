@@ -19,10 +19,29 @@ public static class LinkHandler
         else MainThread.BeginInvokeOnMainThread(async () => await PairAsync(link));
     }
 
-    public static Task ProcessPendingAsync()
+    private static string? _pendingPush;
+
+    /// <summary>Push-Benachrichtigung angetippt: zur Verbindung wechseln und die Meldungen zeigen.</summary>
+    public static void ReceivePushTap(string? connectionId)
     {
+        if (string.IsNullOrEmpty(connectionId)) return;
+        if (Shell.Current is null) _pendingPush = connectionId;
+        else MainThread.BeginInvokeOnMainThread(async () => await OpenPushAsync(connectionId));
+    }
+
+    public static async Task ProcessPendingAsync()
+    {
+        if (Interlocked.Exchange(ref _pendingPush, null) is { } connectionId) await OpenPushAsync(connectionId);
         var link = Interlocked.Exchange(ref _pending, null);
-        return link is null ? Task.CompletedTask : PairAsync(link);
+        if (link is not null) await PairAsync(link);
+    }
+
+    private static async Task OpenPushAsync(string connectionId)
+    {
+        var store = MauiProgram.Services.GetRequiredService<ConnectionStore>();
+        if (store.All.FirstOrDefault(c => c.Id == connectionId) is not { } connection) return;
+        if (store.Active?.Id != connection.Id) store.SetActive(connection);
+        await Shell.Current.GoToAsync("//events");
     }
 
     public static async Task PairAsync(AppPairingLink link)

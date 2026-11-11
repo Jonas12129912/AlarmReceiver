@@ -142,7 +142,7 @@
     {
         if (o.SentUtc is { } s) return $"versendet {Format.LocalTime(s)}{(o.SentVia is null ? "" : $" über {o.SentVia}")}";
         if (o.Abandoned) return $"aufgegeben{(o.LastError is null ? "" : $": {o.LastError}")}";
-        if (!NotificationPlanner.IsAvailable(o.Channel)) return "Versandweg noch nicht verfügbar";
+        if (o.Channel != NotificationChannel.Push && !NotificationPlanner.IsAvailable(o.Channel)) return "Versandweg noch nicht verfügbar";
         if (o.Attempts == 0 && o.CollectStartUtc is not null && o.NextAttemptUtc is { } until) return $"sammelt bis {Format.LocalTime(until)}";
         if (o.HeldByOutboxId is { } id && _batches.GetValueOrDefault(id) is { SentUtc: null, Abandoned: false })
             return "zurückgehalten bis zum Versand der Sammelbenachrichtigung";

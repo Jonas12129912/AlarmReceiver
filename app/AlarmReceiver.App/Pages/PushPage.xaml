@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:vm="clr-namespace:AlarmReceiver.App.ViewModels"
+             x:Class="AlarmReceiver.App.Pages.PushPage"
+             x:DataType="vm:PushViewModel"
+             Title="Push-Benachrichtigungen"
+             BackgroundColor="#F3F4F6">
+    <ScrollView>
+        <VerticalStackLayout Padding="10" Spacing="8">
+            <Label Text="{Binding Title}" Style="{StaticResource Heading}" />
+
+            <Border Style="{StaticResource Card}" IsVisible="{Binding NotAvailable}">
+                <Label Style="{StaticResource Muted}"
+                       Text="Diese App wurde ohne Firebase-Konfiguration gebaut und kann keine Push-Benachrichtigungen empfangen. Wer die App selbst baut, findet die Anleitung in docs/push.md." />
+            </Border>
+
+            <VerticalStackLayout Spacing="8" IsVisible="{Binding Available}">
+                <Border Style="{StaticResource Card}">
+                    <VerticalStackLayout Spacing="4">
+                        <HorizontalStackLayout Spacing="6">
+                            <Label Text="Push für diesen Dienst:" FontAttributes="Bold" />
+                            <Label Text="{Binding StateText}" TextColor="{Binding StateColor}" FontAttributes="Bold" />
+                        </HorizontalStackLayout>
+                        <Label Style="{StaticResource Muted}"
+                               Text="Gemeldet werden nur Alarme („rote“ Meldungen) beim Auslösen, keine Rücksetzungen. Der Inhalt ist verschlüsselt; Google stellt nur die Nachricht zu." />
+                    </VerticalStackLayout>
+                </Border>
+
+                <Border Style="{StaticResource Card}" IsVisible="{Binding HasServerInfo}" BackgroundColor="#FEF3C7">
+                    <Label Text="{Binding ServerInfo}" TextColor="#92400E" FontSize="13" />
+                </Border>
+
+                <Border Style="{StaticResource Card}">
+                    <VerticalStackLayout Spacing="2">
+                        <Label Text="Meldungsarten" FontAttributes="Bold" Margin="0,0,0,4" />
+                        <VerticalStackLayout BindableLayout.ItemsSource="{Binding Types}">
+                            <BindableLayout.ItemTemplate>
+                                <DataTemplate x:DataType="vm:PushTypeOption">
+                                    <HorizontalStackLayout Spacing="4">
+                                        <CheckBox IsChecked="{Binding IsChecked}" Color="#164194" VerticalOptions="Center" />
+                                        <Label Text="{Binding Name}" VerticalOptions="Center" />
+                                    </HorizontalStackLayout>
+                                </DataTemplate>
+                            </BindableLayout.ItemTemplate>
+                        </VerticalStackLayout>
+                    </VerticalStackLayout>
+                </Border>
+
+                <Border Style="{StaticResource Card}" IsVisible="{Binding HasProblem}" BackgroundColor="#FEE2E2">
+                    <Label Text="{Binding Problem}" TextColor="#991B1B" FontSize="13" />
+                </Border>
+                <Label Text="{Binding Info}" IsVisible="{Binding HasInfo}" TextColor="#16A34A" FontSize="13" />
+                <ActivityIndicator IsRunning="{Binding IsBusy}" IsVisible="{Binding IsBusy}" Color="#164194" />
+
+                <Button Text="Übernehmen (Push einschalten)" Command="{Binding SaveCommand}" BackgroundColor="#164194" />
+                <Button Text="Testbenachrichtigung senden" Command="{Binding TestCommand}" IsVisible="{Binding Enabled}"
+                        BackgroundColor="White" TextColor="#164194" BorderColor="#164194" BorderWidth="1" />
+                <Button Text="Push ausschalten" Command="{Binding DisableCommand}" IsVisible="{Binding Enabled}"
+                        BackgroundColor="White" TextColor="#DC2626" BorderColor="#DC2626" BorderWidth="1" />
+
+                <Label Style="{StaticResource Muted}" Margin="0,6,0,0"
+                       Text="Ton und „Nicht stören“: In den Android-Einstellungen unter Apps → AlarmReceiver → Benachrichtigungen → „Alarme“ lässt sich einstellen, ob Alarme auch bei „Nicht stören“ durchkommen." />
+            </VerticalStackLayout>
+        </VerticalStackLayout>
+    </ScrollView>
+</ContentPage>

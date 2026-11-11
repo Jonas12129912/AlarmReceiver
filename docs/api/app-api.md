@@ -6,8 +6,9 @@ Schnittstelle für die AlarmReceiver-App. Sie bietet **nur lesenden** Einblick i
 - **Meldungen**: Meldungsliste mit Filtern, seitenweise
 - **Objekte**: Zustand, Sicherungsbereiche, Übertragungsprotokoll
 
-Die App kann nichts ändern, unabhängig von der Rolle des Benutzers. Kontaktdaten, Benachrichtigungen, Schlüssel und
-Einstellungen sind über die App-API nicht lesbar.
+Die App kann nichts ändern, unabhängig von der Rolle des Benutzers – einzige Ausnahme sind die eigenen
+Push-Einstellungen des Geräts (Abschnitt 4). Kontaktdaten, Benachrichtigungen, Schlüssel und Einstellungen sind über die
+App-API nicht lesbar.
 
 Die Datenstrukturen stehen in `src/AlarmReceiver.AppContracts` (gemeinsam genutzt von Dienst und App). JSON mit
 `camelCase`; Aufzählungen als Text (`"Alarm"`, `"Primary"` …); Zeitpunkte in UTC (`…Z`).
@@ -145,5 +146,41 @@ Auslösung bzw. Zeitfensterverletzung noch nicht quittiert. Objekte: `acknowledg
 kein Weg gestört ist – das Objekt behält seine Farbe, gehört aber nicht in den Bereich „Alarm / Störung“. Meldungen: `style`
 entspricht der Zeilenfarbe der Meldungsliste (`Critical`, `Fault`, `Restore`, `Info`, `Warning`, `Normal`).
 
-Die App fragt den Stand regelmäßig ab (z. B. alle 10–30 s, solange sie im Vordergrund ist); Push-Benachrichtigungen gibt
-es nicht.
+Die App fragt den Stand regelmäßig ab (z. B. alle 10–30 s, solange sie im Vordergrund ist). Im Hintergrund erhält sie
+Alarme als Push-Benachrichtigung (Abschnitt 4).
+
+---
+
+## 4. Push-Benachrichtigungen
+
+Einrichtung (Firebase-Projekt, Dienstkonto, Bau der App): [`docs/push.md`](../push.md). Gepusht werden nur „rote“
+Meldungen beim Auslösen, je Gerät nach den gewählten Meldungsarten (`AppPushType`: `Burglary`, `HoldUp`, `Tamper`,
+`Fire`, `Water`, `Gas`, `Alarm`, `TotalFailure`, `ArmWindow`; Voreinstellung `HoldUp`, `Burglary`, `Tamper`).
+
+| Aufruf | Antwort |
+| --- | --- |
+| `GET /push` | `AppPushStatus`: `serverReady` (Dienstkonto hinterlegt), `projectId` (Firebase-Projekt des Dienstes), `registered`, `types`, `problem` (letzter dauerhafter Zustellfehler) |
+| `PUT /push` | Body `AppPushRegistration`; registriert bzw. ändert Token und Meldungsarten. `200` mit `AppPushStatus`, `409` mit Klartext (nicht eingerichtet, anderes Firebase-Projekt, ungültige Angaben) |
+| `DELETE /push` | `204`; Push für dieses Gerät aus |
+| `POST /push/test` | `202`; Testbenachrichtigung an dieses Gerät, `409` wenn nicht registriert |
+
+```json
+PUT /app/v1/push
+{ "provider": "fcm", "projectId": "alarmreceiver-push", "token": "<FCM-Registrierungstoken>",
+  "key": "<32 Byte, Base64>", "handle": "<16–64 Zeichen a–z, 0–9>", "types": ["HoldUp", "Burglary", "Tamper"] }
+```
+
+Die App erzeugt `key` und `handle` je Verbindung selbst und registriert bei jedem Start sowie nach einem neuen Token
+erneut (gleicher Schlüssel). Der Dienst speichert den Schlüssel geschützt.
+
+**Nachricht:** eine FCM-Datennachricht (Priorität hoch, Lebensdauer 1 Stunde) mit den Feldern `v` = `"1"`, `h` = Handle,
+`n` = Nonce (12 Byte, Base64) und `d` = Chiffrat mit 16 Byte Tag (Base64), AES-256-GCM mit dem Geräteschlüssel, der Handle
+(UTF-8) als zusätzlich authentisierte Daten (`AppPushCrypto` in den Contracts). Klartext ist `AppPushMessage` als JSON:
+
+```json
+{ "eventId": 4711, "timeUtc": "2026-11-11T20:15:03Z", "type": "Burglary", "title": "Einbruch – Lager Nord",
+  "text": "Linie 3 Halle hinten · SB 1 Lager · 11.11.2026 21:15:03", "siteId": 12, "serverName": "Leitstelle", "test": false }
+```
+
+`eventId` ist die Meldung in `GET /events` (0 bei einer Testbenachrichtigung). Meldet Firebase das Token als nicht mehr
+registriert oder zu einem anderen Projekt gehörig, meldet der Dienst das Gerät für Push ab und nennt den Grund in `problem`.

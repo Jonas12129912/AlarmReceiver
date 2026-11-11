@@ -115,6 +115,15 @@ public static class AppApiEndpoints
         api.MapGet("/sites", ListSitesAsync);
         api.MapGet("/sites/{id:int}", GetSiteAsync);
         api.MapGet("/events", ListEventsAsync);
+
+        api.MapGet("/push", (HttpContext ctx, PushService push) => push.GetStatusAsync(Device(ctx).DeviceId, ctx.RequestAborted));
+        api.MapPut("/push", RegisterPushAsync);
+        api.MapDelete("/push", async (HttpContext ctx, PushService push) =>
+        {
+            await push.UnregisterAsync(Device(ctx), ctx.RequestAborted);
+            return Results.NoContent();
+        });
+        api.MapPost("/push/test", TestPushAsync);
     }
 
     private static AppDeviceAccess Device(HttpContext ctx) => (AppDeviceAccess)ctx.Items[typeof(AppDeviceAccess)]!;
@@ -156,6 +165,24 @@ public static class AppApiEndpoints
         var d = Device(ctx);
         await access.RemoveAsync(d.DeviceId, d.Actor, "App-Verbindung von der App aus getrennt", d.UserId, ctx.RequestAborted);
         return Results.NoContent();
+    }
+
+    // ---------------------------------------------------------------- Push-Benachrichtigungen
+
+    private static async Task<IResult> RegisterPushAsync(AppPushRegistration registration, HttpContext ctx, PushService push)
+    {
+        var (status, error) = await push.RegisterAsync(Device(ctx), registration, ctx.RequestAborted);
+        return status is not null
+            ? Results.Ok(status)
+            : Results.Problem(title: "Push nicht möglich", detail: error, statusCode: StatusCodes.Status409Conflict);
+    }
+
+    private static async Task<IResult> TestPushAsync(HttpContext ctx, PushService push, PushSender sender)
+    {
+        if (await push.QueueTestAsync(Device(ctx).DeviceId, ctx.RequestAborted) is { } error)
+            return Results.Problem(title: "Push nicht möglich", detail: error, statusCode: StatusCodes.Status409Conflict);
+        sender.Wake();
+        return Results.Accepted();
     }
 
     // ---------------------------------------------------------------- Übersicht und Objekte

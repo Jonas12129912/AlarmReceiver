@@ -33,6 +33,12 @@ public static class MauiProgram
         builder.Services.AddSingleton<ConnectionStore>();
         builder.Services.AddSingleton<AppApiClient>();
         builder.Services.AddSingleton<PairingService>();
+#if ANDROID
+        builder.Services.AddSingleton<IPushPlatform, AndroidPushPlatform>();
+#else
+        builder.Services.AddSingleton<IPushPlatform, NoPushPlatform>();
+#endif
+        builder.Services.AddSingleton<PushManager>();
 
         builder.Services.AddTransient<OverviewViewModel>().AddTransient<OverviewPage>();
         builder.Services.AddTransient<EventsViewModel>().AddTransient<EventsPage>();
@@ -40,6 +46,7 @@ public static class MauiProgram
         builder.Services.AddTransient<SiteDetailViewModel>().AddTransient<SiteDetailPage>();
         builder.Services.AddTransient<ConnectionsViewModel>().AddTransient<ConnectionsPage>();
         builder.Services.AddTransient<ScanPage>();
+        builder.Services.AddTransient<PushViewModel>().AddTransient<PushPage>();
         builder.Services.AddTransient<LicensesPage>().AddTransient<LicenseTextPage>();
 
 #if DEBUG

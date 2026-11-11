@@ -10,7 +10,7 @@
 <h2>Benachrichtigungsvorlagen</h2>
 
 <div class="tabs">
-    @foreach (var ch in Enum.GetValues<NotificationChannel>())
+    @foreach (var ch in NotificationChannels.Rules)
     {
         <a class="tab @(ch == _channel ? "active" : "")" href="javascript:void(0)" @onclick="() => Select(ch, _kind)">@NotificationTemplates.ChannelName(ch)</a>
     }

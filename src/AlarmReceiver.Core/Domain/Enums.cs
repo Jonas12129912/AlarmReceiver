@@ -92,6 +92,18 @@ public enum NotificationChannel
 
     /// <summary>SMS an die Mobilnummer des Ansprechpartners, versendet über die eingerichteten SMS-Versandwege.</summary>
     Sms = 1,
+
+    /// <summary>
+    /// Push-Benachrichtigung an ein gekoppeltes App-Gerät (Empfänger „app:&lt;Geräte-Id&gt;“). Nicht über Benachrichtigungsregeln,
+    /// sondern je Gerät nach den in der App gewählten Meldungsarten (<see cref="Services.PushPlanner"/>).
+    /// </summary>
+    Push = 2,
+}
+
+public static class NotificationChannels
+{
+    /// <summary>Kanäle der Benachrichtigungsregeln und Vorlagen (ohne Push).</summary>
+    public static readonly NotificationChannel[] Rules = [NotificationChannel.Email, NotificationChannel.Sms];
 }
 
 /// <summary>Meldungstyp einer Benachrichtigungsvorlage (je Versandweg eine Vorlage).</summary>

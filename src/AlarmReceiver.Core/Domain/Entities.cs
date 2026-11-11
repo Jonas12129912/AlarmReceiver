@@ -667,6 +667,26 @@ public class AppDevice
     /// <summary>Letzte Nutzung; nach <c>AppAccessService.InactiveAfter</c> ohne Nutzung wird das Gerät gelöscht.</summary>
     public DateTime LastUsedUtc { get; set; }
     [MaxLength(100)] public string? LastUsedFrom { get; set; }
+
+    /// <summary>Registrierungstoken beim Push-Dienst; null = keine Push-Benachrichtigungen.</summary>
+    [MaxLength(1000)] public string? PushToken { get; set; }
+
+    /// <summary>Firebase-Projekt, mit dem die App gebaut wurde.</summary>
+    [MaxLength(100)] public string? PushProjectId { get; set; }
+
+    /// <summary>Geräteschlüssel für die Inhaltsverschlüsselung, geschützt gespeichert (siehe ISecretProtector).</summary>
+    [MaxLength(500)] public string? PushKey { get; set; }
+
+    /// <summary>Kennung der Verbindung in der App (steht unverschlüsselt in der Benachrichtigung).</summary>
+    [MaxLength(64)] public string? PushHandle { get; set; }
+
+    /// <summary>Gewählte Meldungsarten (AppPushType, durch Komma getrennt).</summary>
+    [MaxLength(200)] public string? PushTypes { get; set; }
+
+    public DateTime? PushRegisteredUtc { get; set; }
+
+    /// <summary>Letzter dauerhafter Zustellfehler an dieses Gerät (z. B. falsches Firebase-Projekt); null = in Ordnung.</summary>
+    [MaxLength(500)] public string? PushProblem { get; set; }
 }
 
 /// <summary>Angepasste Benachrichtigungsvorlage; ohne Eintrag gilt die eingebaute Standardvorlage.</summary>

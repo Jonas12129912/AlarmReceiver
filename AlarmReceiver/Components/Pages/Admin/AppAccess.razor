@@ -2,6 +2,8 @@
 @attribute [Authorize(Roles = Roles.Administrator)]
 @using AlarmReceiver.Api
 @inject AppAccessService Access
+@inject PushService Push
+@inject PushSender PushSender
 @inject AppServerCertificate Certificate
 @inject CurrentActor Actor
 @inject IConfiguration Configuration
@@ -90,10 +92,55 @@
         </p>
     </div>
 
+    <div class="card">
+        <h3>Push-Benachrichtigungen</h3>
+        @if (_push is { } pc)
+        {
+            <div class="alert ok">Eingerichtet für das Firebase-Projekt <span class="mono">@pc.ProjectId</span>.</div>
+            <p class="muted small">Dienstkonto <span class="mono">@pc.ClientEmail</span>@(pc.SavedUtc is { } saved ? $", hinterlegt {Format.LocalTime(saved)}" : "").</p>
+            @if (_pushStatus is { HasProblem: true } ps)
+            {
+                <div class="alert @(ps.AbandonedLast24h > 0 ? "error" : "warn")">
+                    @ps.Retrying in Wiederholung, @ps.AbandonedLast24h in 24 h nicht zustellbar.@(ps.LastError is { } e ? $" Letzter Fehler: {e}" : "")
+                </div>
+            }
+        }
+        else
+        {
+            <div class="alert">Nicht eingerichtet – die App zeigt Meldungen nur, solange sie geöffnet ist.</div>
+        }
+        <p class="muted small">
+            Push läuft über Firebase Cloud Messaging und funktioniert nur mit einer App, die mit <em>demselben</em> Firebase-Projekt
+            gebaut wurde. Benötigt wird die Dienstkonto-Datei (JSON) aus der Firebase-Konsole: Projekteinstellungen → Dienstkonten →
+            „Neuen privaten Schlüssel generieren“. Sie wird verschlüsselt gespeichert und nicht wieder angezeigt. Der Inhalt der
+            Benachrichtigungen ist mit einem Schlüssel des jeweiligen Geräts verschlüsselt; Google sieht ihn nicht.
+            Anleitung: <span class="mono">docs/push.md</span>.
+        </p>
+        <label>Dienstkonto-Datei (JSON) @(_push is null ? "hochladen" : "ersetzen")
+            <InputFile OnChange="UploadAsync" accept=".json,application/json" />
+        </label>
+        @if (_pushError is not null) { <div class="alert error">@_pushError</div> }
+        @if (_pushSaved is not null) { <div class="alert ok">@_pushSaved</div> }
+        @if (_push is not null)
+        {
+            <div class="actions">
+                @if (_confirmPushRemove)
+                {
+                    <button class="btn danger" @onclick="RemovePushAsync">Wirklich entfernen</button>
+                    <button class="btn" @onclick="() => _confirmPushRemove = false">Abbrechen</button>
+                }
+                else
+                {
+                    <button class="btn" @onclick="() => _confirmPushRemove = true">Dienstkonto entfernen …</button>
+                }
+            </div>
+        }
+    </div>
+
     <div class="card grow">
         <h3>Verbundene Geräte</h3>
         <table class="grid">
-            <thead><tr><th>Benutzer</th><th>Gerät</th><th>Verbunden</th><th>Letzte Nutzung</th><th></th></tr></thead>
+            <thead><tr><th>Benutzer</th><th>Gerät</th><th>Verbunden</th><th>Letzte Nutzung</th><th>Push</th><th></th></tr></thead>
             <tbody>
                 @foreach (var d in _devices)
                 {
@@ -102,6 +149,23 @@
                         <td>@d.Name <div class="muted small">@string.Join(" ", new[] { d.Platform, d.AppVersion }.Where(x => x is not null))</div></td>
                         <td>@Format.LocalTime(d.CreatedUtc)</td>
                         <td>@Format.LocalTime(d.LastUsedUtc)@(d.LastUsedFrom is null ? "" : $" ({d.LastUsedFrom})")</td>
+                        <td>
+                            @if (d.PushToken is not null)
+                            {
+                                <span>@string.Join(", ", PushService.ParseTypes(d.PushTypes).Select(AlarmReceiver.AppContracts.AppPush.NameOf))</span>
+                                @if (_push is { } p && p.ProjectId != d.PushProjectId)
+                                {
+                                    <div class="small bad">anderes Firebase-Projekt (@d.PushProjectId)</div>
+                                }
+                                <div><button class="btn small" @onclick="() => TestPushAsync(d.Id)">Testbenachrichtigung</button></div>
+                            }
+                            else
+                            {
+                                <span class="muted">aus</span>
+                            }
+                            @if (d.PushProblem is not null) { <div class="small bad">@d.PushProblem</div> }
+                            @if (_testResult.GetValueOrDefault(d.Id) is { } tr) { <div class="small muted">@tr</div> }
+                        </td>
                         <td>
                             @if (_confirmRemove == d.Id)
                             {
@@ -116,7 +180,7 @@
                 }
                 @if (_devices.Count == 0)
                 {
-                    <tr><td colspan="5" class="muted">Keine App verbunden.</td></tr>
+                    <tr><td colspan="6" class="muted">Keine App verbunden.</td></tr>
                 }
             </tbody>
         </table>
@@ -140,8 +204,15 @@
     private bool _saved, _confirmRestart, _systemd;
     private int? _confirmRemove;
 
+    private PushConfiguration? _push;
+    private DeliveryStatus? _pushStatus;
+    private string? _pushError, _pushSaved;
+    private bool _confirmPushRemove;
+    private readonly Dictionary<int, string> _testResult = [];
+
     protected override async Task OnInitializedAsync()
     {
+        await LoadPushAsync();
         _systemd = Microsoft.Extensions.Hosting.Systemd.SystemdHelpers.IsSystemdService();
         _pin = Certificate.Pin;
         var s = Access.Settings;
@@ -159,6 +230,51 @@
         var input = new AppAccessSettings(_s.Enabled, _s.Port, _s.PublicUrl, _s.PinCertificate && _pin is not null, _s.TrustedProxies, _s.ServerName);
         _error = await Access.SaveSettingsAsync(input, await Actor.GetAsync(), AppPort.WebPorts(Configuration));
         _saved = _error is null;
+    }
+
+    private async Task LoadPushAsync()
+    {
+        _push = await Push.GetConfigurationAsync();
+        _pushStatus = await PushSender.GetStatusAsync();
+    }
+
+    private async Task UploadAsync(InputFileChangeEventArgs e)
+    {
+        _pushError = _pushSaved = null;
+        string json;
+        try
+        {
+            await using var stream = e.File.OpenReadStream(PushService.MaxServiceAccountLength);
+            using var reader = new StreamReader(stream);
+            json = await reader.ReadToEndAsync();
+        }
+        catch (IOException)
+        {
+            _pushError = "Die Datei ist zu groß für eine Dienstkonto-Datei.";
+            return;
+        }
+        _pushError = await Push.SaveServiceAccountAsync(json, await Actor.GetAsync());
+        if (_pushError is null)
+        {
+            await LoadPushAsync();
+            _pushSaved = $"Dienstkonto für das Projekt {_push?.ProjectId} gespeichert.";
+            _devices = await Access.ListAsync();
+        }
+    }
+
+    private async Task RemovePushAsync()
+    {
+        await Push.RemoveServiceAccountAsync(await Actor.GetAsync());
+        _confirmPushRemove = false;
+        _pushSaved = null;
+        await LoadPushAsync();
+    }
+
+    private async Task TestPushAsync(int deviceId)
+    {
+        var error = await Push.QueueTestAsync(deviceId);
+        if (error is null) PushSender.Wake();
+        _testResult[deviceId] = error ?? $"in die Warteschlange gestellt ({DateTime.Now:HH:mm:ss}) – Ergebnis unter Benachrichtigungen";
     }
 
     private async Task RemoveAsync(int id)
