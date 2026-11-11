@@ -33,6 +33,30 @@ public sealed class NoPushPlatform : IPushPlatform
     public Task<bool> RequestPermissionAsync() => Task.FromResult(false);
 }
 
+/// <summary>Ton der Push-Benachrichtigungen (gilt für alle Dienste).</summary>
+public enum PushSoundMode
+{
+    /// <summary>Alarmton über die Benachrichtigungslautstärke (bei lautlos stumm).</summary>
+    Sound,
+
+    /// <summary>Alarmton über die Weckerlautstärke: klingelt auch, wenn das Telefon lautlos ist.</summary>
+    AlarmVolume,
+
+    /// <summary>Kein Ton, nur Anzeige und Vibration.</summary>
+    Silent,
+}
+
+public static class PushSettings
+{
+    private const string Key = "push.soundMode";
+
+    public static PushSoundMode SoundMode
+    {
+        get => Enum.TryParse<PushSoundMode>(Preferences.Get(Key, nameof(PushSoundMode.Sound)), out var m) ? m : PushSoundMode.Sound;
+        set => Preferences.Set(Key, value.ToString());
+    }
+}
+
 /// <summary>Eine empfangene, entschlüsselte Push-Benachrichtigung.</summary>
 public sealed record ReceivedPush(ServerConnection Connection, AppPushMessage Message);
 

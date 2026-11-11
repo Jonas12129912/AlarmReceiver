@@ -73,7 +73,6 @@ public sealed class AndroidPushPlatform : IPushPlatform
 [IntentFilter(["com.google.firebase.MESSAGING_EVENT"])]
 public sealed class PushMessagingService : FirebaseMessagingService
 {
-    public const string ChannelId = "alarme";
     public const string ExtraConnection = "alarmreceiver.connection";
 
     public override void OnNewToken(string token)
@@ -107,24 +106,62 @@ public sealed class PushMessagingService : FirebaseMessagingService
         Show(this, push);
     }
 
-    /// <summary>Kanal für Alarme: hohe Wichtigkeit (Ton, Einblendung). Nicht stören umgehen kann der Nutzer in den Android-Einstellungen erlauben.</summary>
-    public static void CreateChannel(Context context)
+    /// <summary>
+    /// Benachrichtigungskanäle. Ton und Audio-Nutzung eines Kanals lassen sich nach dem Anlegen nicht mehr ändern; deshalb
+    /// je Tonwahl (<see cref="PushSoundMode"/>) ein eigener Kanal. Töne wie in der Weboberfläche: Sirene für Alarme,
+    /// drei kurze hohe Töne für Zeitfensterverletzungen (tools/render-alarm-sounds.py).
+    /// </summary>
+    private static readonly (string Id, string Name, string Description, string? Sound, bool AlarmVolume)[] Channels =
+    [
+        ("alarm_ton", "Alarme", "Alarmmeldungen mit Alarmton (Sirene wie in der Weboberfläche)", "alarm_siren", false),
+        ("alarm_wecker", "Alarme (auch bei lautlos)", "Alarmmeldungen mit Alarmton über die Weckerlautstärke – klingelt auch, wenn das Telefon lautlos ist", "alarm_siren", true),
+        ("zeitfenster_ton", "Zeitfensterverletzungen", "Zeitfensterverletzungen mit eigenem Ton (wie in der Weboberfläche)", "alarm_arm", false),
+        ("zeitfenster_wecker", "Zeitfensterverletzungen (auch bei lautlos)", "Zeitfensterverletzungen über die Weckerlautstärke – klingelt auch, wenn das Telefon lautlos ist", "alarm_arm", true),
+        ("alarm_stumm", "Alarme (stumm)", "Alarmmeldungen ohne Ton, nur Anzeige und Vibration", null, false),
+    ];
+
+    /// <summary>Kanal der Version 1.0.2 vor Einführung der Töne; wird entfernt.</summary>
+    private const string LegacyChannel = "alarme";
+
+    public static void CreateChannels(Context context)
     {
         if (!OperatingSystem.IsAndroidVersionAtLeast(26)) return;
-        var channel = new NotificationChannel(ChannelId, "Alarme", NotificationImportance.High)
+        var manager = (NotificationManager)context.GetSystemService(NotificationService)!;
+        if (manager.GetNotificationChannel(LegacyChannel) is not null) manager.DeleteNotificationChannel(LegacyChannel);
+        foreach (var c in Channels)
         {
-            Description = "Alarmmeldungen der verbundenen AlarmReceiver (Überfall, Einbruch, Sabotage …)",
-        };
-        channel.EnableVibration(true);
-        channel.EnableLights(true);
-        channel.LightColor = Android.Graphics.Color.Red;
-        channel.LockscreenVisibility = NotificationVisibility.Private;
-        ((NotificationManager)context.GetSystemService(NotificationService)!).CreateNotificationChannel(channel);
+            var channel = new NotificationChannel(c.Id, c.Name, NotificationImportance.High) { Description = c.Description };
+            if (c.Sound is { } sound)
+            {
+                var uri = Android.Net.Uri.Parse($"android.resource://{context.PackageName}/raw/{sound}");
+                var attributes = new Android.Media.AudioAttributes.Builder()
+                    .SetContentType(Android.Media.AudioContentType.Sonification)!
+                    .SetUsage(c.AlarmVolume ? Android.Media.AudioUsageKind.Alarm : Android.Media.AudioUsageKind.NotificationEvent)!
+                    .Build();
+                channel.SetSound(uri, attributes);
+            }
+            else
+            {
+                channel.SetSound(null, null);
+            }
+            channel.EnableVibration(true);
+            channel.SetVibrationPattern([0, 500, 250, 500, 250, 500]);
+            channel.EnableLights(true);
+            channel.LightColor = Android.Graphics.Color.Red;
+            channel.LockscreenVisibility = NotificationVisibility.Private;
+            manager.CreateNotificationChannel(channel);
+        }
     }
+
+    private static string ChannelFor(AppPushMessage m) => PushSettings.SoundMode switch
+    {
+        PushSoundMode.Silent => "alarm_stumm",
+        var mode => (m.Type == AppPushType.ArmWindow ? "zeitfenster_" : "alarm_") + (mode == PushSoundMode.AlarmVolume ? "wecker" : "ton"),
+    };
 
     private static void Show(Context context, ReceivedPush push)
     {
-        CreateChannel(context);
+        CreateChannels(context);
         var m = push.Message;
         var intent = new Intent(context, typeof(MainActivity));
         intent.SetFlags(ActivityFlags.SingleTop | ActivityFlags.ClearTop);
@@ -132,7 +169,7 @@ public sealed class PushMessagingService : FirebaseMessagingService
         var id = m.EventId != 0 ? (int)(m.EventId % int.MaxValue) : System.Environment.TickCount;
         var pending = PendingIntent.GetActivity(context, id, intent, PendingIntentFlags.UpdateCurrent | PendingIntentFlags.Immutable);
         var server = m.ServerName ?? push.Connection.ServerName;
-        var builder = new NotificationCompat.Builder(context, ChannelId);
+        var builder = new NotificationCompat.Builder(context, ChannelFor(m));
         builder.SetSmallIcon(Resource.Drawable.btn_alert_white);
         builder.SetColor(m.Test ? unchecked((int)0xFF164194) : unchecked((int)0xFFDC2626));
         builder.SetContentTitle(m.Title);

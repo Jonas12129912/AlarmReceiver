@@ -14,6 +14,7 @@ Paketnamen (`AlarmReceiver_<rid>.<version>.zip`); in Klammern steht jeweils der 
 - App-API: `GET`/`PUT`/`DELETE /push`, `POST /push/test`.
 - Push-Versand in Übersicht, Benachrichtigungen (Kanal „Push (App)“) und `/health`.
 - App 1.0.2: Push je Dienst ein-/ausschalten, Meldungsarten wählen, Testbenachrichtigung; Antippen öffnet die Meldungen.
+  Ton wie in der Weboberfläche (Sirene bzw. Zeitfenster-Ton), wahlweise auch bei lautlos (Weckerlautstärke) oder stumm.
   Die App startet Firebase erst, wenn Push eingeschaltet wird.
 - Anleitung `docs/push.md`: eigenes Firebase-Projekt, `google-services.json` und Dienstkonto-Schlüssel außerhalb des
   Repositorys.

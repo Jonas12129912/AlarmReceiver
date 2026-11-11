@@ -92,8 +92,17 @@ Die „Firebase Cloud Messaging API (V1)“ ist in neuen Projekten eingeschaltet
 Ein Administrator kann unter Administration → App ebenfalls eine Testbenachrichtigung an ein Gerät schicken. Versand
 und Fehler stehen unter **Benachrichtigungen** (Kanal „Push (App)“).
 
-Ob Alarme auch bei „Nicht stören“ durchkommen, stellt man in Android ein: Einstellungen → Apps → AlarmReceiver →
-Benachrichtigungen → Kanal „Alarme“.
+**Ton** (auf der Push-Seite, gilt für alle Dienste):
+
+- **Alarmton** – dieselben Töne wie in der Weboberfläche: Sirene für Alarme, zweimal drei kurze hohe Töne für
+  Zeitfensterverletzungen. Folgt der Benachrichtigungslautstärke (bei lautlos stumm).
+- **Alarmton auch bei lautlos** – über die Weckerlautstärke; klingelt auch, wenn das Telefon lautlos ist.
+- **Stumm** – nur Anzeige und Vibration.
+
+Technisch ist jede Tonwahl ein eigener Android-Benachrichtigungskanal („Alarme“, „Alarme (auch bei lautlos)“,
+„Zeitfensterverletzungen …“, „Alarme (stumm)“), weil Android den Ton eines Kanals nachträglich nicht ändern lässt. Ob
+Alarme auch bei „Nicht stören“ durchkommen, stellt man je Kanal in Android ein: Einstellungen → Apps → AlarmReceiver →
+Benachrichtigungen. Die Tondateien erzeugt `tools/render-alarm-sounds.py` aus den Tonfolgen der Weboberfläche.
 
 ## Schlüssel wechseln oder widerrufen
 

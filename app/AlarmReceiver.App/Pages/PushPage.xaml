@@ -47,6 +47,20 @@
                     </VerticalStackLayout>
                 </Border>
 
+                <Border Style="{StaticResource Card}">
+                    <VerticalStackLayout Spacing="2">
+                        <Label Text="Ton (gilt für alle Dienste)" FontAttributes="Bold" Margin="0,0,0,4" />
+                        <RadioButton GroupName="sound" IsChecked="{Binding SoundNormal}"
+                                     Content="Alarmton (wie in der Weboberfläche)" />
+                        <RadioButton GroupName="sound" IsChecked="{Binding SoundAlarmVolume}"
+                                     Content="Alarmton auch bei lautlos (Weckerlautstärke)" />
+                        <RadioButton GroupName="sound" IsChecked="{Binding SoundSilent}"
+                                     Content="Stumm (nur Anzeige und Vibration)" />
+                        <Label Style="{StaticResource Muted}" Margin="0,4,0,0"
+                               Text="Zeitfensterverletzungen klingen wie in der Weboberfläche anders als Alarme. „Auch bei lautlos“ nutzt die Weckerlautstärke; „Nicht stören“ umgeht der Ton nur, wenn das in den Android-Einstellungen erlaubt ist." />
+                    </VerticalStackLayout>
+                </Border>
+
                 <Border Style="{StaticResource Card}" IsVisible="{Binding HasProblem}" BackgroundColor="#FEE2E2">
                     <Label Text="{Binding Problem}" TextColor="#991B1B" FontSize="13" />
                 </Border>
@@ -60,7 +74,7 @@
                         BackgroundColor="White" TextColor="#DC2626" BorderColor="#DC2626" BorderWidth="1" />
 
                 <Label Style="{StaticResource Muted}" Margin="0,6,0,0"
-                       Text="Ton und „Nicht stören“: In den Android-Einstellungen unter Apps → AlarmReceiver → Benachrichtigungen → „Alarme“ lässt sich einstellen, ob Alarme auch bei „Nicht stören“ durchkommen." />
+                       Text="„Nicht stören“: In den Android-Einstellungen unter Apps → AlarmReceiver → Benachrichtigungen lässt sich je Kanal einstellen, ob Alarme auch bei „Nicht stören“ durchkommen." />
             </VerticalStackLayout>
         </VerticalStackLayout>
     </ScrollView>

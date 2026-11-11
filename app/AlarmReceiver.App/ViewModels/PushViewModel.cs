@@ -33,6 +33,34 @@ public sealed partial class PushViewModel(ConnectionStore store, AppApiClient ap
     [ObservableProperty]
     public partial List<PushTypeOption> Types { get; set; } = [];
 
+    // Tonwahl (gilt für alle Dienste, wirkt sofort auf die nächste Benachrichtigung)
+    public bool SoundNormal
+    {
+        get => PushSettings.SoundMode == PushSoundMode.Sound;
+        set { if (value) SetSound(PushSoundMode.Sound); }
+    }
+
+    public bool SoundAlarmVolume
+    {
+        get => PushSettings.SoundMode == PushSoundMode.AlarmVolume;
+        set { if (value) SetSound(PushSoundMode.AlarmVolume); }
+    }
+
+    public bool SoundSilent
+    {
+        get => PushSettings.SoundMode == PushSoundMode.Silent;
+        set { if (value) SetSound(PushSoundMode.Silent); }
+    }
+
+    private void SetSound(PushSoundMode mode)
+    {
+        if (PushSettings.SoundMode == mode) return;
+        PushSettings.SoundMode = mode;
+        OnPropertyChanged(nameof(SoundNormal));
+        OnPropertyChanged(nameof(SoundAlarmVolume));
+        OnPropertyChanged(nameof(SoundSilent));
+    }
+
     [ObservableProperty, NotifyPropertyChangedFor(nameof(HasServerInfo))]
     public partial string? ServerInfo { get; set; }
 

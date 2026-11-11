@@ -16,6 +16,6 @@ public class MainApplication : MauiApplication
 	public override void OnCreate()
 	{
 		base.OnCreate();
-		PushMessagingService.CreateChannel(this);
+		PushMessagingService.CreateChannels(this);
 	}
 }
