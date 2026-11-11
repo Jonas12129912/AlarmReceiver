@@ -3,7 +3,7 @@
 Alle nennenswerten Änderungen am AlarmReceiver-Server und an der App. Die Versionsnummer des Servers steht nur im
 Paketnamen (`AlarmReceiver_<rid>.<version>.zip`); in Klammern steht jeweils der Commit, aus dem das Paket gebaut wurde.
 
-## [Unveröffentlicht] – 1.0.8
+## [1.0.8] – 2026-11-11 (7e82e51)
 
 ### Neu
 - **Push-Benachrichtigungen an die Android-App** über Firebase Cloud Messaging: nur „rote“ Meldungen beim Auslösen
@@ -21,6 +21,10 @@ Paketnamen (`AlarmReceiver_<rid>.<version>.zip`); in Klammern steht jeweils der 
 
 ### Geändert
 - Die App bleibt nur lesend; neu ist nur, dass ein Gerät seine eigenen Push-Einstellungen beim Dienst ablegt.
+- Datenbank: neue Felder für Push (Migration beim ersten Start, vorher automatische Sicherung). Ohne hochgeladenes
+  Firebase-Dienstkonto bleibt Push aus; sonst ändert sich am Betrieb nichts.
+- Die App wird nicht als fertiges Paket verteilt: Wer Push nutzen will, baut sie mit dem eigenen Firebase-Projekt
+  (`docs/push.md`).
 
 ## [1.0.7] – 2026-11-04 (d9425e7)
 
