@@ -1,7 +1,14 @@
 # Änderungsprotokoll
 
-Alle nennenswerten Änderungen am AlarmReceiver-Server und an der App. Die Versionsnummer des Servers steht nur im
-Paketnamen (`AlarmReceiver_<rid>.<version>.zip`); in Klammern steht jeweils der Commit, aus dem das Paket gebaut wurde.
+Alle nennenswerten Änderungen am AlarmReceiver-Server und an der App. Die Versionsnummer des Servers steht im
+Paketnamen (`AlarmReceiver_<rid>.<version>.zip`) und ab dem nächsten Paket auch auf der Zustandsseite; in Klammern steht
+jeweils der Commit, aus dem das Paket gebaut wurde.
+
+## Unveröffentlicht
+
+### Geändert
+- Administration → Zustand zeigt die Paketversion mit Commit (z. B. „1.0.8.1 (Commit f8f389b)“) statt „1.0.0+…“.
+  Gebaut wird dafür mit `-p:Version=<version>`; ohne Angabe erscheint „Entwicklungsstand“.
 
 ## [1.0.8.1] – 2026-11-13 (f8f389b)
 

@@ -408,7 +408,7 @@ Auf dem Build-Rechner eigenständig veröffentlichen (keine .NET-Installation au
 Installationsskript wird unter `deploy\windows` mitgeliefert:
 
 ```powershell
-dotnet publish AlarmReceiver -c Release -r win-x64 --self-contained -o out
+dotnet publish AlarmReceiver -c Release -r win-x64 --self-contained -o out -p:Version=1.0.8.1   # Version wie im Paketnamen
 ```
 
 Auf dem Server den Ordner (bzw. das ZIP-Paket entpackt) bereitstellen und `deploy\windows\install.cmd` per
@@ -446,7 +446,7 @@ Auf dem Build-Rechner eigenständig veröffentlichen (keine .NET-Installation au
 Veröffentlichung enthält unter `deploy/linux` das Installationsskript und die Unit-Datei:
 
 ```bash
-dotnet publish AlarmReceiver -c Release -r linux-x64 --self-contained -o out
+dotnet publish AlarmReceiver -c Release -r linux-x64 --self-contained -o out -p:Version=1.0.8.1   # Version wie im Paketnamen
 ```
 
 Den Ordner `out` auf den Server kopieren und dort als root ausführen:

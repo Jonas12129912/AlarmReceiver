@@ -6,6 +6,11 @@
     <Nullable>enable</Nullable>
     <RootNamespace>AlarmReceiver</RootNamespace>
     <UserSecretsId>alarmreceiver-host</UserSecretsId>
+    <!--
+      Paketversion beim Bauen mitgeben: dotnet publish … -p:Version=1.0.8.1 (wie im Paketnamen). Ohne Angabe gilt der
+      Build als Entwicklungsstand; die Zustandsseite zeigt dann „Entwicklungsstand“ mit Commit.
+    -->
+    <Version Condition="'$(Version)' == ''">0.0.0-dev</Version>
   </PropertyGroup>
 
   <ItemGroup>
