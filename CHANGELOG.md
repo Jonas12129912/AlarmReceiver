@@ -3,28 +3,33 @@
 Alle nennenswerten Änderungen am AlarmReceiver-Server und an der App. Die Versionsnummer des Servers steht nur im
 Paketnamen (`AlarmReceiver_<rid>.<version>.zip`); in Klammern steht jeweils der Commit, aus dem das Paket gebaut wurde.
 
-## [1.0.8] – 2026-11-11 (7e82e51)
+## [1.0.8] – 2026-11-13 (f8f389b)
+
+Am 13.11.2026 neu gebaut (erste Fassung vom 11.11.2026 aus 7e82e51): Die Firebase-Konfiguration der App wird jetzt im
+Server hinterlegt statt in die App gebaut.
 
 ### Neu
 - **Push-Benachrichtigungen an die Android-App** über Firebase Cloud Messaging: nur „rote“ Meldungen beim Auslösen
   (Überfall, Einbruch, Sabotage, Brand, Wasser, Gas, Alarm, Ausfall aller Wege, Zeitfensterverletzung), je Gerät in der
   App wählbar, Voreinstellung Überfall, Einbruch, Sabotage. Der Inhalt ist mit einem Schlüssel des Geräts verschlüsselt
   (AES-256-GCM); Google sieht ihn nicht. Nicht zustellbare Benachrichtigungen werden nach einer Stunde verworfen.
-- Administration → App: Firebase-Dienstkonto hochladen bzw. entfernen, Push-Zustand je Gerät, Testbenachrichtigung.
-- App-API: `GET`/`PUT`/`DELETE /push`, `POST /push/test`.
+- Administration → App: Firebase-Dienstkonto und `google-services.json` hochladen (Dateityp wird erkannt, beide müssen
+  zum selben Projekt gehören) bzw. die Push-Einrichtung entfernen, Push-Zustand je Gerät, Testbenachrichtigung.
+- App-API: `GET`/`PUT`/`DELETE /push`, `POST /push/test`; `GET /push` liefert die Firebase-Konfiguration für die App.
 - Push-Versand in Übersicht, Benachrichtigungen (Kanal „Push (App)“) und `/health`.
-- App 1.0.2: Push je Dienst ein-/ausschalten, Meldungsarten wählen, Testbenachrichtigung; Antippen öffnet die Meldungen.
+- App 1.0.3: Push je Dienst ein-/ausschalten, Meldungsarten wählen, Testbenachrichtigung; Antippen öffnet die Meldungen.
   Ton wie in der Weboberfläche (Sirene bzw. Zeitfenster-Ton), wahlweise auch bei lautlos (Weckerlautstärke) oder stumm.
-  Die App startet Firebase erst, wenn Push eingeschaltet wird.
-- Anleitung `docs/push.md`: eigenes Firebase-Projekt, `google-services.json` und Dienstkonto-Schlüssel außerhalb des
-  Repositorys.
+  Die App enthält keine Firebase-Konfiguration: Sie holt sie vom Dienst, wenn Push eingeschaltet wird, und startet
+  erst dann Firebase. Eine App-Installation nutzt ein Firebase-Projekt.
+- Anleitung `docs/push.md`: eigenes Firebase-Projekt, Einrichtung nur im Server.
 
 ### Geändert
 - Die App bleibt nur lesend; neu ist nur, dass ein Gerät seine eigenen Push-Einstellungen beim Dienst ablegt.
 - Datenbank: neue Felder für Push (Migration beim ersten Start, vorher automatische Sicherung). Ohne hochgeladenes
   Firebase-Dienstkonto bleibt Push aus; sonst ändert sich am Betrieb nichts.
-- Die App wird nicht als fertiges Paket verteilt: Wer Push nutzen will, baut sie mit dem eigenen Firebase-Projekt
-  (`docs/push.md`).
+- Wer die erste Fassung vom 11.11. mit Push nutzt: nach dem Update zusätzlich die `google-services.json` hochladen.
+  Apps 1.0.2 (Konfiguration eingebaut) funktionieren auch ohne sie weiter; App 1.0.3 braucht sie und muss nach dem
+  Update einmal geöffnet werden, damit Firebase wieder eingerichtet ist.
 
 ## [1.0.7] – 2026-11-04 (d9425e7)
 
