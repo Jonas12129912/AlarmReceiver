@@ -12,7 +12,7 @@
 
             <Border Style="{StaticResource Card}" IsVisible="{Binding NotAvailable}">
                 <Label Style="{StaticResource Muted}"
-                       Text="Diese App wurde ohne Firebase-Konfiguration gebaut und kann keine Push-Benachrichtigungen empfangen. Wer die App selbst baut, findet die Anleitung in docs/push.md." />
+                       Text="Push-Benachrichtigungen sind auf diesem Gerät noch nicht verfügbar." />
             </Border>
 
             <VerticalStackLayout Spacing="8" IsVisible="{Binding Available}">

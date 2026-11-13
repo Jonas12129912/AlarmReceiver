@@ -170,6 +170,9 @@ public static class AppPush
     /// <summary>Firebase Cloud Messaging (Android).</summary>
     public const string ProviderFcm = "fcm";
 
+    /// <summary>Paketname der Android-App; unter diesem Namen wird sie im Firebase-Projekt registriert.</summary>
+    public const string AndroidPackage = "de.tikayevent.alarmreceiver";
+
     /// <summary>Länge des Geräteschlüssels für die Inhaltsverschlüsselung (AES-256-GCM).</summary>
     public const int KeyLength = 32;
 
@@ -199,15 +202,30 @@ public static class AppPush
 
 /// <summary>Stand der Push-Benachrichtigungen dieses Geräts (<c>GET /push</c>).</summary>
 /// <param name="ServerReady">Der Dienst ist für Push eingerichtet (Firebase-Dienstkonto hinterlegt).</param>
-/// <param name="ProjectId">Firebase-Projekt des Dienstes; die App muss mit demselben Projekt gebaut sein.</param>
+/// <param name="ProjectId">Firebase-Projekt des Dienstes.</param>
 /// <param name="Registered">Dieses Gerät ist registriert und erhält Push-Benachrichtigungen.</param>
 /// <param name="Types">Gewählte Meldungsarten (nicht registriert: Voreinstellung).</param>
 /// <param name="Problem">Letzter Fehler der Zustellung an dieses Gerät, z. B. falsches Firebase-Projekt.</param>
-public sealed record AppPushStatus(bool ServerReady, string? ProjectId, bool Registered, IReadOnlyList<AppPushType> Types, string? Problem);
+/// <param name="Firebase">
+/// Firebase-Konfiguration für die App (aus der google-services.json des Dienstes); null, solange sie im Dienst nicht
+/// hinterlegt ist. Die App startet Firebase erst damit, wenn Push eingeschaltet wird – sie enthält selbst keine.
+/// </param>
+public sealed record AppPushStatus(bool ServerReady, string? ProjectId, bool Registered, IReadOnlyList<AppPushType> Types, string? Problem,
+    AppPushFirebase? Firebase = null);
+
+/// <summary>
+/// Firebase-Konfiguration der Android-App eines Dienstes. Kein Geheimnis (steht sonst in jeder APK), aber an das
+/// Firebase-Projekt des Betreibers gebunden.
+/// </summary>
+/// <param name="ProjectId">Projekt-ID, z. B. „alarmreceiver-a7298“.</param>
+/// <param name="ApplicationId">„mobilesdk_app_id“ der Android-App <see cref="AppPush.AndroidPackage"/>.</param>
+/// <param name="ApiKey">API-Schlüssel („current_key“).</param>
+/// <param name="SenderId">Projektnummer („project_number“).</param>
+public sealed record AppPushFirebase(string ProjectId, string ApplicationId, string ApiKey, string SenderId);
 
 /// <summary>Push-Registrierung bzw. Änderung der Meldungsarten (<c>PUT /push</c>).</summary>
 /// <param name="Provider"><see cref="AppPush.ProviderFcm"/></param>
-/// <param name="ProjectId">Firebase-Projekt, mit dem die App gebaut wurde.</param>
+/// <param name="ProjectId">Firebase-Projekt, mit dem die App Firebase gestartet hat.</param>
 /// <param name="Token">Registrierungstoken des Geräts beim Push-Dienst.</param>
 /// <param name="Key">Geräteschlüssel (Base64, <see cref="AppPush.KeyLength"/> Bytes): Der Dienst verschlüsselt damit den Inhalt.</param>
 /// <param name="Handle">Zufällige Kennung dieser Verbindung in der App (16–64 Zeichen a–z, 0–9); steht unverschlüsselt in jeder Benachrichtigung.</param>
@@ -270,4 +288,5 @@ public static class AppPushCrypto
 
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
 [JsonSerializable(typeof(AppPushMessage))]
+[JsonSerializable(typeof(AppPushFirebase))]
 public sealed partial class AppPushJsonContext : JsonSerializerContext;

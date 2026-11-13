@@ -88,8 +88,51 @@ public sealed class FcmServiceAccount
     private static string Base64Url(byte[] bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 }
 
+/// <summary>
+/// Firebase-Konfiguration der Android-App (google-services.json aus der Firebase-Konsole). Der Dienst gibt sie der App,
+/// wenn dort Push eingeschaltet wird; die App wird ohne Firebase-Konfiguration ausgeliefert.
+/// </summary>
+public static class FcmAppConfig
+{
+    /// <summary>Liest die Datei und wählt die Android-App <see cref="AppPush.AndroidPackage"/>; wirft <see cref="FormatException"/> mit Klartext.</summary>
+    public static AppPushFirebase Parse(string json)
+    {
+        JsonNode? root;
+        try
+        {
+            root = JsonNode.Parse(json);
+        }
+        catch (JsonException)
+        {
+            throw new FormatException("Die Datei ist kein gültiges JSON.");
+        }
+        static string? Text(JsonNode? node) => node is JsonValue v && v.TryGetValue<string>(out var s) && s.Length > 0 ? s : null;
+
+        if (root?["project_info"] is not JsonObject project)
+            throw new FormatException("Das ist keine google-services.json (\"project_info\" fehlt). Bitte in der Firebase-Konsole unter Projekteinstellungen → Allgemein bei der Android-App herunterladen.");
+        var projectId = Text(project["project_id"]) ?? throw new FormatException("\"project_id\" fehlt.");
+        var senderId = Text(project["project_number"]) ?? throw new FormatException("\"project_number\" fehlt.");
+        if (!IsSimple(projectId)) throw new FormatException("\"project_id\" ist ungültig.");
+        if (!senderId.All(char.IsAsciiDigit) || senderId.Length > 30) throw new FormatException("\"project_number\" ist ungültig.");
+
+        var client = (root["client"] as JsonArray ?? []).OfType<JsonObject>().FirstOrDefault(c =>
+            Text(c["client_info"]?["android_client_info"]?["package_name"]) == AppPush.AndroidPackage);
+        if (client is null)
+            throw new FormatException($"Die Datei enthält keine Android-App „{AppPush.AndroidPackage}“. Bitte die App im Firebase-Projekt mit genau diesem Paketnamen registrieren und die Datei neu herunterladen.");
+        var appId = Text(client["client_info"]?["mobilesdk_app_id"]) ?? throw new FormatException("\"mobilesdk_app_id\" fehlt.");
+        var apiKey = (client["api_key"] as JsonArray ?? []).Select(k => Text(k?["current_key"])).FirstOrDefault(k => k is not null)
+            ?? throw new FormatException("\"api_key\" fehlt.");
+        if (appId.Length > 200 || !appId.All(c => char.IsAsciiLetterOrDigit(c) || c is ':' or '-' or '_')) throw new FormatException("\"mobilesdk_app_id\" ist ungültig.");
+        if (!IsSimple(apiKey)) throw new FormatException("\"api_key\" ist ungültig.");
+        return new AppPushFirebase(projectId, appId, apiKey, senderId);
+    }
+
+    private static bool IsSimple(string s) => s.Length <= 100 && s.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
+}
+
 /// <summary>Eingerichteter Push-Versand (ohne Geheimnis).</summary>
-public sealed record PushConfiguration(string ProjectId, string ClientEmail, DateTime? SavedUtc);
+/// <param name="App">Firebase-Konfiguration für die App (google-services.json); null = noch nicht hinterlegt.</param>
+public sealed record PushConfiguration(string ProjectId, string ClientEmail, DateTime? SavedUtc, AppPushFirebase? App);
 
 /// <summary>
 /// Push-Benachrichtigungen an die App: Firebase-Dienstkonto (Administration → App), Registrierung der Geräte über die
@@ -98,9 +141,12 @@ public sealed record PushConfiguration(string ProjectId, string ClientEmail, Dat
 public sealed class PushService(IDbContextFactory<AlarmDbContext> dbFactory, ISecretProtector protector, TimeProvider time)
 {
     internal const string KeyAccount = "push.fcm.serviceAccount", KeyProjectId = "push.fcm.projectId",
-        KeyClientEmail = "push.fcm.clientEmail", KeySaved = "push.fcm.savedUtc";
+        KeyClientEmail = "push.fcm.clientEmail", KeySaved = "push.fcm.savedUtc", KeyApp = "push.fcm.app";
 
     public const int MaxServiceAccountLength = 20_000;
+
+    /// <summary>Höchstgröße einer hochgeladenen Datei (Dienstkonto oder google-services.json).</summary>
+    public const int MaxFileLength = 100_000;
 
     private readonly object _lock = new();
     private (string Protected, FcmServiceAccount Account)? _account;
@@ -113,9 +159,93 @@ public sealed class PushService(IDbContextFactory<AlarmDbContext> dbFactory, ISe
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var values = await db.Settings.AsNoTracking().Where(s => s.Key.StartsWith("push.fcm.")).ToDictionaryAsync(s => s.Key, s => s.Value, ct);
         if (values.GetValueOrDefault(KeyProjectId) is not { Length: > 0 } project || values.GetValueOrDefault(KeyAccount) is not { Length: > 0 }) return null;
+        var app = AppOf(values);
         return new PushConfiguration(project, values.GetValueOrDefault(KeyClientEmail) ?? "",
-            DateTime.TryParse(values.GetValueOrDefault(KeySaved), null, System.Globalization.DateTimeStyles.RoundtripKind, out var saved) ? saved : null);
+            DateTime.TryParse(values.GetValueOrDefault(KeySaved), null, System.Globalization.DateTimeStyles.RoundtripKind, out var saved) ? saved : null,
+            app?.ProjectId == project ? app : null);
     }
+
+    /// <summary>Hinterlegte Firebase-Konfiguration der App, auch ohne Dienstkonto; null = nicht hinterlegt.</summary>
+    public async Task<AppPushFirebase?> GetAppConfigAsync(CancellationToken ct = default)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var values = await db.Settings.AsNoTracking().Where(s => s.Key == KeyApp).ToDictionaryAsync(s => s.Key, s => s.Value, ct);
+        return AppOf(values);
+    }
+
+    private static AppPushFirebase? AppOf(Dictionary<string, string?> values)
+    {
+        if (values.GetValueOrDefault(KeyApp) is not { Length: > 0 } json) return null;
+        try
+        {
+            return JsonSerializer.Deserialize(json, AppPushJsonContext.Default.AppPushFirebase);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Nimmt eine hochgeladene Datei an: Dienstkonto (zum Senden) oder google-services.json (für die App). Liefert einen
+    /// Fehlertext oder eine Erfolgsmeldung.
+    /// </summary>
+    public async Task<(string? Error, string? Saved)> SaveFileAsync(string json, AuditActor actor, CancellationToken ct = default)
+    {
+        if (json.Length > MaxFileLength) return ("Die Datei ist zu groß.", null);
+        JsonNode? root = null;
+        try
+        {
+            root = JsonNode.Parse(json);
+        }
+        catch (JsonException)
+        {
+        }
+        if (root is not JsonObject obj) return ("Die Datei ist kein gültiges JSON.", null);
+        if (obj.ContainsKey("project_info"))
+        {
+            var error = await SaveAppConfigAsync(json, actor, ct);
+            return error is null ? (null, $"google-services.json für das Projekt {(await GetAppConfigAsync(ct))?.ProjectId} gespeichert.") : (error, null);
+        }
+        if (obj.ContainsKey("type") || obj.ContainsKey("private_key"))
+        {
+            var error = await SaveServiceAccountAsync(json, actor, ct);
+            return error is null ? (null, $"Dienstkonto für das Projekt {(await GetConfigurationAsync(ct))?.ProjectId} gespeichert.") : (error, null);
+        }
+        return ("Die Datei ist weder eine Dienstkonto-Datei noch eine google-services.json.", null);
+    }
+
+    /// <summary>Speichert die google-services.json (nur die vier Werte für die App); liefert einen Fehlertext oder null.</summary>
+    public async Task<string?> SaveAppConfigAsync(string json, AuditActor actor, CancellationToken ct = default)
+    {
+        if (json.Length > MaxFileLength) return "Die Datei ist zu groß.";
+        AppPushFirebase app;
+        try
+        {
+            app = FcmAppConfig.Parse(json);
+        }
+        catch (FormatException ex)
+        {
+            return ex.Message;
+        }
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var existing = await db.Settings.Where(x => x.Key.StartsWith("push.fcm.")).ToDictionaryAsync(x => x.Key, ct);
+        if (existing.GetValueOrDefault(KeyProjectId)?.Value is { Length: > 0 } accountProject && accountProject != app.ProjectId)
+            return ProjectConflict(app.ProjectId, accountProject);
+        var previous = AppOf(existing.ToDictionary(kv => kv.Key, kv => kv.Value.Value));
+        if (previous == app) return null;
+        var value = JsonSerializer.Serialize(app, AppPushJsonContext.Default.AppPushFirebase);
+        if (existing.TryGetValue(KeyApp, out var row)) row.Value = value;
+        else db.Settings.Add(new AppSetting { Key = KeyApp, Value = value });
+        Audit.Add(db, actor, "App", previous is null
+            ? $"Firebase-Konfiguration der App hinterlegt (Projekt {app.ProjectId})"
+            : $"Firebase-Konfiguration der App ersetzt (Projekt {previous.ProjectId} → {app.ProjectId})", time.GetUtcNow().UtcDateTime);
+        await db.SaveChangesAsync(ct);
+        return null;
+    }
+
+    private static string ProjectConflict(string uploaded, string stored) =>
+        $"Die Datei gehört zum Firebase-Projekt „{uploaded}“, hinterlegt ist „{stored}“. Für einen Projektwechsel zuerst die Push-Einrichtung entfernen.";
 
     /// <summary>Dienstkonto zum Versand; null = nicht eingerichtet. Wirft <see cref="CryptographicException"/>, wenn es nicht entschlüsselbar ist.</summary>
     public async Task<FcmServiceAccount?> GetAccountAsync(CancellationToken ct = default)
@@ -150,6 +280,8 @@ public sealed class PushService(IDbContextFactory<AlarmDbContext> dbFactory, ISe
             if (existing.TryGetValue(key, out var row)) row.Value = value;
             else db.Settings.Add(new AppSetting { Key = key, Value = value });
         }
+        if (AppOf(existing.ToDictionary(kv => kv.Key, kv => kv.Value.Value)) is { } app && app.ProjectId != account.ProjectId)
+            return ProjectConflict(account.ProjectId, app.ProjectId);
         var now = time.GetUtcNow().UtcDateTime;
         var previous = existing.GetValueOrDefault(KeyProjectId)?.Value;
         Set(KeyAccount, protector.Protect(json));
@@ -171,7 +303,7 @@ public sealed class PushService(IDbContextFactory<AlarmDbContext> dbFactory, ISe
         var rows = await db.Settings.Where(x => x.Key.StartsWith("push.fcm.")).ToListAsync(ct);
         if (rows.Count == 0) return;
         db.Settings.RemoveRange(rows);
-        Audit.Add(db, actor, "App", "Firebase-Dienstkonto für Push entfernt", time.GetUtcNow().UtcDateTime);
+        Audit.Add(db, actor, "App", "Push-Einrichtung entfernt (Firebase-Dienstkonto und Konfiguration der App)", time.GetUtcNow().UtcDateTime);
         await db.SaveChangesAsync(ct);
         lock (_lock) _account = null;
         ConfigurationChanged?.Invoke();
@@ -194,11 +326,11 @@ public sealed class PushService(IDbContextFactory<AlarmDbContext> dbFactory, ISe
         if (registered && config is not null && device!.PushProjectId != config.ProjectId)
             problem = MismatchText(device.PushProjectId, config.ProjectId);
         return new AppPushStatus(config is not null, config?.ProjectId, registered,
-            registered ? ParseTypes(device!.PushTypes) : AppPush.DefaultTypes, problem);
+            registered ? ParseTypes(device!.PushTypes) : AppPush.DefaultTypes, problem, config?.App);
     }
 
     private static string MismatchText(string? app, string server) =>
-        $"Die App wurde mit dem Firebase-Projekt „{app}“ gebaut, dieser Dienst ist für „{server}“ eingerichtet. Push ist nur mit einer App aus demselben Projekt möglich.";
+        $"Die App nutzt das Firebase-Projekt „{app}“, dieser Dienst ist für „{server}“ eingerichtet. Bitte in der App Push für diesen Dienst neu einschalten.";
 
     /// <summary>Registriert das Gerät bzw. ändert Token und Meldungsarten. Liefert den neuen Stand oder einen Fehler.</summary>
     public async Task<(AppPushStatus? Status, string? Error)> RegisterAsync(AppDeviceAccess access, AppPushRegistration r, CancellationToken ct = default)

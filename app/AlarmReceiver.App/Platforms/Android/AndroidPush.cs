@@ -14,33 +14,80 @@ using Firebase.Messaging;
 namespace AlarmReceiver.App;
 
 /// <summary>
-/// Firebase Cloud Messaging. Verfügbar nur, wenn die App mit einer google-services.json gebaut wurde (siehe
-/// docs/push.md). Firebase startet erst, wenn für eine Verbindung Push eingeschaltet wird (automatische Initialisierung
-/// im Manifest abgeschaltet), und wird wieder abgeschaltet, sobald keine Verbindung Push mehr nutzt.
+/// Firebase Cloud Messaging. Die App enthält keine Firebase-Konfiguration (keine google-services.json): Sie kommt vom
+/// Dienst, wenn dort Push eingeschaltet wird (<see cref="Configure"/>), und wird für Neustarts gespeichert. Beim Start
+/// des Prozesses – auch wenn Android ihn nur für eine eingehende Benachrichtigung startet – richtet
+/// <see cref="InitializeStored"/> Firebase damit ein, bevor der <see cref="PushMessagingService"/> läuft. Sobald keine
+/// Verbindung Push mehr nutzt, wird die Konfiguration wieder vergessen.
 /// </summary>
 public sealed class AndroidPushPlatform : IPushPlatform
 {
-    private static FirebaseApp? App
+    private const string Prefix = "push.firebase.";
+
+    public bool Supported => true;
+
+    public string? ProjectId => Current?.Options.ProjectId;
+
+    private static FirebaseApp? Current => FirebaseApp.GetApps(Platform.AppContext).FirstOrDefault(a => a.Name == FirebaseApp.DefaultAppName);
+
+    /// <summary>Beim Start des Prozesses (MainApplication.OnCreate): Firebase mit der gespeicherten Konfiguration einrichten.</summary>
+    public static void InitializeStored(Context context)
     {
-        get
+        if (Load() is not { } firebase) return;
+        try
         {
-            try
-            {
-                return FirebaseApp.GetApps(Platform.AppContext).FirstOrDefault() ?? FirebaseApp.InitializeApp(Platform.AppContext);
-            }
-            catch (Java.Lang.IllegalStateException)
-            {
-                return null;
-            }
+            if (FirebaseApp.GetApps(context).Count == 0) FirebaseApp.InitializeApp(context, Options(firebase));
+        }
+        catch (Exception ex)
+        {
+            Android.Util.Log.Warn("AlarmReceiver", $"Firebase nicht gestartet: {ex.Message}");
         }
     }
 
-    public bool Available => App is not null;
+    public void Configure(AppPushFirebase firebase)
+    {
+        var current = Current;
+        if (current is null || !Same(current.Options, firebase))
+        {
+            // anderes Projekt oder geänderte Werte: Firebase neu einrichten
+            current?.Delete();
+            FirebaseApp.InitializeApp(Platform.AppContext, Options(firebase));
+        }
+        Save(firebase);
+    }
 
-    public string? ProjectId => App?.Options.ProjectId;
+    private static FirebaseOptions Options(AppPushFirebase f) => new FirebaseOptions.Builder()
+        .SetProjectId(f.ProjectId)
+        .SetApplicationId(f.ApplicationId)
+        .SetApiKey(f.ApiKey)
+        .SetGcmSenderId(f.SenderId)
+        .Build();
+
+    private static bool Same(FirebaseOptions o, AppPushFirebase f) =>
+        o.ProjectId == f.ProjectId && o.ApplicationId == f.ApplicationId && o.ApiKey == f.ApiKey && o.GcmSenderId == f.SenderId;
+
+    private static AppPushFirebase? Load()
+    {
+        var values = new[] { "project", "app", "key", "sender" }.Select(k => Preferences.Get(Prefix + k, null)).ToArray();
+        return values.All(v => !string.IsNullOrEmpty(v)) ? new AppPushFirebase(values[0]!, values[1]!, values[2]!, values[3]!) : null;
+    }
+
+    private static void Save(AppPushFirebase f)
+    {
+        Preferences.Set(Prefix + "project", f.ProjectId);
+        Preferences.Set(Prefix + "app", f.ApplicationId);
+        Preferences.Set(Prefix + "key", f.ApiKey);
+        Preferences.Set(Prefix + "sender", f.SenderId);
+    }
+
+    private static void Forget()
+    {
+        foreach (var k in new[] { "project", "app", "key", "sender" }) Preferences.Remove(Prefix + k);
+    }
 
     public async Task<string> GetTokenAsync()
     {
+        if (Current is null) throw new InvalidOperationException("Firebase ist nicht eingerichtet.");
         FirebaseMessaging.Instance.AutoInitEnabled = true;
         var token = await FirebaseMessaging.Instance.GetToken().AsAsync<Java.Lang.Object>();
         return token?.ToString() is { Length: > 0 } t ? t : throw new InvalidOperationException("Firebase hat kein Token geliefert.");
@@ -48,7 +95,8 @@ public sealed class AndroidPushPlatform : IPushPlatform
 
     public async Task DisableAsync()
     {
-        if (!Available) return;
+        Forget();
+        if (Current is null) return;
         FirebaseMessaging.Instance.AutoInitEnabled = false;
         try
         {

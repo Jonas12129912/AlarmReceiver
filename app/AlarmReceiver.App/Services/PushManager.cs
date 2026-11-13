@@ -4,31 +4,38 @@ using AlarmReceiver.AppContracts;
 
 namespace AlarmReceiver.App.Services;
 
-/// <summary>Push-Dienst der Plattform (Android: Firebase Cloud Messaging).</summary>
+/// <summary>
+/// Push-Dienst der Plattform (Android: Firebase Cloud Messaging). Die App enthält keine Firebase-Konfiguration; sie
+/// kommt vom Dienst, wenn Push eingeschaltet wird, und gilt dann für die ganze Installation (ein Firebase-Projekt).
+/// </summary>
 public interface IPushPlatform
 {
-    /// <summary>Die App wurde mit einer Firebase-Konfiguration gebaut.</summary>
-    bool Available { get; }
+    /// <summary>Die Plattform kann Push empfangen.</summary>
+    bool Supported { get; }
 
-    /// <summary>Firebase-Projekt, mit dem die App gebaut wurde.</summary>
+    /// <summary>Firebase-Projekt, mit dem Firebase gerade eingerichtet ist; null = noch keins.</summary>
     string? ProjectId { get; }
+
+    /// <summary>Richtet Firebase mit der Konfiguration des Dienstes ein (bzw. stellt auf sie um) und merkt sie sich für Neustarts.</summary>
+    void Configure(AppPushFirebase firebase);
 
     /// <summary>Holt (bzw. erzeugt) das Registrierungstoken; schaltet die automatische Initialisierung ein.</summary>
     Task<string> GetTokenAsync();
 
-    /// <summary>Keine Verbindung nutzt mehr Push: Token löschen, Firebase nicht mehr von selbst starten.</summary>
+    /// <summary>Keine Verbindung nutzt mehr Push: Token löschen, Firebase nicht mehr von selbst starten, Konfiguration vergessen.</summary>
     Task DisableAsync();
 
     /// <summary>Erlaubnis, Benachrichtigungen anzuzeigen (ab Android 13 erforderlich).</summary>
     Task<bool> RequestPermissionAsync();
 }
 
-/// <summary>Plattform ohne Push (Build ohne Firebase-Konfiguration, iOS vorerst).</summary>
+/// <summary>Plattform ohne Push (iOS vorerst).</summary>
 public sealed class NoPushPlatform : IPushPlatform
 {
-    public bool Available => false;
+    public bool Supported => false;
     public string? ProjectId => null;
-    public Task<string> GetTokenAsync() => throw new InvalidOperationException("Push ist in dieser App nicht verfügbar.");
+    public void Configure(AppPushFirebase firebase) => throw new InvalidOperationException("Push ist auf diesem Gerät nicht verfügbar.");
+    public Task<string> GetTokenAsync() => throw new InvalidOperationException("Push ist auf diesem Gerät nicht verfügbar.");
     public Task DisableAsync() => Task.CompletedTask;
     public Task<bool> RequestPermissionAsync() => Task.FromResult(false);
 }
@@ -66,17 +73,49 @@ public sealed record ReceivedPush(ServerConnection Connection, AppPushMessage Me
 /// </summary>
 public sealed class PushManager(ConnectionStore store, AppApiClient api, IPushPlatform platform)
 {
-    public bool Available => platform.Available;
+    public const string NoAppConfiguration =
+        "Der Dienst liefert keine Firebase-Konfiguration für die App. Ein Administrator muss unter Administration → App die google-services.json hochladen (falls das Feld dort fehlt, zuerst den Dienst aktualisieren).";
 
-    public string? ProjectId => platform.ProjectId;
+    public bool Supported => platform.Supported;
 
     public static IReadOnlyList<AppPushType> TypesOf(ServerConnection c) => c.PushTypes is { Count: > 0 } t ? t : AppPush.DefaultTypes;
+
+    /// <summary>
+    /// Hinweis, warum Push mit diesem Dienst nicht geht (Stand vom Dienst); null = möglich. Eine Installation kann nur ein
+    /// Firebase-Projekt nutzen – das der Dienste, für die Push bereits eingeschaltet ist.
+    /// </summary>
+    public string? Obstacle(ServerConnection c, AppPushStatus s)
+    {
+        if (!s.ServerReady) return "Der Dienst ist nicht für Push eingerichtet. Ein Administrator kann das unter Administration → App nachholen.";
+        if (s.Firebase is not { } f) return NoAppConfiguration;
+        if (platform.ProjectId is { } current && current != f.ProjectId
+            && store.All.FirstOrDefault(x => x.Id != c.Id && x.PushEnabled) is { } other)
+            return $"Diese App nutzt für Push bereits das Firebase-Projekt „{current}“ (Dienst „{other.ServerName}“), dieser Dienst „{f.ProjectId}“. "
+                + "Eine Installation kann nur ein Projekt nutzen – dafür Push bei den anderen Diensten ausschalten.";
+        return null;
+    }
+
+    /// <summary>Holt die Firebase-Konfiguration vom Dienst und richtet Firebase damit ein. Wirft <see cref="AppApiException"/> mit Klartext.</summary>
+    private async Task ConfigureFromAsync(ServerConnection c, CancellationToken ct)
+    {
+        var s = await api.PushStatusAsync(c, ct);
+        if (Obstacle(c, s) is { } obstacle) throw new AppApiException(obstacle);
+        try
+        {
+            platform.Configure(s.Firebase!);
+        }
+        catch (Exception ex) when (ex is not AppApiException)
+        {
+            throw new AppApiException("Firebase ließ sich mit der Konfiguration des Dienstes nicht starten: " + ex.Message, inner: ex);
+        }
+    }
 
     /// <summary>Schaltet Push für die Verbindung ein bzw. ändert die Meldungsarten. Wirft <see cref="AppApiException"/> mit Klartext.</summary>
     public async Task<AppPushStatus> EnableAsync(ServerConnection c, IReadOnlyList<AppPushType> types, CancellationToken ct = default)
     {
-        if (!platform.Available) throw new AppApiException("Diese App wurde ohne Firebase-Konfiguration gebaut und kann keine Push-Benachrichtigungen empfangen.");
+        if (!platform.Supported) throw new AppApiException("Push-Benachrichtigungen sind auf diesem Gerät nicht verfügbar.");
         if (types.Count == 0) throw new AppApiException("Bitte mindestens eine Meldungsart wählen.");
+        await ConfigureFromAsync(c, ct);
         if (!await platform.RequestPermissionAsync())
             throw new AppApiException("Benachrichtigungen sind für die App nicht erlaubt. Bitte in den Android-Einstellungen unter Apps → AlarmReceiver → Benachrichtigungen erlauben.");
         c.PushHandle ??= Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
@@ -126,11 +165,14 @@ public sealed class PushManager(ConnectionStore store, AppApiClient api, IPushPl
     /// </summary>
     public async Task RefreshAllAsync(CancellationToken ct = default)
     {
-        if (!platform.Available) return;
+        if (!platform.Supported) return;
         foreach (var c in store.All.Where(c => c.PushEnabled && !c.Disconnected && c.PushHandle is not null).ToList())
         {
             try
             {
+                // Konfiguration jedes Mal vom Dienst: nach dem Update von einer App mit eingebauter Konfiguration
+                // (bis 1.0.2) und wenn der Betreiber sie ersetzt hat.
+                await ConfigureFromAsync(c, ct);
                 var status = await RegisterAsync(c, TypesOf(c), ct);
                 c.PushProblem = status.Problem;
             }

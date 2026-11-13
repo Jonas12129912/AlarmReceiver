@@ -153,13 +153,13 @@ Alarme als Push-Benachrichtigung (Abschnitt 4).
 
 ## 4. Push-Benachrichtigungen
 
-Einrichtung (Firebase-Projekt, Dienstkonto, Bau der App): [`docs/push.md`](../push.md). Gepusht werden nur „rote“
+Einrichtung (Firebase-Projekt, Dienstkonto, `google-services.json`): [`docs/push.md`](../push.md). Gepusht werden nur „rote“
 Meldungen beim Auslösen, je Gerät nach den gewählten Meldungsarten (`AppPushType`: `Burglary`, `HoldUp`, `Tamper`,
 `Fire`, `Water`, `Gas`, `Alarm`, `TotalFailure`, `ArmWindow`; Voreinstellung `HoldUp`, `Burglary`, `Tamper`).
 
 | Aufruf | Antwort |
 | --- | --- |
-| `GET /push` | `AppPushStatus`: `serverReady` (Dienstkonto hinterlegt), `projectId` (Firebase-Projekt des Dienstes), `registered`, `types`, `problem` (letzter dauerhafter Zustellfehler) |
+| `GET /push` | `AppPushStatus`: `serverReady` (Dienstkonto hinterlegt), `projectId` (Firebase-Projekt des Dienstes), `registered`, `types`, `problem` (letzter dauerhafter Zustellfehler), `firebase` (`projectId`, `applicationId`, `apiKey`, `senderId` aus der hinterlegten `google-services.json`, sonst `null`; damit startet die App Firebase, wenn Push eingeschaltet wird) |
 | `PUT /push` | Body `AppPushRegistration`; registriert bzw. ändert Token und Meldungsarten. `200` mit `AppPushStatus`, `409` mit Klartext (nicht eingerichtet, anderes Firebase-Projekt, ungültige Angaben) |
 | `DELETE /push` | `204`; Push für dieses Gerät aus |
 | `POST /push/test` | `202`; Testbenachrichtigung an dieses Gerät, `409` wenn nicht registriert |

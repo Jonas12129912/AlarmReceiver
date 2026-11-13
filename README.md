@@ -215,8 +215,9 @@ Dokumentation und Proxy-Beispiel: [`docs/api/app-api.md`](docs/api/app-api.md).
 
 **Push-Benachrichtigungen** (ab 1.0.8, Android): „rote“ Meldungen beim Auslösen, je Gerät nach gewählten Meldungsarten
 (Voreinstellung Überfall, Einbruch, Sabotage), über Firebase Cloud Messaging mit Ende-zu-Ende-verschlüsseltem Inhalt.
-Jede Installation braucht ein eigenes Firebase-Projekt; `google-services.json` (beim Bauen der App) und der
-Dienstkonto-Schlüssel (Administration → App) liegen außerhalb des Repositorys. Anleitung: [`docs/push.md`](docs/push.md).
+Jede Installation braucht ein eigenes Firebase-Projekt, eingerichtet nur im Server: Dienstkonto-Schlüssel und
+`google-services.json` unter Administration → App hochladen. Die App enthält keine Firebase-Konfiguration; sie bekommt
+sie vom Dienst, wenn Push eingeschaltet wird. Anleitung: [`docs/push.md`](docs/push.md).
 
 ### App (`app/AlarmReceiver.App`, .NET MAUI)
 
@@ -246,8 +247,7 @@ dotnet publish app/AlarmReceiver.App/AlarmReceiver.App.csproj -f net10.0-android
 
 Der Signaturschlüssel liegt außerhalb des Repositorys in `%USERPROFILE%\.android-signing\alarmreceiver`
 (`alarmreceiver-release.keystore`, Passwort in `keystore.password`; abweichender Ort über `ALARMRECEIVER_SIGNING_DIR`).
-Fehlt er, warnt der Build und signiert nur mit dem Debug-Schlüssel. Liegt dort auch eine `google-services.json`
-(abweichend: `ALARMRECEIVER_PUSH_DIR`), wird die App mit Push gebaut, sonst ohne (der Build meldet beides). **Schlüssel und Passwort sichern:** Ohne sie lassen
+Fehlt er, warnt der Build und signiert nur mit dem Debug-Schlüssel. **Schlüssel und Passwort sichern:** Ohne sie lassen
 sich installierte Apps nicht mehr aktualisieren; eine neue Signatur erfordert Deinstallation und Neukopplung.
 
 ## Meldelinien und Einstufung

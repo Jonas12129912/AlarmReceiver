@@ -16,6 +16,8 @@ public class MainApplication : MauiApplication
 	public override void OnCreate()
 	{
 		base.OnCreate();
+		// vor jedem Dienst des Prozesses, also auch bevor eine eingehende Push-Benachrichtigung verarbeitet wird
+		AndroidPushPlatform.InitializeStored(this);
 		PushMessagingService.CreateChannels(this);
 	}
 }

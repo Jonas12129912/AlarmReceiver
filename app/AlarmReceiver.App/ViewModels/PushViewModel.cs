@@ -21,8 +21,8 @@ public sealed partial class PushViewModel(ConnectionStore store, AppApiClient ap
 
     public string Title => _connection is { } c ? $"{c.ServerName} · {c.DisplayName}" : "";
 
-    public bool Available => push.Available;
-    public bool NotAvailable => !push.Available;
+    public bool Available => push.Supported;
+    public bool NotAvailable => !push.Supported;
 
     [ObservableProperty, NotifyPropertyChangedFor(nameof(StateText), nameof(StateColor))]
     public partial bool Enabled { get; set; }
@@ -96,15 +96,11 @@ public sealed partial class PushViewModel(ConnectionStore store, AppApiClient ap
 
     private async Task LoadServerStateAsync(ServerConnection c)
     {
-        if (!push.Available) return;
+        if (!push.Supported) return;
         try
         {
             var s = await api.PushStatusAsync(c);
-            ServerInfo = !s.ServerReady
-                ? "Der Dienst ist nicht für Push eingerichtet. Ein Administrator kann das unter Administration → App nachholen."
-                : s.ProjectId != push.ProjectId
-                    ? $"Der Dienst ist für das Firebase-Projekt „{s.ProjectId}“ eingerichtet, diese App für „{push.ProjectId}“. Push ist so nicht möglich."
-                    : null;
+            ServerInfo = push.Obstacle(c, s);
             if (c.PushEnabled && !s.Registered)
                 Problem = s.Problem ?? "Der Dienst kennt dieses Gerät nicht mehr für Push. Bitte „Übernehmen“ tippen, um es neu zu registrieren.";
             else if (s.Problem is not null) Problem = s.Problem;

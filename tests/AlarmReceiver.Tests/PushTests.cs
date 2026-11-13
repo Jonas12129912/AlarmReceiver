@@ -68,6 +68,19 @@ public sealed class PushCryptoTests
         Assert.Throws<FormatException>(() => FcmServiceAccount.Parse(json.Replace("BEGIN PRIVATE KEY", "BEGIN KAPUTT")));
     }
 
+    [Fact]
+    public void Google_services_json_yields_app_configuration_for_our_package()
+    {
+        var config = FcmAppConfig.Parse(PushTests.GoogleServicesJson("alarm-test"));
+        Assert.Equal(new AppPushFirebase("alarm-test", "1:123456789012:android:abc123", "AIzaTestKey_1-x", "123456789012"), config);
+
+        var otherPackage = PushTests.GoogleServicesJson("alarm-test").Replace(AppPush.AndroidPackage, "com.example.other");
+        Assert.Contains(AppPush.AndroidPackage, Assert.Throws<FormatException>(() => FcmAppConfig.Parse(otherPackage)).Message);
+        Assert.Throws<FormatException>(() => FcmAppConfig.Parse("{}"));
+        Assert.Throws<FormatException>(() => FcmAppConfig.Parse("kein json"));
+        Assert.Throws<FormatException>(() => FcmAppConfig.Parse(PushTests.GoogleServicesJson("alarm-test").Replace("123456789012\"", "12x\"")));
+    }
+
     private static byte[] Base64UrlDecode(string s)
     {
         s = s.Replace('-', '+').Replace('_', '/');
@@ -140,6 +153,26 @@ public sealed class PushTests : IAsyncLifetime
         ["client_email"] = $"push@{project}.iam.gserviceaccount.com",
         ["token_uri"] = "https://evil.example.org/token", // wird ignoriert
     }.ToJsonString();
+
+    /// <summary>google-services.json wie aus der Firebase-Konsole: eine fremde und unsere Android-App.</summary>
+    public static string GoogleServicesJson(string project) => $$"""
+        {
+          "project_info": { "project_number": "123456789012", "project_id": "{{project}}", "storage_bucket": "{{project}}.appspot.com" },
+          "client": [
+            {
+              "client_info": { "mobilesdk_app_id": "1:123456789012:android:fff000", "android_client_info": { "package_name": "com.example.other" } },
+              "api_key": [ { "current_key": "AIzaOther" } ]
+            },
+            {
+              "client_info": { "mobilesdk_app_id": "1:123456789012:android:abc123", "android_client_info": { "package_name": "{{AppPush.AndroidPackage}}" } },
+              "oauth_client": [],
+              "api_key": [ { "current_key": "AIzaTestKey_1-x" } ],
+              "services": { "appinvite_service": { "other_platform_oauth_client": [] } }
+            }
+          ],
+          "configuration_version": "1"
+        }
+        """;
 
     public async Task InitializeAsync()
     {
@@ -254,6 +287,42 @@ public sealed class PushTests : IAsyncLifetime
 
         await _push.UnregisterAsync(_device);
         Assert.False((await _push.GetStatusAsync(_device.DeviceId)).Registered);
+    }
+
+    [Fact]
+    public async Task App_configuration_is_delivered_with_status_and_must_match_the_account()
+    {
+        // Datei-Typ wird erkannt; Reihenfolge egal
+        var (error, saved) = await _push.SaveFileAsync(GoogleServicesJson(Project), _admin);
+        Assert.Null(error);
+        Assert.Contains("google-services.json", saved);
+        Assert.False((await _push.GetStatusAsync(_device.DeviceId)).ServerReady); // ohne Dienstkonto kein Versand
+
+        (error, saved) = await _push.SaveFileAsync(ServiceAccountJson(_rsa, Project), _admin);
+        Assert.Null(error);
+        Assert.Contains("Dienstkonto", saved);
+        var status = await _push.GetStatusAsync(_device.DeviceId);
+        Assert.True(status.ServerReady);
+        Assert.Equal(new AppPushFirebase(Project, "1:123456789012:android:abc123", "AIzaTestKey_1-x", "123456789012"), status.Firebase);
+
+        // anderes Projekt wird abgewiesen, bis die Einrichtung entfernt ist
+        (error, _) = await _push.SaveFileAsync(GoogleServicesJson("anderes-projekt"), _admin);
+        Assert.Contains("Push-Einrichtung entfernen", error);
+        using (var other = RSA.Create(2048))
+            Assert.Contains("anderes-projekt", await _push.SaveServiceAccountAsync(ServiceAccountJson(other, "anderes-projekt"), _admin));
+        (error, _) = await _push.SaveFileAsync("{\"foo\":1}", _admin);
+        Assert.Contains("weder", error);
+
+        await _push.RemoveServiceAccountAsync(_admin);
+        Assert.Null(await _push.GetAppConfigAsync());
+        Assert.Null((await _push.GetStatusAsync(_device.DeviceId)).Firebase);
+        (error, _) = await _push.SaveFileAsync(GoogleServicesJson("anderes-projekt"), _admin);
+        Assert.Null(error);
+
+        await using var db = _factory.CreateDbContext();
+        var actions = await db.Audit.Select(a => a.Action).ToListAsync();
+        Assert.Contains(actions, a => a.Contains("Firebase-Konfiguration der App hinterlegt"));
+        Assert.Contains(actions, a => a.Contains("Push-Einrichtung entfernt"));
     }
 
     [Fact]

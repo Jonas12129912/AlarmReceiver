@@ -94,34 +94,55 @@
 
     <div class="card">
         <h3>Push-Benachrichtigungen</h3>
-        @if (_push is { } pc)
+        @if (_push is { App: not null } pc)
         {
             <div class="alert ok">Eingerichtet für das Firebase-Projekt <span class="mono">@pc.ProjectId</span>.</div>
-            <p class="muted small">Dienstkonto <span class="mono">@pc.ClientEmail</span>@(pc.SavedUtc is { } saved ? $", hinterlegt {Format.LocalTime(saved)}" : "").</p>
-            @if (_pushStatus is { HasProblem: true } ps)
-            {
-                <div class="alert @(ps.AbandonedLast24h > 0 ? "error" : "warn")">
-                    @ps.Retrying in Wiederholung, @ps.AbandonedLast24h in 24 h nicht zustellbar.@(ps.LastError is { } e ? $" Letzter Fehler: {e}" : "")
-                </div>
-            }
         }
-        else
+        else if (_push is null && _pushApp is null)
         {
             <div class="alert">Nicht eingerichtet – die App zeigt Meldungen nur, solange sie geöffnet ist.</div>
         }
+        else
+        {
+            <div class="alert warn">
+                Unvollständig: @(_push is null ? "Dienstkonto-Datei" : "google-services.json") fehlt noch.
+                @if (_push is not null) { <span>Apps vor Version 1.0.3 mit eingebauter Firebase-Konfiguration funktionieren bereits.</span> }
+            </div>
+        }
+        <ul class="muted small">
+            <li>Dienstkonto (zum Senden):
+                @if (_push is { } acc)
+                {
+                    <span class="mono">@acc.ClientEmail</span>@(acc.SavedUtc is { } saved ? $", hinterlegt {Format.LocalTime(saved)}" : "")
+                }
+                else { <span>fehlt</span> }
+            </li>
+            <li>google-services.json (für die App):
+                @if (_pushApp is { } app) { <span>Projekt <span class="mono">@app.ProjectId</span>, App <span class="mono">@app.ApplicationId</span></span> }
+                else { <span>fehlt</span> }
+            </li>
+        </ul>
+        @if (_push is not null && _pushStatus is { HasProblem: true } ps)
+        {
+            <div class="alert @(ps.AbandonedLast24h > 0 ? "error" : "warn")">
+                @ps.Retrying in Wiederholung, @ps.AbandonedLast24h in 24 h nicht zustellbar.@(ps.LastError is { } e ? $" Letzter Fehler: {e}" : "")
+            </div>
+        }
         <p class="muted small">
-            Push läuft über Firebase Cloud Messaging und funktioniert nur mit einer App, die mit <em>demselben</em> Firebase-Projekt
-            gebaut wurde. Benötigt wird die Dienstkonto-Datei (JSON) aus der Firebase-Konsole: Projekteinstellungen → Dienstkonten →
-            „Neuen privaten Schlüssel generieren“. Sie wird verschlüsselt gespeichert und nicht wieder angezeigt. Der Inhalt der
-            Benachrichtigungen ist mit einem Schlüssel des jeweiligen Geräts verschlüsselt; Google sieht ihn nicht.
+            Push läuft über Firebase Cloud Messaging mit einem eigenen Firebase-Projekt. Benötigt werden zwei Dateien aus der
+            Firebase-Konsole: die Dienstkonto-Datei (Projekteinstellungen → Dienstkonten → „Neuen privaten Schlüssel generieren“;
+            wird verschlüsselt gespeichert und nicht wieder angezeigt) und die <span class="mono">google-services.json</span> der
+            Android-App <span class="mono">@AlarmReceiver.AppContracts.AppPush.AndroidPackage</span> (Projekteinstellungen → Allgemein).
+            Die App enthält selbst keine Firebase-Konfiguration; sie bekommt sie vom Dienst, wenn dort Push eingeschaltet wird.
+            Der Inhalt der Benachrichtigungen ist mit einem Schlüssel des jeweiligen Geräts verschlüsselt; Google sieht ihn nicht.
             Anleitung: <span class="mono">docs/push.md</span>.
         </p>
-        <label>Dienstkonto-Datei (JSON) @(_push is null ? "hochladen" : "ersetzen")
+        <label>Datei hochladen (Dienstkonto oder google-services.json; der Typ wird erkannt)
             <InputFile OnChange="UploadAsync" accept=".json,application/json" />
         </label>
         @if (_pushError is not null) { <div class="alert error">@_pushError</div> }
         @if (_pushSaved is not null) { <div class="alert ok">@_pushSaved</div> }
-        @if (_push is not null)
+        @if (_push is not null || _pushApp is not null)
         {
             <div class="actions">
                 @if (_confirmPushRemove)
@@ -131,7 +152,7 @@
                 }
                 else
                 {
-                    <button class="btn" @onclick="() => _confirmPushRemove = true">Dienstkonto entfernen …</button>
+                    <button class="btn" @onclick="() => _confirmPushRemove = true">Push-Einrichtung entfernen …</button>
                 }
             </div>
         }
@@ -205,6 +226,7 @@
     private int? _confirmRemove;
 
     private PushConfiguration? _push;
+    private AlarmReceiver.AppContracts.AppPushFirebase? _pushApp;
     private DeliveryStatus? _pushStatus;
     private string? _pushError, _pushSaved;
     private bool _confirmPushRemove;
@@ -235,6 +257,7 @@
     private async Task LoadPushAsync()
     {
         _push = await Push.GetConfigurationAsync();
+        _pushApp = await Push.GetAppConfigAsync();
         _pushStatus = await PushSender.GetStatusAsync();
     }
 
@@ -244,20 +267,19 @@
         string json;
         try
         {
-            await using var stream = e.File.OpenReadStream(PushService.MaxServiceAccountLength);
+            await using var stream = e.File.OpenReadStream(PushService.MaxFileLength);
             using var reader = new StreamReader(stream);
             json = await reader.ReadToEndAsync();
         }
         catch (IOException)
         {
-            _pushError = "Die Datei ist zu groß für eine Dienstkonto-Datei.";
+            _pushError = "Die Datei ist zu groß.";
             return;
         }
-        _pushError = await Push.SaveServiceAccountAsync(json, await Actor.GetAsync());
+        (_pushError, _pushSaved) = await Push.SaveFileAsync(json, await Actor.GetAsync());
         if (_pushError is null)
         {
             await LoadPushAsync();
-            _pushSaved = $"Dienstkonto für das Projekt {_push?.ProjectId} gespeichert.";
             _devices = await Access.ListAsync();
         }
     }

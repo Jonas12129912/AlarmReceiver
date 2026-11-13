@@ -3,10 +3,12 @@
 Ab Version 1.0.8 kann der AlarmReceiver Alarme als Push-Benachrichtigung an die Android-App senden, auch wenn die App
 geschlossen ist. Die Zustellung läuft über **Firebase Cloud Messaging** (FCM) von Google.
 
-Dafür braucht jede Installation ein **eigenes Firebase-Projekt**. Die App muss mit der Konfiguration dieses Projekts
-gebaut werden, und der Server braucht den Schlüssel eines Dienstkontos aus demselben Projekt. Beides ist persönliches
-Material und gehört **nicht** ins Repository (die `.gitignore` schließt es aus). Wer kein Firebase-Projekt einrichtet,
-baut und betreibt AlarmReceiver und App wie bisher, nur ohne Push.
+Dafür braucht jede Installation ein **eigenes Firebase-Projekt**. Eingerichtet wird es **nur im Server**: Dort werden
+der Schlüssel eines Dienstkontos (zum Senden) und die `google-services.json` der Android-App hochgeladen. Die App selbst
+enthält keine Firebase-Konfiguration – sie ist für alle Betreiber dieselbe und bekommt die Konfiguration vom Dienst, wenn
+dort in der App Push eingeschaltet wird (seit App 1.0.3). Beide Dateien sind persönliches Material und gehören **nicht**
+ins Repository (die `.gitignore` schließt `google-services.json` aus). Ohne Firebase-Projekt laufen AlarmReceiver und
+App wie bisher, nur ohne Push.
 
 ## Was gepusht wird
 
@@ -29,15 +31,17 @@ verschlüsselte App-Verbindung an den Dienst. Der Dienst verschlüsselt jeden Pu
 Zeit) mit diesem Schlüssel (AES-GCM); erst die App entschlüsselt ihn auf dem Gerät. Google sieht nur das Chiffrat, eine
 zufällige Kennung der Verbindung und das Registrierungstoken des Geräts.
 
-Die App startet Firebase erst, wenn Push für einen Dienst eingeschaltet wird, und schaltet es wieder ab, wenn kein Dienst
-mehr Push nutzt. Google Analytics ist abgeschaltet.
+Die App startet Firebase erst, wenn Push für einen Dienst eingeschaltet wird – vorher hat sie nicht einmal eine
+Firebase-Konfiguration –, und vergisst die Konfiguration wieder, wenn kein Dienst mehr Push nutzt. Google Analytics ist
+abgeschaltet. Jeder Betreiber ist mit seinem eigenen Firebase-Projekt selbst Kunde von Google; der Herausgeber der App
+ist am Datenfluss nicht beteiligt.
 
 ## Was ist geheim?
 
 | Datei | Wohin | Geheim? |
 | --- | --- | --- |
 | Dienstkonto-Schlüssel (`<projekt>-firebase-adminsdk-….json`) | nur in den AlarmReceiver hochladen (Administration → App) | **Ja.** Damit kann jeder Benachrichtigungen an alle Geräte mit deiner App senden. Nach dem Hochladen löschen oder sicher verwahren. |
-| `google-services.json` | beim Bauen der App, außerhalb des Repositorys | Nicht im eigentlichen Sinn (steckt in jeder gebauten APK), aber persönlich – nicht veröffentlichen. |
+| `google-services.json` | in den AlarmReceiver hochladen (Administration → App) | Nein (der Dienst gibt die vier Werte daraus jeder gekoppelten App, die Push einschaltet), aber persönlich – nicht veröffentlichen. |
 | Signaturschlüssel der App | wie bisher `%USERPROFILE%\.android-signing\alarmreceiver` | **Ja.** |
 
 Der Server speichert den Dienstkonto-Schlüssel verschlüsselt (wie SMTP- und SMS-Passwörter) und zeigt ihn nie wieder an.
@@ -53,40 +57,33 @@ Der Server speichert den Dienstkonto-Schlüssel verschlüsselt (wie SMTP- und SM
 ### 2. Android-App im Projekt registrieren und `google-services.json` holen
 
 1. Im Projekt auf **Android** („App hinzufügen“) klicken.
-2. **Android-Paketname:** `de.tikayevent.alarmreceiver`. Wer die App mit einer eigenen `ApplicationId` baut, trägt
-   diese ein. Spitzname beliebig; das SHA-1-Zertifikat wird für Push nicht gebraucht.
+2. **Android-Paketname:** genau `de.tikayevent.alarmreceiver` (der Dienst sucht in der Datei die App mit diesem
+   Namen). Spitzname beliebig; das SHA-1-Zertifikat wird für Push nicht gebraucht.
 3. **`google-services.json` herunterladen.** Die weiteren Schritte des Assistenten (Gradle-Plugin, SDK einbinden)
-   überspringen, das erledigt das App-Projekt bereits.
-4. Die Datei ablegen unter
-   `%USERPROFILE%\.android-signing\alarmreceiver\google-services.json`
-   (neben dem Signaturschlüssel; anderer Ort: Umgebungsvariable `ALARMRECEIVER_PUSH_DIR` auf den Ordner setzen).
+   überspringen.
+4. Im AlarmReceiver als Administrator: **Administration → App → Push-Benachrichtigungen → Datei hochladen**. Der Dienst
+   erkennt den Dateityp selbst.
 
-### 3. App bauen
+Wer den API-Schlüssel des Projekts in der Google Cloud Console auf Android-Apps beschränkt, muss dort Paketname und
+SHA-1-Fingerabdruck des Signaturschlüssels der verwendeten App eintragen.
 
-```bash
-dotnet publish app/AlarmReceiver.App/AlarmReceiver.App.csproj -f net10.0-android -c Release
-```
-
-Der Build meldet `Push: Firebase-Konfiguration aus … eingebunden.` Steht dort `keine google-services.json`, liegt die
-Datei nicht am erwarteten Ort, und die App wird ohne Push gebaut. Die App zeigt das dann auf der Push-Seite an.
-
-### 4. Dienstkonto-Schlüssel erzeugen und im AlarmReceiver hinterlegen
+### 3. Dienstkonto-Schlüssel erzeugen und im AlarmReceiver hinterlegen
 
 1. In der Firebase-Konsole: Zahnrad → **Projekteinstellungen → Dienstkonten → Neuen privaten Schlüssel generieren**.
    Es wird eine JSON-Datei heruntergeladen.
-2. Im AlarmReceiver als Administrator: **Administration → App → Push-Benachrichtigungen → Dienstkonto-Datei hochladen**.
-   Die Seite zeigt danach das Firebase-Projekt an.
+2. Im AlarmReceiver: **Administration → App → Push-Benachrichtigungen → Datei hochladen**. Die Seite zeigt danach
+   „Eingerichtet für das Firebase-Projekt …“, sobald beide Dateien zum selben Projekt hinterlegt sind.
 3. Die heruntergeladene Datei löschen oder sicher verwahren (z. B. im Passwortmanager).
 
 Die „Firebase Cloud Messaging API (V1)“ ist in neuen Projekten eingeschaltet. Falls der Versand mit „Berechtigung“ oder
 403 scheitert: Projekteinstellungen → Cloud Messaging prüfen, ob die API aktiviert ist.
 
-### 5. In der App einschalten
+### 4. In der App einschalten
 
 1. App installieren (bzw. aktualisieren), Reiter **Dienste**.
 2. Beim gewünschten Dienst auf **„Push: aus“** tippen.
-3. Meldungsarten wählen und **„Übernehmen“**. Ab Android 13 fragt das Telefon einmal, ob die App Benachrichtigungen
-   anzeigen darf.
+3. Meldungsarten wählen und **„Übernehmen“**. Erst jetzt holt die App die Firebase-Konfiguration vom Dienst und startet
+   Firebase. Ab Android 13 fragt das Telefon einmal, ob die App Benachrichtigungen anzeigen darf.
 4. **„Testbenachrichtigung senden“**: Nach wenigen Sekunden erscheint eine Benachrichtigung.
 
 Ein Administrator kann unter Administration → App ebenfalls eine Testbenachrichtigung an ein Gerät schicken. Versand
@@ -108,16 +105,19 @@ Benachrichtigungen. Die Tondateien erzeugt `tools/render-alarm-sounds.py` aus de
 
 - **Dienstkonto-Schlüssel:** In der Google Cloud Console (IAM → Dienstkonten → `firebase-adminsdk-…` → Schlüssel) den
   alten Schlüssel löschen, in Firebase einen neuen erzeugen und im AlarmReceiver hochladen. Die Geräte müssen nichts tun.
-- **Anderes Firebase-Projekt:** neue `google-services.json`, App neu bauen und installieren, neue Dienstkonto-Datei
-  hochladen und Push in der App einmal aus- und wieder einschalten.
+- **Anderes Firebase-Projekt:** Administration → App → „Push-Einrichtung entfernen“, dann `google-services.json` und
+  Dienstkonto-Datei des neuen Projekts hochladen. Die Apps übernehmen die neue Konfiguration beim nächsten Öffnen bzw.
+  beim erneuten Einschalten von Push; neu bauen muss niemand etwas.
 
 ## Fehlerbilder
 
 | Anzeige | Ursache und Abhilfe |
 | --- | --- |
-| App: „ohne Firebase-Konfiguration gebaut“ | `google-services.json` lag beim Bauen nicht am erwarteten Ort (Schritt 2–3). |
-| App: „Der Dienst ist nicht für Push eingerichtet“ | Dienstkonto-Datei fehlt (Schritt 4). |
-| „…mit dem Firebase-Projekt X gebaut, dieser Dienst ist für Y eingerichtet“ | App und Server gehören zu verschiedenen Projekten. Push geht nur, wenn beide aus demselben Projekt stammen. |
+| App: „Der Dienst ist nicht für Push eingerichtet“ | Dienstkonto-Datei fehlt (Schritt 3). |
+| App: „Der Dienst liefert keine Firebase-Konfiguration für die App“ | `google-services.json` fehlt (Schritt 2) oder der Dienst ist älter als diese Funktion. |
+| App: „…nutzt für Push bereits das Firebase-Projekt X“ | Eine App-Installation kann nur ein Firebase-Projekt nutzen. Mehrere Dienste mit verschiedenen Projekten: Push nur bei den Diensten eines Projekts. |
+| „Die Datei enthält keine Android-App „de.tikayevent.alarmreceiver““ | In Firebase ist die App unter anderem Paketnamen registriert (Schritt 2). |
+| „Die Datei gehört zum Firebase-Projekt …, hinterlegt ist …“ | Dateien aus verschiedenen Projekten; für einen Wechsel zuerst die Push-Einrichtung entfernen. |
 | „Das Gerät ist bei Firebase nicht mehr registriert“ | App deinstalliert oder Daten gelöscht. Der Dienst meldet das Gerät für Push ab; in der App Push neu einschalten. |
 | „Anmeldung des Firebase-Dienstkontos abgelehnt“ | Schlüssel widerrufen oder Projekt gelöscht: neue Dienstkonto-Datei hochladen. |
 | Benachrichtigung kommt verspätet oder gar nicht | Energiesparfunktionen des Herstellers (App von der Akku-Optimierung ausnehmen), keine Google-Play-Dienste auf dem Gerät (z. B. Huawei, Custom ROMs ohne Play-Dienste), kein Netz. |
@@ -127,6 +127,8 @@ Benachrichtigungen wiederholt oder verworfen werden.
 
 ## Grenzen
 
+- **Ein Firebase-Projekt je App-Installation:** Ist die App mit Diensten verschiedener Betreiber gekoppelt, kann nur
+  einer davon (bzw. die mit demselben Projekt) pushen.
 - **iOS** ist vorbereitet (Datenformat, Verschlüsselung), aber noch nicht umgesetzt. Dafür braucht es Apples Push-Dienst
   (APNs) und einen Mac zum Bauen.
 - Ein Gerät, dessen App 180 Tage lang nicht geöffnet wurde, löscht der Dienst wie bisher, und damit auch seine
