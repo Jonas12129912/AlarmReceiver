@@ -1,15 +1,23 @@
-# Baut beim Veröffentlichen eines GitHub Release (Tag z. B. v1.0.8.2-jonas1) die Linux-Veröffentlichung im selben
-# Format wie das Original-Release (Zip mit Ordner out/ inkl. deploy/linux) und hängt das Zip an das Release.
-# Manuell (workflow_dispatch) wird nur gebaut und getestet; das Zip liegt dann als Artefakt am Lauf.
+# Baut bei jedem Push auf main automatisch die Linux-Veröffentlichung im selben Format wie das Original-Release
+# (Zip mit Ordner out/ inkl. deploy/linux) und veröffentlicht sie als GitHub Release v<BASIS>-jonas<Laufnummer>.
+# Schlagen die Tests fehl, entsteht kein Release. Manuell auslösbar über „Run workflow“.
 name: Release
 
 on:
-  release:
-    types: [published]
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  # Version des Originals, auf der dieser Stand basiert; nach Übernahme eines Upstream-Updates anpassen.
+  BASE_VERSION: 1.0.8.2
 
 jobs:
   build:
@@ -24,11 +32,7 @@ jobs:
       - name: Version bestimmen
         id: ver
         run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            VERSION="${GITHUB_REF_NAME#v}"
-          else
-            VERSION="0.0.0-dev"
-          fi
+          VERSION="${BASE_VERSION}-jonas${GITHUB_RUN_NUMBER}"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "Version: $VERSION"
 
@@ -48,13 +52,10 @@ jobs:
           zip -qr "$ZIP" out
           echo "zip=$ZIP" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ${{ steps.zip.outputs.zip }}
-          path: ${{ steps.zip.outputs.zip }}
-
-      - name: Zip an Release hängen
-        if: github.event_name == 'release'
+      - name: GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$GITHUB_REF_NAME" "${{ steps.zip.outputs.zip }}" --clobber -R "$GITHUB_REPOSITORY"
+        run: |
+          TAG="v${{ steps.ver.outputs.version }}"
+          gh release create "$TAG" "${{ steps.zip.outputs.zip }}" -R "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "$TAG" --generate-notes --latest
