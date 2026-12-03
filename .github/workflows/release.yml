@@ -1,0 +1,62 @@
+# Baut bei einem Tag v* (z. B. v1.0.8.2-jonas1) die Linux-Veröffentlichung im selben Format wie das
+# Original-Release (Zip mit Ordner out/ inkl. deploy/linux) und hängt sie an ein GitHub Release.
+# Manuell (workflow_dispatch) wird nur gebaut und getestet; das Zip liegt dann als Artefakt am Lauf.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Version bestimmen
+        id: ver
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="0.0.0-dev"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Version: $VERSION"
+
+      - name: Tests
+        run: dotnet test tests/AlarmReceiver.Tests/AlarmReceiver.Tests.csproj -c Release
+
+      - name: Veröffentlichen (linux-x64, self-contained)
+        run: |
+          dotnet publish AlarmReceiver -c Release -r linux-x64 --self-contained \
+            -o out -p:Version=${{ steps.ver.outputs.version }}
+          chmod 755 out/AlarmReceiver out/deploy/linux/install.sh
+
+      - name: Zip packen
+        id: zip
+        run: |
+          ZIP="AlarmReceiver_linux-x64.${{ steps.ver.outputs.version }}.zip"
+          zip -qr "$ZIP" out
+          echo "zip=$ZIP" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.zip.outputs.zip }}
+          path: ${{ steps.zip.outputs.zip }}
+
+      - name: GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "${{ steps.zip.outputs.zip }}" \
+            --title "$GITHUB_REF_NAME" --generate-notes
