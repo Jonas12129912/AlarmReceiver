@@ -50,7 +50,11 @@ jobs:
             for i in $(seq 1 60); do curl -fs http://127.0.0.1:5080/health >/dev/null && return 0; sleep 1; done
             cat "$GITHUB_WORKSPACE/log-$(basename "$dir").txt"; return 1
           }
-          stop_app() { kill "$(cat pid)"; sleep 3; }
+          stop_app() {
+            kill "$(cat pid)" || true
+            for i in $(seq 1 30); do curl -fs http://127.0.0.1:5080/health >/dev/null || return 0; sleep 1; done
+            kill -9 "$(cat pid)" || true; sleep 2
+          }
 
           run_app app-neu
           python neu/.github/ui-preview/shot.py http://127.0.0.1:5080 shots/neu-handy mobile

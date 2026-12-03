@@ -21,11 +21,15 @@ def settle(page):
 
 
 def login(page):
-    page.goto(BASE + "/login")
-    page.fill("input[autocomplete=username]", "admin")
-    page.fill("input[autocomplete=current-password]", "admin")
-    page.click("button[type=submit]")
-    settle(page)
+    for pw in ("admin", NEWPW):
+        page.goto(BASE + "/login")
+        settle(page)
+        page.fill("input[autocomplete=username]", "admin")
+        page.fill("input[autocomplete=current-password]", pw)
+        page.click("button[type=submit]")
+        settle(page)
+        if not page.url.rstrip("/").endswith("/login"):
+            break
     for _ in range(4):
         if "/login" not in page.url:
             return
