@@ -7,6 +7,8 @@
         <a class="brand" href="/" title="AES-Tool"><img src="/branding/logo?v=@_logoVersion" alt="AES-Tool" /></a>
         <AuthorizeView>
             <Authorized>
+                <button type="button" class="navtoggle" aria-label="Menü" title="Menü" onclick="document.body.classList.toggle('navopen')"><span></span></button>
+                <div class="navpanel">
                 <nav class="mainnav">
                     <NavLink href="/" Match="NavLinkMatch.All"><Icon Name="board" />Übersicht</NavLink>
                     <NavLink href="/events"><Icon Name="alert" />Meldungen</NavLink>
@@ -26,6 +28,7 @@
                         <AntiforgeryToken />
                         <button type="submit" class="linkbtn">Abmelden</button>
                     </form>
+                </div>
                 </div>
             </Authorized>
         </AuthorizeView>

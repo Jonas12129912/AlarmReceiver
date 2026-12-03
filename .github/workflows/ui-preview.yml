@@ -1,0 +1,72 @@
+# Vorschau für Änderungen an der Oberfläche: Branches ui-* werden gebaut, mit Demodaten gestartet und als Handy-
+# und PC-Screenshots (zum Vergleich auch der Stand von main am PC) in den Branch ui-preview-shots geschrieben.
+# Erzeugt kein Release.
+name: UI-Vorschau
+
+on:
+  push:
+    branches: ['ui-*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: neu
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          path: basis
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Playwright
+        run: |
+          pip install playwright pyotp
+          python -m playwright install --with-deps chromium
+
+      - name: Bauen
+        run: |
+          dotnet publish neu/AlarmReceiver -c Release -o app-neu
+          dotnet publish basis/AlarmReceiver -c Release -o app-basis
+
+      - name: Screenshots
+        run: |
+          run_app() {
+            local dir=$1 data=$(mktemp -d)
+            ( cd "$dir" && ASPNETCORE_ENVIRONMENT=Development \
+                AlarmReceiver__DataDirectory="$data" AlarmReceiver__AllowHttp=true AlarmReceiver__SeedDemoData=true \
+                Kestrel__Endpoints__Http__Url=http://127.0.0.1:5080 Kestrel__Endpoints__Https__Url=https://127.0.0.1:5443 \
+                ./AlarmReceiver > "$GITHUB_WORKSPACE/log-$(basename "$dir").txt" 2>&1 & echo $! > "$GITHUB_WORKSPACE/pid" )
+            for i in $(seq 1 60); do curl -fs http://127.0.0.1:5080/health >/dev/null && return 0; sleep 1; done
+            cat "$GITHUB_WORKSPACE/log-$(basename "$dir").txt"; return 1
+          }
+          stop_app() { kill "$(cat pid)"; sleep 3; }
+
+          run_app app-neu
+          python neu/.github/ui-preview/shot.py http://127.0.0.1:5080 shots/neu-handy mobile
+          python neu/.github/ui-preview/shot.py http://127.0.0.1:5080 shots/neu-pc desktop
+          stop_app
+          run_app app-basis
+          python neu/.github/ui-preview/shot.py http://127.0.0.1:5080 shots/basis-pc desktop
+          stop_app
+
+      - name: Ergebnis in Branch ui-preview-shots
+        if: always()
+        run: |
+          mkdir -p shots && cp log-*.txt shots/ 2>/dev/null || true
+          cd shots
+          git init -q -b ui-preview-shots
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -A && git commit -qm "UI-Vorschau ${GITHUB_SHA::7}"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git" ui-preview-shots
