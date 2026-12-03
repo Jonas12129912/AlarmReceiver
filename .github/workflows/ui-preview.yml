@@ -51,9 +51,9 @@ jobs:
             cat "$GITHUB_WORKSPACE/log-$(basename "$dir").txt"; return 1
           }
           stop_app() {
-            kill "$(cat pid)" || true
-            for i in $(seq 1 30); do curl -fs http://127.0.0.1:5080/health >/dev/null || return 0; sleep 1; done
-            kill -9 "$(cat pid)" || true; sleep 2
+            pkill -x AlarmReceiver || true
+            for i in $(seq 1 30); do pgrep -x AlarmReceiver >/dev/null || { sleep 1; return 0; }; sleep 1; done
+            pkill -9 -x AlarmReceiver || true; sleep 2
           }
 
           run_app app-neu
