@@ -138,7 +138,7 @@ public static class AuditExport
 
         var footer = sec.Footers.Primary.AddParagraph();
         footer.Format.Alignment = ParagraphAlignment.Right;
-        footer.AddText($"AlarmReceiver – Protokoll – erstellt {DateTime.Now:dd.MM.yyyy HH:mm} – Seite ");
+        footer.AddText($"AES-Tool – Protokoll – erstellt {DateTime.Now:dd.MM.yyyy HH:mm} – Seite ");
         footer.AddPageField();
         footer.AddText(" von ");
         footer.AddNumPagesField();

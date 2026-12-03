@@ -9,10 +9,10 @@
 @inject ILogger<LoginNext> Logger
 @inject BrandingService Branding
 
-<PageTitle>Anmeldung – AlarmReceiver</PageTitle>
+<PageTitle>Anmeldung – AES-Tool</PageTitle>
 
 <div class="login @(_step == LoginStep.SetupTwoFactor || _recoveryCodes is not null ? "wide" : "")">
-    <img class="loginlogo" src="/branding/logo?v=@_logoVersion" alt="AlarmReceiver" />
+    <img class="loginlogo" src="/branding/logo?v=@_logoVersion" alt="AES-Tool" />
     @if (_recoveryCodes is not null)
     {
         <h1>Zwei-Faktor-Anmeldung eingerichtet</h1>

@@ -28,7 +28,7 @@ public sealed class LoginRateLimitPolicy : IRateLimiterPolicy<string>
         http.RequestServices.GetRequiredService<ILogger<LoginRateLimitPolicy>>()
             .LogWarning("Zu viele Anmeldeversuche von {Ip}, Anfrage abgewiesen", http.Connection.RemoteIpAddress);
         await http.Response.WriteAsync(
-            "<!DOCTYPE html><html lang=\"de\"><head><meta charset=\"utf-8\"><title>Anmeldung – AlarmReceiver</title></head><body>" +
+            "<!DOCTYPE html><html lang=\"de\"><head><meta charset=\"utf-8\"><title>Anmeldung – AES-Tool</title></head><body>" +
             "<p>Zu viele Anmeldeversuche. Bitte in einer Minute <a href=\"/login\">erneut versuchen</a>.</p></body></html>", ct);
     };
 }

@@ -6,7 +6,7 @@
 @inject SmsSender Sender
 @inject AuditLog AuditLog
 
-<PageTitle>SMS-Versand – AlarmReceiver</PageTitle>
+<PageTitle>SMS-Versand – AES-Tool</PageTitle>
 <AdminNav />
 <h2>SMS-Versand</h2>
 
@@ -230,7 +230,7 @@
         _secret = _error = _testError = null;
         _testResults = null;
         _clearSecret = _confirmDelete = false;
-        _testText = $"Test-SMS des AlarmReceivers ({DateTime.Now:dd.MM.yyyy HH:mm})";
+        _testText = $"Test-SMS des AES-Tools ({DateTime.Now:dd.MM.yyyy HH:mm})";
     }
 
     private void Close() => _edit = null;

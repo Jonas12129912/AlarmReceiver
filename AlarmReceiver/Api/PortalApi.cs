@@ -41,7 +41,7 @@ public static class PortalApi
             o.ShouldInclude = d => d.RelativePath?.StartsWith("api/v1/", StringComparison.Ordinal) == true;
             o.AddDocumentTransformer((doc, _, _) =>
             {
-                doc.Info.Title = "AlarmReceiver – Kundenportal-API";
+                doc.Info.Title = "AES-Tool – Kundenportal-API";
                 doc.Info.Description = "Ansprechpartner, Benachrichtigungen, Pausen, Wochenplan und Kalenderänderungen. Authentifizierung: Authorization: Bearer <API-Schlüssel>.";
                 return Task.CompletedTask;
             });

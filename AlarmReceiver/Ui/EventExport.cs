@@ -140,7 +140,7 @@ public static class EventExport
 
         var footer = sec.Footers.Primary.AddParagraph();
         footer.Format.Alignment = ParagraphAlignment.Right;
-        footer.AddText($"AlarmReceiver – Meldungen – erstellt {DateTime.Now:dd.MM.yyyy HH:mm} – Seite ");
+        footer.AddText($"AES-Tool – Meldungen – erstellt {DateTime.Now:dd.MM.yyyy HH:mm} – Seite ");
         footer.AddPageField();
         footer.AddText(" von ");
         footer.AddNumPagesField();

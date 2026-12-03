@@ -118,7 +118,7 @@ public enum TwoFactorResult
 /// <summary>Zwei-Faktor-Anmeldung (TOTP) mit Wiederherstellungscodes.</summary>
 public sealed class TwoFactorService(IDbContextFactory<AlarmDbContext> dbFactory, ISecretProtector protector, TimeProvider time)
 {
-    public const string Issuer = "AlarmReceiver";
+    public const string Issuer = "AES-Tool";
     public const int RecoveryCodeCount = 10;
     public const int MaxFailures = 5;
 
